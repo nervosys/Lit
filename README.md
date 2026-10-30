@@ -555,7 +555,23 @@ Configuration priority: CLI flags > environment variables (`LIT_*`) > repo-local
 | **KDF**        | PBKDF2-HMAC-SHA512, 600,000 iterations        | NIST SP 800-132 |
 | **Audit logs** | HMAC-SHA256, tamper-evident                   | NIST FIPS 198-1 |
 | **Compliance** | FIPS 140-3 Level 1, auto self-test at startup | NIST FIPS 140-3 |
+| **RBG**        | HMAC_DRBG, OS-seeded, self-reseeding          | NIST SP 800-90A |
 | **PQ safety**  | Resistant to Shor's and Grover's algorithms   | —               |
+
+Every one of those is implemented by [IronCrypto](https://github.com/nervosys/IronCrypto),
+the IronSecurity stack: pure Rust, no C, no build scripts, and no third-party
+dependency inside the library. Lit keeps two hashes from elsewhere and says why
+in `Cargo.toml` — BLAKE3, because it is half of every object ID already written,
+and SHA-1, because a Git object ID is a SHA-1 digest and `import-git` cannot
+interoperate without computing one.
+
+**It is not a validated module.** FIPS 140-3 approves these algorithms, and
+each implementation agrees with the vectors NIST publishes, which is evidence
+it is implemented correctly and is *not* evidence of CAVP validation — no
+pure-Rust cryptographic library holds one. A system that must demonstrate
+validated cryptography needs a validated module in the path; see
+[SELF_HOSTING.md](docs/SELF_HOSTING.md). TLS is a separate matter again: Lit
+terminates it through `tiny_http`'s `rustls`, not through IronCrypto.
 
 FIPS Known Answer Tests (SHA-256, SHA-512, SHA3-512, HMAC-SHA-256, RNG health) execute automatically on every startup when `fips_mode = true`.
 
@@ -582,11 +598,18 @@ Lit supports four operating modes that can be combined (e.g., sandbox + airgap):
 
 ### Standard Mode
 
-Full distributed VCS with all network and local transports enabled. Push, pull, fetch, and clone work over HTTPS, SSH, `lit://`, and local paths.
+Full distributed VCS with all network and local transports enabled. Push, pull,
+fetch, and clone work over HTTPS, SSH, `lit://`, and local paths.
+
+Every one of those transports speaks to a `lit serve` instance or to a Lit
+repository on a filesystem. **Lit does not speak Git's wire protocol**, so a
+GitHub or GitLab URL is not a clone source — bring a Git repository in with
+`lit import-git` instead, and see `docs/SELF_HOSTING.md` for standing up the
+server these URLs point at.
 
 ```bash
-lit clone https://github.com/org/repo       # HTTPS
-lit clone ssh://server/repo                  # SSH
+lit clone https://lit.example.com/myrepo     # HTTPS to a `lit serve`
+lit clone ssh://server/srv/repos/project     # SSH
 lit clone lit://192.168.1.10:9418/repo       # Custom TCP
 lit clone /opt/repos/project                 # Local path
 ```
@@ -704,7 +727,9 @@ Two things worth knowing:
   moment can race where separate files could not. An unencrypted repository
   keeps the directory, and its concurrency.
 - **One key derivation per command.** PBKDF2 runs 600,000 iterations, which is
-  deliberate and takes a noticeable fraction of a second. A command opens
+  deliberate and takes a noticeable fraction of a second — about 0.2 s on a
+  current desktop, and 0.6 s against `ic-kdf` 0.2.24, which re-keys its HMAC
+  per iteration. A command opens
   several stores, so the derived key is cached in memory for the life of the
   process and the cost is paid once rather than once per store. The cache never
   touches disk, holds only successful derivations — a wrong passphrase still

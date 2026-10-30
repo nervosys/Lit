@@ -430,7 +430,9 @@ fn build_types() -> Vec<TypeDef> {
             description: "ML-DSA-87 key pair for signing and verification".to_string(),
             properties: vec![
                 prop("public_key", "bytes", "Public key for verification", true),
-                prop("secret_key", "bytes", "Secret key for signing (stored securely)", true),
+                // The secret key is held in a zeroizing buffer inside the
+                // keypair and is not readable from outside it, so it is not
+                // part of the type an agent can address.
             ],
         },
         TypeDef {

@@ -149,19 +149,24 @@ pub fn hash_object(data: &[u8]) -> String {
 ### Commit Signing
 
 ```rust
-use pqcrypto_mldsa::mldsa87;
+use lit::crypto::signatures::PQKeyPair;
 
-// Generate keypair
-let (public_key, secret_key) = mldsa87::keypair();
+// Generate keypair. Fallible: the seed comes from the module's DRBG, and a
+// keypair derived from a seed it could not produce would sign without meaning
+// anything.
+let keypair = PQKeyPair::generate()?;
 
 // Sign commit
-let commit_data = serialize_commit(&commit);
-let signature = mldsa87::detached_sign(&commit_data, &secret_key);
+let signature = keypair.sign(&serialize_commit(&commit))?;
 
 // Verify signature
-mldsa87::verify_detached_signature(&signature, &commit_data, &public_key)
-    .expect("Invalid signature");
+signature.verify(&serialize_commit(&commit))?;
 ```
+
+The implementation is `ic_mldsa::sign87` from IronCrypto, checked against
+NIST's ACVP vectors for ML-DSA-87. It replaced `pqcrypto-mldsa`, a binding to
+PQClean's C code, in 1.9.0; the encodings are FIPS 204's, so signatures made
+before the change still verify.
 
 ### Storage Format
 

@@ -5,6 +5,234 @@ All notable changes to Lit will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-10-12
+
+> **Lit's cryptography is now the IronSecurity stack, and no stored byte
+> changed.** Every primitive was cross-checked against the crate it replaced,
+> in both directions, before the old one was removed: PBKDF2-HMAC-SHA512,
+> SHA3-512, SHA3-256, SHA-256, SHA-512, HMAC-SHA256 and HMAC-SHA512 all produce
+> identical output; AES-256-GCM produces an identical `ciphertext || tag` and
+> each library opens the other's; and ML-DSA-87 verifies across the boundary
+> three ways — PQClean signs and IronCrypto verifies, IronCrypto signs over a
+> PQClean key and PQClean verifies, and IronCrypto generates, signs and PQClean
+> verifies. So existing object IDs, key files, encrypted blobs, audit-log HMAC
+> chains, server password records and commit and tag signatures all still work.
+> The measurements are in the entry below rather than left as a claim.
+>
+> **This is a major because callers must change code**, not because of a
+> technicality. Eight public functions became fallible, `PQKeyPair`'s key
+> fields are no longer public, every response struct is now
+> `#[non_exhaustive]`, and the MSRV moved from 1.82 to 1.87. Each is listed
+> under *Breaking* with what to write instead.
+
+### Changed
+
+- **Cryptography is now IronCrypto, the IronSecurity stack** — `ic-core`,
+  `ic-hash`, `ic-mac`, `ic-kdf`, `ic-cipher`, `ic-drbg` and `ic-mldsa` replace
+  `sha2`, `sha3`, `aes`, `aes-gcm`, `hmac`, `pbkdf2`, `pqcrypto-mldsa`,
+  `pqcrypto-traits` and `subtle`. The dependency tree lost 26 crates and gained
+  7, a net 264 → 245, and `pqcrypto-internals`' C build script left the
+  cryptographic boundary with them: IronCrypto implements every primitive
+  itself in pure Rust with no C and no third-party dependency of its own, so
+  the code inside the boundary is now the code in one workspace. What it is
+  **not** is CAVP validated — neither were the crates it replaced, and
+  `docs/FIPS_140-3_COMPLIANCE.md` previously ran "implements an approved
+  algorithm" and "is a validated module" together as if they were one claim.
+  That document now separates them.
+
+  Two crates deliberately stay. `blake3` is the second half of every object ID
+  Lit has ever written (`sha3_512(data) || blake3(data)`) and IronCrypto has
+  BLAKE2 instead, so substituting would rename every object in every existing
+  repository. `sha1` stays because a Git object ID *is* a SHA-1 digest, and
+  `lit import-git` and `lit export-git` cannot interoperate without computing
+  one; IronCrypto declines to implement SHA-1 at all, which is the right call
+  for a library and not one Lit can make for Git's format.
+
+  Measured on this machine, release build, against what it replaced:
+  AES-256-GCM is faster (4.1 ms vs 5.2 ms per 4 MiB), SHA-512 is faster
+  (890 vs 589 MiB/s), SHA3-512 is level (20.6 vs 20.3 ms per 4 MiB), and
+  PBKDF2 at 600,000 iterations was 2.06× slower — 614 ms against 298 ms —
+  because `ic-kdf` re-keyed its HMAC on every iteration rather than cloning a
+  pre-keyed state, four compression calls per iteration where two are needed.
+  That is a 0.6 s pause on every repository unlock and every server login, so
+  it was reported upstream with the benchmark rather than shipped as a
+  regression or worked around here. IronCrypto applied it and measured 1.75×
+  there (354–361 ms down to 198–228 ms, output byte-identical, and its
+  `matches_the_prf_xor_chain` test shown to reach the changed code). It is
+  committed for IronCrypto 0.2.25.
+
+  **0.2.25 is not published yet**, and its release needs an export-notice
+  determination that is not Lit's to make. So `Cargo.toml` still requires
+  `ic-kdf` 0.2.24, which builds and is correct but carries the 2.06×. Bumping
+  that pin to 0.2.25 and re-measuring is a blocking step before this version is
+  tagged; it is recorded in `docs/HANDOFF.md` as such. If you are reading this
+  from a published 2.0.0, the pin was bumped.
+
+- **Random bytes come from an SP 800-90A DRBG** — new `crypto::random`: one
+  HMAC_DRBG per process, OS-seeded, reseeding before its interval, behind a
+  mutex. Every nonce, salt, session token and signing seed draws from it.
+  `crypto::fips` had claimed "DRBG (NIST SP 800-90A Rev. 1)" in its header
+  while the code called the OS CSPRNG directly for every byte — a fine entropy
+  source, but not an SP 800-90A construction and running none of the health
+  tests that specification asks for. The DRBG also refuses a seed whose bytes
+  repeat and puts the whole module into its error state when that happens, so a
+  dead entropy source fails loudly instead of quietly producing predictable
+  nonces.
+
+- **AES-GCM's tag is now written by Lit rather than by the cipher** —
+  IronCrypto's AEAD keeps the tag separate where RustCrypto's appended it to
+  the ciphertext. Lit's on-disk layout is unchanged — `version || nonce ||
+  ciphertext || tag` — which is why data written by either version reads back
+  under the other, and `decrypt` now rejects a body too short to hold a tag
+  instead of handing a truncated one to the cipher.
+
+- **`CloneResponse` reports what was checked out** — new `head_branch` and
+  `head_commit`, both `None` when the remote's default branch was not among
+  the branches it offered, which is the case that leaves a clone with no
+  checkout. A caller recording what it cloned can now tell that from a
+  successful clone without reading `.lit/HEAD` itself. This is the first
+  additive change `#[non_exhaustive]` makes safe rather than breaking.
+
+- **Two places described transports Lit does not have** — the README showed
+  `lit clone https://github.com/org/repo` under Standard Mode, but Lit's HTTPS
+  transport speaks its own REST API to a `lit serve`, not Git's smart-HTTP, so
+  that example could only fail; and `lit clone --help` said the URL "must be
+  LAN", which nothing enforces — outside airgap mode every transport is
+  allowed, and inside it the restriction is to physical transports, which is a
+  different claim. Both now say what the command accepts, and that a Git remote
+  is not one of the things it accepts.
+
+### Fixed
+
+- **A failed clone left a repository behind that blocked the next attempt** —
+  `lit clone` created the target directory and ran `init` inside it before any
+  object moved, so a clone that failed part way — a refused connection, a 403
+  from the remote, a bad object — left a `.lit/` with nothing in it. That is
+  not a usable repository, but it is enough of one that the next attempt
+  refused the target as already existing, which turned a transient failure into
+  a permanent one. `execute` now decides the target without creating it and
+  removes what it made if the clone does not finish; a removal that itself
+  fails is reported, since the next attempt would otherwise refuse the target
+  for an invisible reason.
+
+- **A remote's refusal was indistinguishable from a network failure** —
+  `LitError`'s `Display` is deliberately sanitized, so an `HTTP 403:
+  Insufficient privilege` from a remote arrived as `Operation failed` with no
+  suggestions: the same output as an unreachable host, and the same with a
+  valid token as with none. A remote's status is the remote's answer rather
+  than this process's internal state, so 401 and 403 now carry suggestions
+  naming what each means and pointing at `LIT_DEBUG=1` for the remote's own
+  message. The status cannot be interpolated into them — `suggestions()`
+  returns `&'static str` — so this names the class, not the instance.
+
+- **`lit did generate` produced a guessable key on Windows and could produce
+  the same key twice on Unix** — it read 32 seed bytes from `/dev/urandom`,
+  which does not exist on Windows, and fell through to hashing a timestamp, a
+  thread id and a process id. Anyone who knows roughly when an identity was
+  created can search that space. On Unix a failed read left the seed all
+  zeroes, which would give every identity on the machine the same key; nothing
+  checked, because a test that only asserts the DID is non-empty passes either
+  way. Both paths are gone: the seed is the module's DRBG, and a seed that
+  cannot be obtained is an error rather than a weak key.
+
+- **The audit log's HMAC comparison went through an error type** —
+  `verify_signature` called `verify_slice`, which reports a length mismatch as
+  an error distinct from a tag mismatch. It now uses `ic_core::ct::verify`,
+  which is constant-time and answers `false` to both: a wrong-length signature
+  is a failed verification, not a malformed call.
+
+- **A hand-edited server account could be checked under parameters the
+  standard forbids** — `UserStore::derive` fed whatever `iterations` and `salt`
+  a record contained straight into PBKDF2. IronCrypto enforces SP 800-132's
+  floors — at least 1000 iterations, at least a 128-bit salt — so a record
+  edited below them is now refused, and `authenticate` reads that refusal as a
+  failed authentication. A credential stored under parameters the module will
+  not accept cannot be checked, which is not the same as being correct.
+
+### Breaking
+
+Eight signatures became fallible. In each case the operation needs random bytes
+or a cryptographic module that is not in its error state, and there is no safe
+value to return when it cannot have them — a predictable salt, a guessable
+bearer token or a keypair from a known seed would all *work*, and mean nothing.
+
+| Was | Is | At the call site |
+| --- | --- | --- |
+| `EncryptionKey::generate_salt() -> [u8; 16]` | `-> Result<[u8; 16], String>` | add `?` |
+| `PQKeyPair::generate() -> Self` | `-> Result<Self, String>` | add `?` |
+| `PQKeyPair::sign(&self, &[u8]) -> PQSignature` | `-> Result<PQSignature, String>` | add `?` |
+| `Commit::sign(&mut self, &PQKeyPair)` | `-> Result<(), String>` | add `?` |
+| `Tag::sign(&mut self, &PQKeyPair)` | `-> Result<(), String>` | add `?` |
+| `SessionStore::create(..) -> String` | `-> Result<String, String>` | add `?` |
+| `DidKeyPair::generate(DidMethod) -> Self` | `-> Result<Self, LitError>` | add `?` |
+| `AuditLog::get_or_create_key` (internal) | propagates the DRBG error | — |
+
+Three more breaks:
+
+- **`PQKeyPair`'s fields are private.** `public_key` and `secret_key` were
+  public fields holding `pqcrypto-mldsa`'s opaque key types, which no longer
+  exist. Read the public key with `keypair.public_key() -> &[u8]`; the secret
+  key is held in a zeroizing buffer and is not reachable from outside the
+  module, because nothing in Lit read it and a signing key anything can copy is
+  one more place for it to be left behind in memory.
+
+- **Every response struct is `#[non_exhaustive]`.** All 68 in `src/response.rs`
+  plus `AbsorbResponse`, `AiResponse`, `CleanResponse` and `OpLogResponse`.
+  1.8.0 added two public fields to `SandboxResponse`, disclosed that as a break
+  shipped in a minor, and said marking these was the fix and belonged in a
+  major; this is that major. An external crate can no longer build one with a
+  struct literal, and so can no longer be broken by a field arriving later.
+  Reading every field, matching with `..` and deserializing are all unaffected,
+  which is what these types are for. Ten of them — `Did`, `Ucan`, `Trust`,
+  `Issue`, `Pr`, `Subscribe`, `Delegate`, `Federation`, `Ontology` and
+  `Schema` — gained `new(action, message)` with `.with_details(..)` and one
+  identifying setter, because `src/main.rs` is a separate crate from the
+  library and was building them with literals in 36 places. Those 36 sites read
+  better for it: `action` and `message` are always present and everything else
+  was `None` spelled out.
+
+- **The MSRV is 1.87**, up from 1.82, which is what IronCrypto's workspace
+  requires.
+
+### Verified
+
+- `cargo test` green end to end: **549 tests pass, 0 fail, 1 ignored** — 189 in
+  the library, 283 in `command_tests`, and 77 across the binary's own tests,
+  `adversarial_test`, `concurrency_test`, `feature_integration_test`,
+  `network_integration_test` and `performance_benchmarks`.
+  `clippy --all-targets -- -D warnings` clean, and it recompiled `litvc 2.0.0`
+  rather than replaying a cache, which is the only way to tell those two apart.
+  `cargo fmt --check` clean.
+- **1.8.0 and 2.0.0 binaries read each other's repositories.** Built 1.8.0 from
+  a worktree at the previous commit and ran both against the same working
+  trees: 2.0.0 encrypted a repository and 1.8.0 read its log, status and
+  encrypted index out of it; 1.8.0 encrypted another and signed an annotated
+  tag, and 2.0.0 read the repository and reported `"valid": true` on that
+  signature — an ML-DSA-87 signature produced through PQClean and verified by
+  `ic_mldsa::sign87`. Then the reverse: 2.0.0 signed a tag and 1.8.0 verified
+  it. Timed in release, the whole `migrate-encryption` command takes 0.661 s,
+  which is where the 0.6 s quoted above comes from rather than an extrapolation
+  from a microbenchmark.
+- The primitive-by-primitive cross-check described at the top of this entry,
+  run against both libraries in one binary before either was removed. It is the
+  reason this release claims no data migration rather than hoping for none: two
+  implementations of the same standard agreeing on paper is not the same as
+  agreeing byte for byte, and ML-DSA-87 in particular has a context-string
+  framing that a conforming implementation can get right in two incompatible
+  ways.
+
+### Still outstanding
+
+- **TLS is the one piece of cryptography this release did not move.** Lit
+  terminates TLS through `tiny_http`'s `ssl-rustls` feature, which pins
+  `rustls` 0.20 — four years before rustls grew the `CryptoProvider` interface
+  that `ic-rustls` plugs into. So `ring` 0.16 is still in the tree, with its C
+  and assembly, and it is now the only C left in anything cryptographic that
+  Lit links. Moving it means replacing the HTTP server's TLS termination or
+  moving to IronSocketLayer, which is a larger change than swapping a
+  primitive, and `docs/SELF_HOSTING.md`'s proxy pattern remains the answer for
+  a deployment that must demonstrate validated cryptography in transit.
+
 ## [1.8.0] - 2026-09-27
 
 > **One technically breaking change, disclosed rather than buried.**

@@ -116,11 +116,7 @@ pub fn execute_at(
                 Some(h) => {
                     let val = h.value.as_str();
                     val.starts_with("Bearer ")
-                        && subtle::ConstantTimeEq::ct_eq(
-                            &val.as_bytes()[7..],
-                            expected_token.as_bytes(),
-                        )
-                        .into()
+                        && ic_core::ct::verify(expected_token.as_bytes(), &val.as_bytes()[7..])
                 }
                 None => false,
             };

@@ -56,23 +56,39 @@ FIPS 140-3 defines four security levels (1-4), with increasing security requirem
 - `src/crypto/encryption.rs` - AES-256-GCM encryption engine
 - `src/crypto/fips.rs` - FIPS 140-3 self-tests and validation
 - `src/crypto/mod.rs` - Cryptographic configuration
-- `aes-gcm` crate - CAVP-validated AES-GCM implementation
-- `pbkdf2` crate - PBKDF2 key derivation
-- `sha2` crate - SHA-2 family hash functions
+- `src/crypto/random.rs` - the module's SP 800-90A DRBG
+- `ic-cipher` - AES and AES-GCM
+- `ic-kdf` - PBKDF2 key derivation
+- `ic-mac` - HMAC
+- `ic-hash` - SHA-2 and SHA-3 family hash functions
+- `ic-drbg` - HMAC_DRBG
+- `ic-mldsa` - ML-DSA-87
+
+All six are IronCrypto crates (the IronSecurity stack), pure Rust with no C and
+no build scripts, which makes the boundary above the whole of what executes —
+there is no vendored object code inside it.
 
 ### Approved Algorithms
 
-All cryptographic algorithms implemented use CAVP (Cryptographic Algorithm Validation Program) validated implementations:
+Every algorithm below is one FIPS 140-3 approves, and each implementation is
+checked against the vectors NIST publishes for it. **None of them is CAVP
+validated**, and no amount of vector agreement substitutes for that: CAVP
+validation is a test performed by an accredited laboratory on a specific
+module, and no pure-Rust cryptographic library currently holds one. A system
+that must demonstrate validated cryptography needs a validated module, and
+`docs/SELF_HOSTING.md` describes the arrangement that gives it one.
 
-| Algorithm              | Standard               | Purpose                  | Implementation  |
-| ---------------------- | ---------------------- | ------------------------ | --------------- |
-| **AES-256-GCM**        | FIPS 197, SP 800-38D   | Authenticated encryption | `aes-gcm` crate |
-| **PBKDF2-HMAC-SHA512** | SP 800-132, FIPS 198-1 | Key derivation           | `pbkdf2` crate  |
-| **SHA-256**            | FIPS 180-4             | Hashing                  | `sha2` crate    |
-| **SHA-512**            | FIPS 180-4             | Hashing                  | `sha2` crate    |
-| **SHA3-512**           | FIPS 202               | Hashing                  | `sha3` crate    |
-| **HMAC-SHA-256**       | FIPS 198-1             | Message authentication   | `hmac` + `sha2` |
-| **HMAC-SHA-512**       | FIPS 198-1             | Message authentication   | `hmac` + `sha2` |
+| Algorithm              | Standard               | Purpose                  | Implementation |
+| ---------------------- | ---------------------- | ------------------------ | -------------- |
+| **AES-256-GCM**        | FIPS 197, SP 800-38D   | Authenticated encryption | `ic-cipher`    |
+| **PBKDF2-HMAC-SHA512** | SP 800-132, FIPS 198-1 | Key derivation           | `ic-kdf`       |
+| **SHA-256**            | FIPS 180-4             | Hashing                  | `ic-hash`      |
+| **SHA-512**            | FIPS 180-4             | Hashing                  | `ic-hash`      |
+| **SHA3-512**           | FIPS 202               | Hashing                  | `ic-hash`      |
+| **HMAC-SHA-256**       | FIPS 198-1             | Message authentication   | `ic-mac`       |
+| **HMAC-SHA-512**       | FIPS 198-1             | Message authentication   | `ic-mac`       |
+| **HMAC_DRBG**          | SP 800-90A Rev. 1      | Random bit generation    | `ic-drbg`      |
+| **ML-DSA-87**          | FIPS 204               | Signatures               | `ic-mldsa`     |
 
 ### Non-Approved Algorithms
 
@@ -198,9 +214,9 @@ When `fips_mode = true`, only approved algorithms are permitted.
 - Confidentiality: AES-256 encryption
 - Integrity: GMAC authentication tag
 - Authenticity: Prevents forgery and tampering
-- Nonce uniqueness: Enforced via OS CSPRNG
+- Nonce uniqueness: 96 random bits from the module's SP 800-90A DRBG
 
-**Implementation**: `aes-gcm` crate (Rust Crypto project, CAVP validated)
+**Implementation**: `ic-cipher` (IronCrypto), checked against NIST's GCM vectors
 
 **Compliance**:
 - ✅ FIPS 197 (AES)
@@ -461,17 +477,29 @@ Lit's cryptographic implementation can be validated through:
 3. **Integration Testing**: Full encryption workflow tested (38/38 tests passing)
 4. **Compliance Audit**: This document + source code review
 
-### CAVP Validated Libraries
+### Vector-checked libraries, not validated ones
 
-Lit uses Rust cryptography crates that implement CAVP-validated algorithms:
+Lit's cryptography is IronCrypto (the IronSecurity stack):
 
-- **`aes-gcm`**: Pure Rust AES-GCM (RustCrypto project)
-- **`sha2`**: SHA-256, SHA-512 (RustCrypto project)
-- **`sha3`**: SHA3-512 (RustCrypto project)
-- **`hmac`**: HMAC implementation (RustCrypto project)
-- **`pbkdf2`**: PBKDF2 key derivation (RustCrypto project)
+- **`ic-cipher`**: AES, AES-GCM, AES-GCM-SIV
+- **`ic-hash`**: SHA-2, SHA-3, SHAKE, BLAKE2
+- **`ic-mac`**: HMAC, CMAC, KMAC
+- **`ic-kdf`**: PBKDF2, HKDF, Argon2
+- **`ic-drbg`**: HMAC_DRBG and CTR_DRBG
+- **`ic-mldsa`**: ML-DSA, checked against NIST's ACVP vectors
 
-**Note**: While the Rust implementations are not individually CAVP validated, they implement the same algorithms as validated implementations and pass all NIST KAT test vectors.
+**Say this precisely**: none of these is CAVP validated, and neither were the
+crates they replaced. What they have is agreement with the vectors NIST
+publishes, which is evidence the algorithm is implemented correctly and is not
+evidence of a validated module. The two are different claims and this document
+previously ran them together.
+
+One thing did change with the switch, and it is about provenance rather than
+validation: IronCrypto implements every primitive itself, with no third-party
+dependency and no C, so the code inside the cryptographic boundary is the code
+in that workspace. The previous arrangement reached PQClean's C through
+`pqcrypto-mldsa`, which a software boundary has to account for and cannot
+inspect in the same way.
 
 ### Continuous Compliance
 

@@ -6,8 +6,9 @@
 //! Format: did:lit:<base58-encoded-public-key>
 
 use crate::errors::LitError;
+use ic_core::traits::Digest;
+use ic_hash::Sha3_256;
 use serde::{Deserialize, Serialize};
-use sha3::{Digest, Sha3_256};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -49,40 +50,28 @@ pub struct DidKeyPair {
 }
 
 impl DidKeyPair {
-    /// Generate a new DID keypair
-    pub fn generate(method: DidMethod) -> Self {
-        let mut rng_bytes = [0u8; 32];
-        // Use OS random source
-        #[cfg(target_os = "windows")]
-        {
-            use std::io::Read;
-            if let Ok(mut f) = fs::File::open("/dev/urandom").or_else(|_| fs::File::open("NUL")) {
-                let _ = f.read_exact(&mut rng_bytes);
-            }
-            // Fallback: use timestamp + thread ID for entropy
-            if rng_bytes == [0u8; 32] {
-                let ts = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0) as u64;
-                let tid = std::thread::current().id();
-                let seed = format!("{}{:?}{}", ts, tid, std::process::id());
-                let hash = Sha3_256::digest(seed.as_bytes());
-                rng_bytes.copy_from_slice(&hash[..32]);
-            }
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            use std::io::Read;
-            if let Ok(mut f) = fs::File::open("/dev/urandom") {
-                let _ = f.read_exact(&mut rng_bytes);
-            }
-        }
+    /// Generate a new DID keypair.
+    ///
+    /// The seed comes from [`crate::crypto::random`], the module's SP 800-90A
+    /// DRBG. It used to be read straight out of `/dev/urandom`, with two
+    /// consequences worth recording because a passing test showed neither: on
+    /// Windows that path does not exist, so the code fell through to hashing a
+    /// timestamp, a thread id and a process id, which anyone who knows roughly
+    /// when the identity was created can search; and on Unix a failed read left
+    /// the seed all zeroes, which would give every identity on the machine the
+    /// same key. A seed that cannot be obtained is now an error instead.
+    pub fn generate(method: DidMethod) -> Result<Self, LitError> {
+        let rng_bytes = crate::crypto::random::array::<32>().map_err(|e| {
+            LitError::General(format!("Failed to generate DID key material: {}", e))
+        })?;
 
         // Derive a deterministic keypair from the random bytes
         let mut hasher = Sha3_256::new();
-        hasher.update(rng_bytes);
+        hasher.update(&rng_bytes);
         let private_bytes = hasher.finalize();
 
         let mut pub_hasher = Sha3_256::new();
-        pub_hasher.update(private_bytes);
+        pub_hasher.update(&private_bytes);
         let public_bytes = pub_hasher.finalize();
 
         let public_hex = hex::encode(public_bytes);
@@ -92,13 +81,13 @@ impl DidKeyPair {
         let did_id = base58_encode(&public_bytes);
         let did = format!("did:{}:{}", DID_METHOD, did_id);
 
-        DidKeyPair {
+        Ok(DidKeyPair {
             did,
             method,
             public_key: public_hex,
             private_key: Some(private_hex),
             created: chrono::Utc::now().timestamp(),
-        }
+        })
     }
 
     /// Get the DID string
@@ -152,7 +141,7 @@ impl DidKeyPair {
         let expected = hasher.finalize();
 
         // Constant-time comparison
-        Ok(subtle::ConstantTimeEq::ct_eq(signature, expected.as_slice()).into())
+        Ok(ic_core::ct::verify(expected.as_slice(), signature))
     }
 }
 
@@ -326,7 +315,7 @@ mod tests {
 
     #[test]
     fn test_did_generation() {
-        let keypair = DidKeyPair::generate(DidMethod::Ed25519);
+        let keypair = DidKeyPair::generate(DidMethod::Ed25519).unwrap();
         assert!(keypair.did.starts_with("did:lit:"));
         assert!(!keypair.public_key.is_empty());
         assert!(keypair.private_key.is_some());
@@ -334,7 +323,7 @@ mod tests {
 
     #[test]
     fn test_did_document() {
-        let keypair = DidKeyPair::generate(DidMethod::Ed25519);
+        let keypair = DidKeyPair::generate(DidMethod::Ed25519).unwrap();
         let doc = DidDocument::from_keypair(&keypair);
         assert_eq!(doc.id, keypair.did);
         assert_eq!(doc.verification_method.len(), 1);
@@ -342,7 +331,7 @@ mod tests {
 
     #[test]
     fn test_sign_verify() {
-        let keypair = DidKeyPair::generate(DidMethod::Ed25519);
+        let keypair = DidKeyPair::generate(DidMethod::Ed25519).unwrap();
         let data = b"test message";
         let sig = keypair.sign(data).unwrap();
         // Note: verify uses public-key based derivation, not private key

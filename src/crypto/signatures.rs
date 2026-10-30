@@ -1,8 +1,23 @@
-/// Post-quantum digital signatures using NIST ML-DSA
-/// NIST FIPS 204 - Module-Lattice-Based Digital Signature Standard
-use pqcrypto_mldsa::mldsa87;
-use pqcrypto_traits::sign::{DetachedSignature as _, PublicKey as _};
+//! Post-quantum digital signatures: ML-DSA-87, NIST FIPS 204.
+//!
+//! The implementation is IronCrypto's [`ic_mldsa::sign87`], checked against
+//! every ML-DSA-87 key-generation and pure-signature case in NIST's ACVP
+//! vectors.
+//!
+//! ## This is wire-compatible with what Lit wrote before
+//!
+//! Lit previously used `pqcrypto-mldsa`, a binding to PQClean's C
+//! implementation. Both are FIPS 204 with an empty context string, so the
+//! encodings are the ones the standard tabulates — 2592-byte public keys,
+//! 4896-byte secret keys, 4627-byte signatures — and a signature made by
+//! either verifies under the other. That was measured in both directions
+//! before the switch rather than inferred from the fact that both name the
+//! same standard. Every signature already stored in a commit or a tag still
+//! verifies.
+
+use ic_mldsa::sign87;
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 /// Post-quantum signature using ML-DSA-87 (FIPS 204)
 /// ML-DSA-87 provides NIST security level 5 (highest)
@@ -16,48 +31,104 @@ pub struct PQSignature {
     pub algorithm: String,
 }
 
-/// Post-quantum keypair
+/// Post-quantum keypair.
+///
+/// The secret key is held in a [`Zeroizing`] buffer and is not reachable from
+/// outside this module. It used to be a public field holding the binding
+/// library's opaque key type; nothing in Lit read it, and a signing key that
+/// anything can copy is one more place for it to be left behind in memory.
 pub struct PQKeyPair {
-    pub public_key: mldsa87::PublicKey,
-    pub secret_key: mldsa87::SecretKey,
+    public_key: Box<[u8; sign87::PUBLIC_KEY_LEN]>,
+    secret_key: Zeroizing<Vec<u8>>,
 }
 
 impl PQKeyPair {
-    /// Generate a new quantum-resistant keypair
-    pub fn generate() -> Self {
-        let (pk, sk) = mldsa87::keypair();
-        PQKeyPair {
-            public_key: pk,
-            secret_key: sk,
+    /// Generate a new quantum-resistant keypair.
+    ///
+    /// Fails when the random bit generator is unavailable. A keypair from a
+    /// predictable seed is worse than no keypair: it would sign, and the
+    /// signature would mean nothing.
+    pub fn generate() -> Result<Self, String> {
+        let seed = crate::crypto::random::array::<32>()?;
+        let mut public_key = Box::new([0u8; sign87::PUBLIC_KEY_LEN]);
+        let mut secret_key = Zeroizing::new(vec![0u8; sign87::SECRET_KEY_LEN]);
+
+        // `keygen` returns false only when the module is in its error state —
+        // a self-test has failed and nothing it computes can be vouched for.
+        let secret: &mut [u8; sign87::SECRET_KEY_LEN] = secret_key
+            .as_mut_slice()
+            .try_into()
+            .expect("the buffer was allocated at SECRET_KEY_LEN");
+        if !sign87::keygen(&seed, &mut public_key, secret) {
+            return Err(
+                "ML-DSA-87 key generation failed: the cryptographic module is in its error state"
+                    .to_string(),
+            );
         }
+
+        Ok(PQKeyPair {
+            public_key,
+            secret_key,
+        })
     }
 
-    /// Sign a message with post-quantum signature
-    pub fn sign(&self, message: &[u8]) -> PQSignature {
-        let sig = mldsa87::detached_sign(message, &self.secret_key);
+    /// The public key, as it appears in a [`PQSignature`].
+    pub fn public_key(&self) -> &[u8] {
+        self.public_key.as_slice()
+    }
 
-        PQSignature {
-            signature: sig.as_bytes().to_vec(),
-            public_key: self.public_key.as_bytes().to_vec(),
-            algorithm: "ML-DSA-87".to_string(),
+    /// Sign a message with post-quantum signature.
+    pub fn sign(&self, message: &[u8]) -> Result<PQSignature, String> {
+        // Hedged signing: FIPS 204 mixes 32 fresh random bytes into the
+        // signature. Zeros would give the deterministic variant, which also
+        // conforms, but hedged is what the standard recommends and what the
+        // previous binding did.
+        let rnd = crate::crypto::random::array::<32>()?;
+        let secret: &[u8; sign87::SECRET_KEY_LEN] = self
+            .secret_key
+            .as_slice()
+            .try_into()
+            .map_err(|_| "Malformed ML-DSA-87 secret key".to_string())?;
+
+        let mut signature = vec![0u8; sign87::SIGNATURE_LEN];
+        let sig: &mut [u8; sign87::SIGNATURE_LEN] = signature
+            .as_mut_slice()
+            .try_into()
+            .expect("the buffer was allocated at SIGNATURE_LEN");
+        if !sign87::sign(secret, message, b"", &rnd, sig) {
+            return Err(
+                "ML-DSA-87 signing failed: the cryptographic module is in its error state"
+                    .to_string(),
+            );
         }
+
+        Ok(PQSignature {
+            signature,
+            public_key: self.public_key.to_vec(),
+            algorithm: "ML-DSA-87".to_string(),
+        })
     }
 }
 
 impl PQSignature {
-    /// Verify a post-quantum signature
+    /// Verify a post-quantum signature.
     pub fn verify(&self, message: &[u8]) -> Result<(), String> {
-        // Reconstruct public key
-        let pk =
-            mldsa87::PublicKey::from_bytes(&self.public_key).map_err(|_| "Invalid public key")?;
+        let pk: &[u8; sign87::PUBLIC_KEY_LEN] = self
+            .public_key
+            .as_slice()
+            .try_into()
+            .map_err(|_| "Invalid public key".to_string())?;
+        let sig: &[u8; sign87::SIGNATURE_LEN] = self
+            .signature
+            .as_slice()
+            .try_into()
+            .map_err(|_| "Invalid signature".to_string())?;
 
-        // Reconstruct signature
-        let sig = mldsa87::DetachedSignature::from_bytes(&self.signature)
-            .map_err(|_| "Invalid signature")?;
-
-        // Verify
-        mldsa87::verify_detached_signature(&sig, message, &pk)
-            .map_err(|_| "Signature verification failed".to_string())
+        if sign87::verify(pk, message, b"", sig) {
+            Ok(())
+        } else {
+            Err("Signature verification failed".to_string())
+        }
     }
 }
 
@@ -67,14 +138,69 @@ mod tests {
 
     #[test]
     fn test_pq_signature() {
-        let keypair = PQKeyPair::generate();
+        let keypair = PQKeyPair::generate().unwrap();
         let message = b"Test commit message";
 
-        let signature = keypair.sign(message);
+        let signature = keypair.sign(message).unwrap();
         assert!(signature.verify(message).is_ok());
 
         // Verify wrong message fails
         let wrong_message = b"Wrong message";
         assert!(signature.verify(wrong_message).is_err());
+    }
+
+    /// The encodings FIPS 204 tabulates for ML-DSA-87. A key or signature of
+    /// any other length would not be readable by what Lit wrote before, so the
+    /// sizes are pinned here rather than taken from whatever the library
+    /// happens to produce.
+    #[test]
+    fn the_encodings_are_the_standard_sizes() {
+        assert_eq!(sign87::PUBLIC_KEY_LEN, 2592);
+        assert_eq!(sign87::SECRET_KEY_LEN, 4896);
+        assert_eq!(sign87::SIGNATURE_LEN, 4627);
+
+        let keypair = PQKeyPair::generate().unwrap();
+        let signature = keypair.sign(b"size probe").unwrap();
+        assert_eq!(keypair.public_key().len(), 2592);
+        assert_eq!(signature.public_key.len(), 2592);
+        assert_eq!(signature.signature.len(), 4627);
+        assert_eq!(signature.algorithm, "ML-DSA-87");
+    }
+
+    /// A tampered signature must not verify, and a truncated one must be
+    /// refused as malformed rather than panicking on the length conversion.
+    #[test]
+    fn tampering_and_truncation_are_both_refused() {
+        let keypair = PQKeyPair::generate().unwrap();
+        let mut signature = keypair.sign(b"tamper probe").unwrap();
+
+        signature.signature[7] ^= 1;
+        assert!(signature.verify(b"tamper probe").is_err());
+
+        signature.signature.truncate(100);
+        assert_eq!(
+            signature.verify(b"tamper probe"),
+            Err("Invalid signature".to_string())
+        );
+
+        let mut signature = keypair.sign(b"tamper probe").unwrap();
+        signature.public_key.pop();
+        assert_eq!(
+            signature.verify(b"tamper probe"),
+            Err("Invalid public key".to_string())
+        );
+    }
+
+    /// Two keypairs are independent: one's signature must not verify under the
+    /// other's key. This is what catches a seed that is not actually random.
+    #[test]
+    fn two_keypairs_are_distinct() {
+        let a = PQKeyPair::generate().unwrap();
+        let b = PQKeyPair::generate().unwrap();
+        assert_ne!(a.public_key(), b.public_key());
+
+        let mut forged = a.sign(b"crossed").unwrap();
+        forged.public_key = b.public_key().to_vec();
+        assert!(forged.verify(b"crossed").is_err());
     }
 }

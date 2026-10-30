@@ -113,7 +113,7 @@ pub fn rotate_with_passphrases(
 
     // The new key is derived here rather than by initializing a manager from
     // the key file, which still holds the old salt.
-    let new_salt = EncryptionKey::generate_salt();
+    let new_salt = EncryptionKey::generate_salt()?;
     let new_key = EncryptionKey::from_passphrase(new_passphrase, &new_salt)?;
     let new_manager = EncryptionManager::from_key(config.clone(), &new_key)?;
 

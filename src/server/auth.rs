@@ -19,15 +19,12 @@
 //! a plaintext password, and comparison is constant-time.
 
 use crate::crypto::encryption::{allow_replacement, restrict_to_owner};
-use aes_gcm::aead::{rand_core::RngCore, OsRng};
-use pbkdf2::pbkdf2_hmac;
+use ic_mac::HmacSha512;
 use serde::{Deserialize, Serialize};
-use sha2::Sha512;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
-use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 /// PBKDF2 iterations, matching `crypto::encryption` (NIST SP 800-132).
@@ -394,10 +391,19 @@ impl UserStore {
     }
 
     /// Derive a verifier from `password` and `salt`.
-    fn derive(password: &str, salt: &[u8], iterations: u32) -> Zeroizing<Vec<u8>> {
+    ///
+    /// Fallible, where the previous implementation was not: IronCrypto enforces
+    /// SP 800-132's floors inside `pbkdf2` — at least 1000 iterations and a
+    /// 128-bit salt — so a record whose `iterations` or `salt` has been edited
+    /// below them is refused here instead of silently producing a weak
+    /// verifier. Callers treat that as a failed authentication, which is the
+    /// right reading: a credential stored under parameters the module will not
+    /// accept cannot be checked.
+    fn derive(password: &str, salt: &[u8], iterations: u32) -> Result<Zeroizing<Vec<u8>>, String> {
         let mut out = Zeroizing::new(vec![0u8; VERIFIER_SIZE]);
-        pbkdf2_hmac::<Sha512>(password.as_bytes(), salt, iterations, out.as_mut_slice());
-        out
+        ic_kdf::pbkdf2::<HmacSha512>(password.as_bytes(), salt, iterations, out.as_mut_slice())
+            .map_err(|e| format!("Password derivation failed: {}", e))?;
+        Ok(out)
     }
 
     /// Create an account. Fails if the username is taken.
@@ -420,9 +426,8 @@ impl UserStore {
         }
         Self::check_password_policy(username, password)?;
 
-        let mut salt = [0u8; SALT_SIZE];
-        OsRng.fill_bytes(&mut salt);
-        let verifier = Self::derive(password, &salt, PBKDF2_ITERATIONS);
+        let salt = crate::crypto::random::array::<SALT_SIZE>()?;
+        let verifier = Self::derive(password, &salt, PBKDF2_ITERATIONS)?;
 
         self.users.insert(
             key,
@@ -453,9 +458,8 @@ impl UserStore {
             .get_mut(&key)
             .ok_or_else(|| format!("No such account '{}'", username))?;
 
-        let mut salt = [0u8; SALT_SIZE];
-        OsRng.fill_bytes(&mut salt);
-        let verifier = Self::derive(password, &salt, PBKDF2_ITERATIONS);
+        let salt = crate::crypto::random::array::<SALT_SIZE>()?;
+        let verifier = Self::derive(password, &salt, PBKDF2_ITERATIONS)?;
         user.salt = hex::encode(salt);
         user.verifier = hex::encode(verifier.as_slice());
         user.iterations = PBKDF2_ITERATIONS;
@@ -608,8 +612,12 @@ impl UserStore {
         let Ok(expected) = hex::decode(&user.verifier) else {
             return AuthOutcome::InvalidCredentials;
         };
-        let candidate = Self::derive(password, &salt, user.iterations);
-        let matches: bool = candidate.as_slice().ct_eq(expected.as_slice()).into();
+        // A stored record whose parameters the module refuses cannot be
+        // checked, so it is not a match.
+        let Ok(candidate) = Self::derive(password, &salt, user.iterations) else {
+            return AuthOutcome::InvalidCredentials;
+        };
+        let matches = ic_core::ct::verify(expected.as_slice(), candidate.as_slice());
 
         if matches {
             if let Some(u) = self.users.get_mut(&key) {

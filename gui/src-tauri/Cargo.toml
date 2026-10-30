@@ -2,7 +2,7 @@
 name = "lit-gui"
 version = "1.0.0"
 edition = "2021"
-rust-version = "1.82"
+rust-version = "1.87"
 description = "Lit VCS Desktop GUI"
 
 [lib]

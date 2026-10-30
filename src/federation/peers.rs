@@ -3,8 +3,9 @@
 //! Manages known peers, their DIDs, endpoints, and synchronization state.
 
 use crate::errors::LitError;
+use ic_core::traits::Digest;
+use ic_hash::Sha3_256;
 use serde::{Deserialize, Serialize};
-use sha3::{Digest, Sha3_256};
 use std::fs;
 use std::path::Path;
 

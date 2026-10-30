@@ -139,8 +139,11 @@ fn create_annotated_tag(
     );
 
     if sign {
-        let keypair = crate::crypto::signatures::PQKeyPair::generate();
-        tag.sign(&keypair);
+        let keypair = crate::crypto::signatures::PQKeyPair::generate().map_err(|e| {
+            crate::errors::LitError::General(format!("Failed to generate signing key: {}", e))
+        })?;
+        tag.sign(&keypair)
+            .map_err(|e| crate::errors::LitError::General(format!("Failed to sign tag: {}", e)))?;
     }
 
     let tag_obj = Object::Tag(tag);

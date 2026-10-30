@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod encryption;
 pub mod fips;
+pub mod random;
 /// Cryptographic primitives module
 /// Implements NIST-approved post-quantum cryptography standards
 /// Cryptographic operations for Lit version control

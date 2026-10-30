@@ -14,9 +14,9 @@
 //! documented as not applicable rather than claimed; see docs/NIST_800-171.md.
 
 use crate::server::auth::Role;
-use aes_gcm::aead::{rand_core::RngCore, OsRng};
+use ic_core::traits::Digest;
+use ic_hash::Sha3_512;
 use serde::Serialize;
-use sha3::{Digest, Sha3_512};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
@@ -114,7 +114,16 @@ impl SessionStore {
 
     /// Create a session for an authenticated account, returning the bearer
     /// token. The token is the only copy; the store keeps a digest.
-    pub fn create(&mut self, username: &str, role: Role, remote: Option<IpAddr>) -> String {
+    ///
+    /// Fails when the random bit generator is unavailable. There is no
+    /// fallback: a guessable bearer token is an unauthenticated session that
+    /// looks authenticated.
+    pub fn create(
+        &mut self,
+        username: &str,
+        role: Role,
+        remote: Option<IpAddr>,
+    ) -> Result<String, String> {
         self.reap();
 
         // Enforce the per-account concurrency cap by evicting the oldest.
@@ -132,8 +141,7 @@ impl SessionStore {
             }
         }
 
-        let mut raw = [0u8; TOKEN_SIZE];
-        OsRng.fill_bytes(&mut raw);
+        let raw = crate::crypto::random::array::<TOKEN_SIZE>()?;
         let token = hex::encode(raw);
         let now = Instant::now();
 
@@ -148,7 +156,7 @@ impl SessionStore {
                 created_rfc3339: chrono::Utc::now().to_rfc3339(),
             },
         );
-        token
+        Ok(token)
     }
 
     /// Validate a bearer token and mark the session active.
@@ -252,7 +260,7 @@ mod tests {
     #[test]
     fn a_created_session_validates_and_carries_its_role() {
         let mut store = SessionStore::new(policy(900, 3600));
-        let token = store.create("alice", Role::Maintainer, None);
+        let token = store.create("alice", Role::Maintainer, None).unwrap();
         let session = store.validate(&token).expect("session should validate");
         assert_eq!(session.username, "alice");
         assert_eq!(session.role, Role::Maintainer);
@@ -267,7 +275,7 @@ mod tests {
     #[test]
     fn the_raw_token_is_not_used_as_the_key() {
         let mut store = SessionStore::new(SessionPolicy::default());
-        let token = store.create("alice", Role::Reader, None);
+        let token = store.create("alice", Role::Reader, None).unwrap();
         assert!(!store.sessions.contains_key(&token));
         assert!(store.sessions.contains_key(&SessionStore::digest(&token)));
     }
@@ -277,7 +285,7 @@ mod tests {
         // A zero-length idle limit makes any subsequent use "idle", which is
         // the boundary the comparison has to get right.
         let mut store = SessionStore::new(policy(0, 3600));
-        let token = store.create("alice", Role::Reader, None);
+        let token = store.create("alice", Role::Reader, None).unwrap();
         assert_eq!(store.validate(&token), Err(SessionError::IdleTimeout));
         // The session is gone, not merely refused.
         assert_eq!(store.validate(&token), Err(SessionError::Unknown));
@@ -286,16 +294,16 @@ mod tests {
     #[test]
     fn a_session_past_its_absolute_lifetime_is_terminated() {
         let mut store = SessionStore::new(policy(900, 0));
-        let token = store.create("alice", Role::Reader, None);
+        let token = store.create("alice", Role::Reader, None).unwrap();
         assert_eq!(store.validate(&token), Err(SessionError::LifetimeExceeded));
     }
 
     #[test]
     fn terminating_a_user_drops_every_session_they_hold() {
         let mut store = SessionStore::new(SessionPolicy::default());
-        let a = store.create("alice", Role::Reader, None);
-        let b = store.create("alice", Role::Reader, None);
-        let c = store.create("bob", Role::Reader, None);
+        let a = store.create("alice", Role::Reader, None).unwrap();
+        let b = store.create("alice", Role::Reader, None).unwrap();
+        let c = store.create("bob", Role::Reader, None).unwrap();
         assert_eq!(store.terminate_user("alice"), 2);
         assert_eq!(store.validate(&a), Err(SessionError::Unknown));
         assert_eq!(store.validate(&b), Err(SessionError::Unknown));
@@ -305,7 +313,7 @@ mod tests {
     #[test]
     fn explicit_termination_invalidates_the_token() {
         let mut store = SessionStore::new(SessionPolicy::default());
-        let token = store.create("alice", Role::Reader, None);
+        let token = store.create("alice", Role::Reader, None).unwrap();
         assert_eq!(store.terminate(&token).as_deref(), Some("alice"));
         assert_eq!(store.validate(&token), Err(SessionError::Unknown));
     }
@@ -317,9 +325,9 @@ mod tests {
             max_lifetime: Duration::from_secs(3600),
             max_per_user: 2,
         });
-        let first = store.create("alice", Role::Reader, None);
-        let second = store.create("alice", Role::Reader, None);
-        let third = store.create("alice", Role::Reader, None);
+        let first = store.create("alice", Role::Reader, None).unwrap();
+        let second = store.create("alice", Role::Reader, None).unwrap();
+        let third = store.create("alice", Role::Reader, None).unwrap();
         assert_eq!(store.validate(&first), Err(SessionError::Unknown));
         assert!(store.validate(&second).is_ok());
         assert!(store.validate(&third).is_ok());
@@ -328,8 +336,8 @@ mod tests {
     #[test]
     fn two_sessions_never_share_a_token() {
         let mut store = SessionStore::new(SessionPolicy::default());
-        let a = store.create("alice", Role::Reader, None);
-        let b = store.create("bob", Role::Reader, None);
+        let a = store.create("alice", Role::Reader, None).unwrap();
+        let b = store.create("bob", Role::Reader, None).unwrap();
         assert_ne!(a, b);
         assert_eq!(a.len(), TOKEN_SIZE * 2);
     }

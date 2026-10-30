@@ -10,8 +10,14 @@
 //!
 //! Lit terminates TLS with `rustls`, whose default cryptographic provider is
 //! **not** a FIPS 140-3 validated module. `03.13.11` requires FIPS-validated
-//! cryptography to protect CUI. Lit's *at-rest* cryptography goes through the
-//! FIPS module in `crypto::fips`; its TLS does not.
+//! cryptography to protect CUI, so this does not meet it.
+//!
+//! Neither does Lit's at-rest cryptography, and this comment used to imply
+//! otherwise by contrasting the two. The at-rest side is IronCrypto: every
+//! algorithm FIPS-approved and every implementation checked against NIST's
+//! published vectors, which is evidence of correct implementation and is not a
+//! CMVP certificate. `crypto::fips`' self-tests are Lit's own gate, not a
+//! validation.
 //!
 //! So: native TLS here is the right default for an internal deployment and a
 //! large improvement on plaintext, but a system that must demonstrate
@@ -19,6 +25,12 @@
 //! module in front of Lit — see docs/SELF_HOSTING.md for that pattern. This is
 //! stated in the code as well as the docs because the difference is invisible
 //! from the outside: both arrangements serve `https://`.
+//!
+//! There is a second reason this file is where TLS stops: `tiny_http`'s
+//! `ssl-rustls` feature pins `rustls` 0.20, which predates the
+//! `CryptoProvider` interface an IronCrypto provider would plug into. Pointing
+//! Lit's TLS at its own cryptography is a change to the HTTP server, not a
+//! change to a dependency version.
 
 use crate::crypto::encryption::restrict_to_owner;
 use std::fs;

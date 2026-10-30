@@ -38,7 +38,7 @@ mod adversarial_tests {
         fs::remove_file(&key_path).ok();
 
         let correct = "SecureP@ssw0rd123456";
-        let salt = EncryptionKey::generate_salt();
+        let salt = EncryptionKey::generate_salt().unwrap();
         let key = EncryptionKey::from_passphrase(correct, &salt).unwrap();
         key.save(&key_path.to_string_lossy(), correct).unwrap();
 
@@ -121,7 +121,7 @@ mod adversarial_tests {
         use std::collections::HashSet;
 
         let passphrase = "Test-N0nce-Attack!Secure";
-        let salt = EncryptionKey::generate_salt();
+        let salt = EncryptionKey::generate_salt().unwrap();
         let key = EncryptionKey::from_passphrase(passphrase, &salt).unwrap();
         let engine = EncryptionEngine::new(&key).unwrap();
 
@@ -158,7 +158,7 @@ mod adversarial_tests {
         println!("╚═══════════════════════════════════════════════════════════╝\n");
 
         let passphrase = "test-tampering-secure-16";
-        let salt = EncryptionKey::generate_salt();
+        let salt = EncryptionKey::generate_salt().unwrap();
         let key = EncryptionKey::from_passphrase(passphrase, &salt).unwrap();
         let engine = EncryptionEngine::new(&key).unwrap();
 
@@ -243,7 +243,7 @@ mod adversarial_tests {
         println!("[!] ATTACKER: Attempting to set weak passphrases...\n");
 
         for (i, pwd) in weak_passphrases.iter().enumerate() {
-            let salt = EncryptionKey::generate_salt();
+            let salt = EncryptionKey::generate_salt().unwrap();
             match EncryptionKey::from_passphrase(pwd, &salt) {
                 Ok(_) => panic!("⚠️  BREACH: Weak passphrase '{}' accepted!", pwd),
                 Err(e) => println!(

@@ -98,10 +98,12 @@ lit/
 
 ### Dependencies
 - `clap` - CLI argument parsing
-- `sha3` - SHA-3 (NIST FIPS 202) quantum-resistant hashing
-- `blake3` - High-performance cryptographic hash
-- `pqcrypto-dilithium` - ML-DSA post-quantum signatures (NIST FIPS 204)
-- `pqcrypto-kyber` - ML-KEM post-quantum key exchange
+- `ic-hash` - SHA-3 (NIST FIPS 202) and SHA-2 (FIPS 180-4) hashing
+- `ic-cipher` - AES-256-GCM (FIPS 197, SP 800-38D)
+- `ic-kdf` / `ic-mac` / `ic-drbg` - PBKDF2, HMAC, HMAC_DRBG
+- `ic-mldsa` - ML-DSA-87 post-quantum signatures (NIST FIPS 204)
+- `ic-core` - traits, errors, constant-time comparison
+- `blake3` - High-performance cryptographic hash (second half of an object ID)
 - `flate2` - zlib compression
 - `serde`/`serde_json` - Serialization
 - `chrono` - Timestamps

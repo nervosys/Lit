@@ -8,14 +8,11 @@
 /// - PBKDF2-HMAC-SHA512 (NIST SP 800-132) - Password-Based Key Derivation
 /// - DRBG (NIST SP 800-90A Rev. 1) - Deterministic Random Bit Generation
 /// - Key Management (NIST SP 800-57 Part 1 Rev. 5) - Cryptographic Key Management
-use aes_gcm::{
-    aead::{Aead, KeyInit, OsRng},
-    Aes256Gcm, Nonce,
-};
+use ic_cipher::Aes256Gcm;
+use ic_core::traits::Aead;
+use ic_mac::HmacSha512;
 use lazy_static::lazy_static;
-use pbkdf2::pbkdf2_hmac;
 use serde::{Deserialize, Serialize};
-use sha2::Sha512;
 use std::collections::HashMap;
 use std::fs;
 use std::io::IsTerminal;
@@ -59,6 +56,13 @@ struct FailedAttemptTracker {
 
 /// AES-GCM nonce size in bytes (96 bits recommended)
 const NONCE_SIZE: usize = 12;
+
+/// AES-GCM authentication tag size in bytes (128 bits).
+///
+/// IronCrypto's AEAD interface keeps the tag separate from the ciphertext,
+/// where RustCrypto's appended it. Lit's on-disk layout is unchanged — the tag
+/// still follows the ciphertext — so this constant is where the two meet.
+const TAG_SIZE: usize = 16;
 
 /// PBKDF2 iteration count for FIPS 140-3 compliance
 /// NIST SP 800-132 (2010) recommends minimum 10,000
@@ -129,7 +133,8 @@ impl Default for EncryptionConfig {
 /// writes the result back into `encryption.toml`, so moving a repository keeps
 /// it pointed at the same key.
 pub fn default_key_file(repo_path: &Path) -> String {
-    use sha2::{Digest, Sha256};
+    use ic_core::traits::Digest;
+    use ic_hash::Sha256;
 
     let absolute = fs::canonicalize(repo_path).unwrap_or_else(|_| repo_path.to_path_buf());
 
@@ -436,10 +441,11 @@ pub(crate) fn allow_replacement(path: &Path) -> Result<(), String> {
 /// Both parts matter: the file alone would hand back the wrong key after a
 /// `rotate-key` within one process.
 fn derived_key_id(key_file: &str, passphrase: &str) -> String {
-    use sha3::{Digest, Sha3_256};
+    use ic_core::traits::Digest;
+    use ic_hash::Sha3_256;
     let mut hasher = Sha3_256::new();
     hasher.update(key_file.as_bytes());
-    hasher.update([0u8]); // keep the two fields from running together
+    hasher.update(&[0u8]); // keep the two fields from running together
     hasher.update(passphrase.as_bytes());
     hex::encode(hasher.finalize())
 }
@@ -646,12 +652,17 @@ impl EncryptionKey {
         }
 
         let mut key_bytes = [0u8; KEY_SIZE];
-        pbkdf2_hmac::<Sha512>(
+        // PBKDF2-HMAC-SHA512, NIST SP 800-132. IronCrypto enforces the
+        // specification's floors itself — at least 1000 iterations and a
+        // 128-bit salt — so the 600,000 and the 16-byte salt above are checked
+        // rather than merely documented.
+        ic_kdf::pbkdf2::<HmacSha512>(
             passphrase.as_bytes(),
             salt,
             PBKDF2_ITERATIONS,
             &mut key_bytes,
-        );
+        )
+        .map_err(|e| format!("Key derivation failed: {}", e))?;
 
         let mut salt_array = [0u8; SALT_SIZE];
         salt_array.copy_from_slice(salt);
@@ -662,12 +673,13 @@ impl EncryptionKey {
         })
     }
 
-    /// Generate a random salt for key derivation
-    pub fn generate_salt() -> [u8; SALT_SIZE] {
-        use aes_gcm::aead::rand_core::RngCore;
-        let mut salt = [0u8; SALT_SIZE];
-        OsRng.fill_bytes(&mut salt);
-        salt
+    /// Generate a random salt for key derivation.
+    ///
+    /// Returns an error rather than a salt when the random bit generator is
+    /// unavailable. There is no safe fallback: a predictable salt lets one
+    /// precomputed table attack every repository that shares it.
+    pub fn generate_salt() -> Result<[u8; SALT_SIZE], String> {
+        crate::crypto::random::array::<SALT_SIZE>()
     }
 
     /// Load key from encrypted key file
@@ -730,15 +742,15 @@ impl EncryptionKey {
         let key = Self::from_passphrase(passphrase, salt)?;
 
         // Verify passphrase using constant-time comparison
-        use sha2::{Digest, Sha256};
+        use ic_core::traits::Digest;
+        use ic_hash::Sha256;
         let mut hasher = Sha256::new();
         hasher.update(b"lit-passphrase-verification-v1");
         hasher.update(&key.key_bytes);
         let verification_hash = hasher.finalize();
 
         // Constant-time comparison to prevent timing attacks
-        use subtle::ConstantTimeEq;
-        if verification_hash.ct_eq(stored_verification).unwrap_u8() != 1 {
+        if !ic_core::ct::verify(verification_hash.as_ref(), stored_verification) {
             // SECURITY: Record failed attempt — test bypass only in test builds (FINDING-001)
             #[cfg(not(test))]
             record_failed_attempt(&key_file_str);
@@ -764,10 +776,11 @@ impl EncryptionKey {
         let key_file = Path::new(expanded.as_ref());
 
         // Generate verification hash using current key
-        use sha2::{Digest, Sha256};
+        use ic_core::traits::Digest;
+        use ic_hash::Sha256;
         let mut hasher = Sha256::new();
         hasher.update(b"lit-passphrase-verification-v1");
-        hasher.update(self.key_bytes);
+        hasher.update(&self.key_bytes);
         let verification_hash = hasher.finalize();
 
         // Create key file directory if needed
@@ -838,7 +851,7 @@ impl EncryptionEngine {
         // which binary is driving. Runs once per process.
         crate::crypto::fips::ensure_self_tests()?;
 
-        let cipher = Aes256Gcm::new_from_slice(key.as_bytes())
+        let cipher = Aes256Gcm::new(key.as_bytes())
             .map_err(|e| format!("Failed to create cipher: {}", e))?;
 
         Ok(EncryptionEngine {
@@ -849,9 +862,8 @@ impl EncryptionEngine {
 
     /// Encrypt data with authenticated encryption (AES-256-GCM)
     ///
-    /// Format: [version: 1 byte][nonce: 12 bytes][ciphertext + auth tag]
-    /// SECURITY: Uses counter-based nonce to guarantee uniqueness
-    #[allow(deprecated)]
+    /// Format: [version: 1 byte][nonce: 12 bytes][ciphertext][auth tag]
+    /// SECURITY: 96 random bits per nonce, drawn from the module's DRBG
     pub fn encrypt(&self, plaintext: &[u8]) -> Result<Vec<u8>, String> {
         // Invocation limit for a random nonce (NIST SP 800-38D §8.3).
         //
@@ -883,28 +895,30 @@ impl EncryptionEngine {
         // 96 random bits put the same collision out of reach, and the nonce is
         // stored alongside the ciphertext, so data written under the old scheme
         // still decrypts.
-        use aes_gcm::aead::rand_core::RngCore;
-        let mut nonce_bytes = [0u8; NONCE_SIZE];
-        OsRng.fill_bytes(&mut nonce_bytes);
-        let nonce = Nonce::from_slice(&nonce_bytes);
+        let nonce_bytes = crate::crypto::random::array::<NONCE_SIZE>()?;
 
-        // Encrypt with authenticated encryption
-        let ciphertext = self
-            .cipher
-            .encrypt(nonce, plaintext)
+        // Encrypt with authenticated encryption. No additional data: nothing
+        // outside the ciphertext is carried alongside it, and inventing an AAD
+        // that is not checked on the way back would be worse than none.
+        let mut buffer = plaintext.to_vec();
+        let mut tag = [0u8; TAG_SIZE];
+        self.cipher
+            .seal_detached(&nonce_bytes, &[], &mut buffer, &mut tag)
             .map_err(|e| format!("Encryption failed: {}", e))?;
 
-        // Build output: version + nonce + ciphertext
-        let mut output = Vec::with_capacity(1 + NONCE_SIZE + ciphertext.len());
+        // Build output: version + nonce + ciphertext + tag. The tag goes last,
+        // which is where the previous library put it, so data written by either
+        // version reads back under the other.
+        let mut output = Vec::with_capacity(1 + NONCE_SIZE + buffer.len() + TAG_SIZE);
         output.push(ENCRYPTION_VERSION);
         output.extend_from_slice(&nonce_bytes);
-        output.extend_from_slice(&ciphertext);
+        output.extend_from_slice(&buffer);
+        output.extend_from_slice(&tag);
 
         Ok(output)
     }
 
     /// Decrypt data with authentication verification
-    #[allow(deprecated)]
     pub fn decrypt(&self, encrypted: &[u8]) -> Result<Vec<u8>, String> {
         if encrypted.len() < 1 + NONCE_SIZE {
             return Err("Invalid encrypted data: too short".to_string());
@@ -918,15 +932,20 @@ impl EncryptionEngine {
 
         // Extract nonce
         let nonce_bytes = &encrypted[1..1 + NONCE_SIZE];
-        let nonce = Nonce::from_slice(nonce_bytes);
 
-        // Extract ciphertext
-        let ciphertext = &encrypted[1 + NONCE_SIZE..];
+        // Split the body into ciphertext and trailing tag.
+        let body = &encrypted[1 + NONCE_SIZE..];
+        if body.len() < TAG_SIZE {
+            return Err("Invalid encrypted data: no authentication tag".to_string());
+        }
+        let (ciphertext, tag) = body.split_at(body.len() - TAG_SIZE);
 
-        // Decrypt and verify authentication tag
-        let plaintext = self
-            .cipher
-            .decrypt(nonce, ciphertext)
+        // Decrypt and verify the authentication tag. `open_detached` zeroizes
+        // the buffer before returning an error, so a caller that ignored the
+        // error could not read unauthenticated plaintext out of it.
+        let mut plaintext = ciphertext.to_vec();
+        self.cipher
+            .open_detached(nonce_bytes, &[], &mut plaintext, tag)
             .map_err(|e| format!("Decryption failed (possible tampering): {}", e))?;
 
         Ok(plaintext)
@@ -1281,7 +1300,7 @@ impl EncryptionManager {
                 .map_err(|e| explain_key_failure(e, key_file))?
         } else {
             self.refuse_to_replace_a_lost_key(key_file)?;
-            let key = EncryptionKey::from_passphrase(passphrase, &EncryptionKey::generate_salt())?;
+            let key = EncryptionKey::from_passphrase(passphrase, &EncryptionKey::generate_salt()?)?;
             key.save(&self.config.key_file, passphrase)?;
             key
         };
@@ -1462,7 +1481,7 @@ mod tests {
     #[test]
     fn test_key_derivation() {
         let passphrase = "test-passphrase-12345";
-        let salt = EncryptionKey::generate_salt();
+        let salt = EncryptionKey::generate_salt().unwrap();
 
         let key1 = EncryptionKey::from_passphrase(passphrase, &salt).unwrap();
         let key2 = EncryptionKey::from_passphrase(passphrase, &salt).unwrap();
@@ -1474,7 +1493,7 @@ mod tests {
     #[test]
     fn test_encryption_decryption() {
         let passphrase = "test-secure-passphrase";
-        let salt = EncryptionKey::generate_salt();
+        let salt = EncryptionKey::generate_salt().unwrap();
         let key = EncryptionKey::from_passphrase(passphrase, &salt).unwrap();
 
         let engine = EncryptionEngine::new(&key).unwrap();
@@ -1497,7 +1516,7 @@ mod tests {
     #[test]
     fn test_encryption_nonce_randomness() {
         let passphrase = "test-passphrase";
-        let salt = EncryptionKey::generate_salt();
+        let salt = EncryptionKey::generate_salt().unwrap();
         let key = EncryptionKey::from_passphrase(passphrase, &salt).unwrap();
 
         let engine = EncryptionEngine::new(&key).unwrap();
@@ -1519,7 +1538,7 @@ mod tests {
     #[test]
     fn test_tampering_detection() {
         let passphrase = "test-passphrase";
-        let salt = EncryptionKey::generate_salt();
+        let salt = EncryptionKey::generate_salt().unwrap();
         let key = EncryptionKey::from_passphrase(passphrase, &salt).unwrap();
 
         let engine = EncryptionEngine::new(&key).unwrap();
@@ -1726,7 +1745,7 @@ mod tests {
         // A passphrase that does NOT start with "test-", so the test-only
         // bypass in `load` leaves the rate-limit check in play.
         let passphrase = "correct-passphrase-1234567890";
-        let salt = EncryptionKey::generate_salt();
+        let salt = EncryptionKey::generate_salt().unwrap();
         let key = EncryptionKey::from_passphrase(passphrase, &salt).unwrap();
         key.save(&key_file_str, passphrase).unwrap();
 

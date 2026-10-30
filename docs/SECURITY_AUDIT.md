@@ -401,8 +401,22 @@ cargo build --release: OK
 
 ### Residual Risk
 
-- **keccak 0.1.5:** ARMv8 assembly unsoundness not applicable on x86_64 Windows target (transitive dep of `sha3 0.10.8`)
-- **paste:** Unmaintained transitive dependency of `pqcrypto-mldsa`; no actionable fix until upstream updates
+- ~~**keccak 0.1.5:** ARMv8 assembly unsoundness not applicable on x86_64
+  Windows target (transitive dep of `sha3 0.10.8`)~~ — **gone as of 2.0.0.**
+  `sha3` was replaced by `ic-hash`, which implements Keccak itself, so
+  `keccak` is no longer in the tree and the advisory no longer applies on any
+  target rather than merely on this one.
+- ~~**paste:** Unmaintained transitive dependency of `pqcrypto-mldsa`; no
+  actionable fix until upstream updates~~ — **gone as of 2.0.0.**
+  `pqcrypto-mldsa` was replaced by `ic-mldsa`, which took `paste` and
+  `pqcrypto-internals` (and its C build script) out with it.
+- **ring 0.16.20, new to this list rather than newly present:** `tiny_http`'s
+  `ssl-rustls` feature pins `rustls` 0.20, which pins this. It is now the only
+  C in anything cryptographic Lit links, and the only cryptography the 2.0.0
+  migration did not move, because `rustls` 0.20 predates the `CryptoProvider`
+  interface an IronCrypto provider plugs into. Tracked in `docs/HANDOFF.md`
+  §-1; the remedy is to replace the server's TLS termination, not to swap a
+  crate.
 
 ---
 

@@ -1,3 +1,20 @@
+//! The types every command returns, and the JSON an agent reads.
+//!
+//! ## Why every struct here is `#[non_exhaustive]`
+//!
+//! These are output types: Lit constructs them, callers read them. Adding a
+//! field is the ordinary way this file changes, and for a struct whose fields
+//! are all public that breaks struct-literal construction in any other crate —
+//! which strictly makes every new field a major version. 1.8.0 shipped exactly
+//! that break, disclosed in the changelog, and the changelog said marking these
+//! was the fix and belonged in a major. 2.0.0 is that major.
+//!
+//! `#[non_exhaustive]` does not restrict this crate, so nothing inside Lit
+//! changes. What it does is make the restriction explicit at the boundary: an
+//! external crate cannot build one of these with a literal, and so cannot be
+//! broken by a field arriving later. Reading every field, matching with `..`,
+//! and deserializing all still work, which is what these types are for.
+
 use serde::{Deserialize, Serialize};
 
 /// Output format for command responses
@@ -26,6 +43,7 @@ impl OutputFormat {
 
 /// Unified response wrapper for all command output
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CommandOutput {
     pub status: &'static str,
     pub command: &'static str,
@@ -113,6 +131,7 @@ pub fn render_error(
 // â”€â”€â”€ Response types â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct InitResponse {
     pub path: String,
     pub bare: bool,
@@ -132,6 +151,7 @@ impl CommandResponse for InitResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AddResponse {
     pub files_added: usize,
 }
@@ -146,6 +166,7 @@ impl CommandResponse for AddResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CommitResponse {
     pub hash: String,
     pub short_hash: String,
@@ -166,6 +187,7 @@ impl CommandResponse for CommitResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct StatusResponse {
     pub branch: Option<String>,
     pub head: Option<String>,
@@ -222,6 +244,7 @@ impl CommandResponse for StatusResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CommitEntry {
     pub hash: String,
     pub short_hash: String,
@@ -232,6 +255,7 @@ pub struct CommitEntry {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct LogResponse {
     pub branch: Option<String>,
     pub commits: Vec<CommitEntry>,
@@ -271,6 +295,7 @@ impl CommandResponse for LogResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct BranchEntry {
     pub name: String,
     pub is_current: bool,
@@ -311,6 +336,7 @@ impl CommandResponse for BranchResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CheckoutResponse {
     pub target: String,
     pub is_new_branch: bool,
@@ -360,6 +386,7 @@ pub enum ShowResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct TreeEntryInfo {
     pub mode: String,
     pub object_type: String,
@@ -422,6 +449,7 @@ impl CommandResponse for ShowResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct RemoteEntry {
     pub name: String,
     pub url: String,
@@ -461,6 +489,7 @@ impl CommandResponse for RemoteResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ConfigEntry {
     pub key: String,
     pub value: String,
@@ -497,6 +526,7 @@ impl CommandResponse for ConfigResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct MergeResponse {
     pub merged: bool,
     pub fast_forward: bool,
@@ -508,6 +538,7 @@ pub struct MergeResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct FileMergeInfo {
     pub path: String,
     pub status: String,
@@ -541,6 +572,7 @@ impl CommandResponse for MergeResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ResolveResponse {
     pub resolved_files: Vec<String>,
     pub remaining_conflicts: usize,
@@ -573,6 +605,7 @@ impl CommandResponse for ResolveResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct PushResponse {
     pub remote: String,
     pub branch: String,
@@ -591,6 +624,7 @@ impl CommandResponse for PushResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct PullResponse {
     pub remote: String,
     pub branch: String,
@@ -611,11 +645,20 @@ impl CommandResponse for PullResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CloneResponse {
     pub url: String,
     pub directory: String,
     pub branches_cloned: Vec<String>,
     pub objects_transferred: usize,
+    /// The branch `HEAD` was left on, and the commit it resolves to.
+    ///
+    /// Both are `None` when the remote's default branch was not among the
+    /// branches it offered, which leaves the clone with no checkout -- so a
+    /// caller recording what it cloned can tell that case from a successful
+    /// one instead of reading `.lit/HEAD` itself.
+    pub head_branch: Option<String>,
+    pub head_commit: Option<String>,
     pub message: String,
 }
 
@@ -629,6 +672,7 @@ impl CommandResponse for CloneResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct FetchResponse {
     pub remote: String,
     pub branches_updated: Vec<String>,
@@ -646,6 +690,7 @@ impl CommandResponse for FetchResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DiffResponse {
     pub files: Vec<crate::core::diff::FileDiff>,
     pub stats: Vec<crate::core::diff::DiffStat>,
@@ -805,6 +850,7 @@ impl CommandResponse for TagResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct MigrateEncryptionResponse {
     pub objects_encrypted: usize,
     pub objects_unpacked: usize,
@@ -825,6 +871,7 @@ impl CommandResponse for MigrateEncryptionResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct RotateKeyResponse {
     pub objects_rotated: usize,
     pub refs_rotated: usize,
@@ -847,6 +894,7 @@ impl CommandResponse for RotateKeyResponse {
 // ============================================================================
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct StashEntryInfo {
     pub index: usize,
     pub message: String,
@@ -906,6 +954,7 @@ impl CommandResponse for StashResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ResetResponse {
     pub target: String,
     pub mode: String,
@@ -925,6 +974,7 @@ impl CommandResponse for ResetResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct RevertResponse {
     pub reverted_commit: String,
     pub new_commit: String,
@@ -945,6 +995,7 @@ impl CommandResponse for RevertResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CherryPickResponse {
     pub source_commit: String,
     pub new_commit: String,
@@ -965,6 +1016,7 @@ impl CommandResponse for CherryPickResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct RebaseResponse {
     pub rebased_commits: usize,
     pub onto: String,
@@ -997,6 +1049,7 @@ impl CommandResponse for RebaseResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct BlameLineInfo {
     pub line_number: usize,
     pub content: String,
@@ -1006,6 +1059,7 @@ pub struct BlameLineInfo {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct BlameResponse {
     pub file: String,
     pub lines: Vec<BlameLineInfo>,
@@ -1031,6 +1085,7 @@ impl CommandResponse for BlameResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct BisectResponse {
     pub action: String,
     pub current: Option<String>,
@@ -1056,6 +1111,7 @@ impl CommandResponse for BisectResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ReflogEntry {
     pub index: usize,
     pub old_hash: String,
@@ -1066,6 +1122,7 @@ pub struct ReflogEntry {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ReflogResponse {
     pub ref_name: String,
     pub entries: Vec<ReflogEntry>,
@@ -1097,6 +1154,7 @@ impl CommandResponse for ReflogResponse {
 // ============================================================================
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct BatchOperationResult {
     pub index: usize,
     pub command: String,
@@ -1106,6 +1164,7 @@ pub struct BatchOperationResult {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct BatchResponse {
     pub total: usize,
     pub succeeded: usize,
@@ -1132,6 +1191,7 @@ impl CommandResponse for BatchResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct TransactionResponse {
     pub action: String,
     pub tx_id: Option<String>,
@@ -1157,6 +1217,7 @@ impl CommandResponse for TransactionResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SnapshotResponse {
     pub hash: String,
     pub short_hash: String,
@@ -1181,6 +1242,7 @@ impl CommandResponse for SnapshotResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SearchMatch {
     pub file: String,
     pub line_number: usize,
@@ -1190,6 +1252,7 @@ pub struct SearchMatch {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SearchResponse {
     pub query: String,
     pub match_type: String,
@@ -1230,6 +1293,7 @@ impl CommandResponse for SearchResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct WatchEvent {
     pub event_type: String,
     pub path: String,
@@ -1237,6 +1301,7 @@ pub struct WatchEvent {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct WatchResponse {
     pub events_emitted: usize,
     pub message: String,
@@ -1252,6 +1317,7 @@ impl CommandResponse for WatchResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct VerifyResult {
     pub check: String,
     pub status: String,
@@ -1259,6 +1325,7 @@ pub struct VerifyResult {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct VerifyResponse {
     pub valid: bool,
     pub checks: Vec<VerifyResult>,
@@ -1294,6 +1361,7 @@ impl CommandResponse for VerifyResponse {
 // ============================================================================
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ServerAdminResponse {
     /// The administrative action performed, e.g. "user-add".
     pub action: String,
@@ -1351,6 +1419,7 @@ impl CommandResponse for ServerAdminResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ServeResponse {
     pub message: String,
 }
@@ -1365,6 +1434,7 @@ impl CommandResponse for ServeResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct McpServeResponse {
     pub transport: String,
     pub message: String,
@@ -1380,6 +1450,7 @@ impl CommandResponse for McpServeResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SwarmResponse {
     pub action: String,
     pub agent_id: Option<String>,
@@ -1401,6 +1472,7 @@ impl CommandResponse for SwarmResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct OntologyResponse {
     pub ontology: serde_json::Value,
 }
@@ -1415,6 +1487,7 @@ impl CommandResponse for OntologyResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SchemaResponse {
     pub schema: serde_json::Value,
 }
@@ -1433,6 +1506,7 @@ impl CommandResponse for SchemaResponse {
 // ============================================================================
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ImportGitResponse {
     pub source: String,
     pub objects_imported: u64,
@@ -1454,6 +1528,7 @@ impl CommandResponse for ImportGitResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ExportGitResponse {
     pub destination: String,
     pub objects_exported: u64,
@@ -1478,6 +1553,7 @@ impl CommandResponse for ExportGitResponse {
 // ============================================================================
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GcResponse {
     pub objects_packed: u64,
     pub packs_created: u64,
@@ -1503,6 +1579,7 @@ impl CommandResponse for GcResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct LfsTrackResponse {
     pub patterns: Vec<String>,
     pub message: String,
@@ -1522,6 +1599,7 @@ impl CommandResponse for LfsTrackResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct LfsMigrateResponse {
     pub files_migrated: u64,
     pub bytes_saved: u64,
@@ -1545,6 +1623,7 @@ impl CommandResponse for LfsMigrateResponse {
 // ============================================================================
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SandboxResponse {
     pub action: String,
     pub name: String,
@@ -1603,6 +1682,7 @@ impl CommandResponse for SandboxResponse {
 // ============================================================================
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DidResponse {
     pub action: String,
     pub did: Option<String>,
@@ -1628,6 +1708,7 @@ impl CommandResponse for DidResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct TrustResponse {
     pub action: String,
     pub did: Option<String>,
@@ -1661,6 +1742,7 @@ impl CommandResponse for TrustResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct IssueResponse {
     pub action: String,
     pub id: Option<u64>,
@@ -1686,6 +1768,7 @@ impl CommandResponse for IssueResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct PrResponse {
     pub action: String,
     pub id: Option<u64>,
@@ -1711,6 +1794,7 @@ impl CommandResponse for PrResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SubscribeResponse {
     pub action: String,
     pub subscription_id: Option<String>,
@@ -1736,6 +1820,7 @@ impl CommandResponse for SubscribeResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DelegateResponse {
     pub action: String,
     pub task_id: Option<String>,
@@ -1761,6 +1846,7 @@ impl CommandResponse for DelegateResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct FederationResponse {
     pub action: String,
     pub message: String,
@@ -1782,6 +1868,7 @@ impl CommandResponse for FederationResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct UcanResponse {
     pub action: String,
     pub token_cid: Option<String>,
@@ -1809,6 +1896,7 @@ impl CommandResponse for UcanResponse {
 // ── Intent / Converge response types ────────────────────────────────────────
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct IntentResponse {
     pub action: String,
     pub intent_id: Option<String>,
@@ -1834,6 +1922,7 @@ impl CommandResponse for IntentResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ConvergeResponse {
     pub converged: bool,
     pub strategy: String,
@@ -1868,6 +1957,7 @@ impl CommandResponse for ConvergeResponse {
 // ── Content Type Response ───────────────────────────────────────────────────
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ContentTypeResponse {
     pub action: String,
     pub content_type_id: Option<String>,
@@ -1895,6 +1985,7 @@ impl CommandResponse for ContentTypeResponse {
 // ── Datacenter Response ─────────────────────────────────────────────────────
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DatacenterResponse {
     pub action: String,
     pub message: String,
@@ -1918,6 +2009,7 @@ impl CommandResponse for DatacenterResponse {
 // ── Agent Profile Response ──────────────────────────────────────────────────
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AgentProfileResponse {
     pub action: String,
     pub profile_id: Option<String>,
@@ -1943,6 +2035,7 @@ impl CommandResponse for AgentProfileResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AgentResponse {
     pub action: String,
     /// How many passphrases the agent holds. `None` when no agent is running,
@@ -1958,5 +2051,70 @@ impl CommandResponse for AgentResponse {
     }
     fn human_readable(&self) -> String {
         format!("{}\n", self.message)
+    }
+}
+
+// ─── Constructors for the Phase 6 response types ────────────────────────────
+//
+// These ten types are `#[non_exhaustive]` like the rest, and `src/main.rs` is a
+// separate crate from the library, so the binary cannot build them with a
+// struct literal — it used to, in 36 places. These constructors are the
+// supported way, and they are also the better one: `action` and `message` are
+// always present and every other field is optional, which a literal had to
+// restate as `None` at each site.
+macro_rules! action_response {
+    ($t:ident $(, $field:ident : $ty:ty)*) => {
+        impl $t {
+            /// A response naming the action taken and the message to show.
+            ///
+            /// `String` rather than `impl Into<String>` on purpose: every call
+            /// site already has an owned string, and the generic form makes
+            /// `"literal".into()` ambiguous at each of them for no gain.
+            pub fn new(action: String, message: String) -> Self {
+                $t {
+                    action,
+                    message,
+                    details: None,
+                    $($field: None,)*
+                }
+            }
+
+            /// Attach the structured payload an agent reads.
+            pub fn with_details(mut self, details: serde_json::Value) -> Self {
+                self.details = Some(details);
+                self
+            }
+
+            $(
+                /// Attach this response's identifying field.
+                pub fn $field(mut self, $field: impl Into<$ty>) -> Self {
+                    self.$field = Some($field.into());
+                    self
+                }
+            )*
+        }
+    };
+}
+
+action_response!(DidResponse, did: String);
+action_response!(UcanResponse, token_cid: String);
+action_response!(TrustResponse, did: String, score: f64, level: String);
+action_response!(IssueResponse, id: u64);
+action_response!(PrResponse, id: u64);
+action_response!(SubscribeResponse, subscription_id: String);
+action_response!(DelegateResponse, task_id: String);
+action_response!(FederationResponse);
+
+impl OntologyResponse {
+    /// Wrap a serialized ontology.
+    pub fn new(ontology: serde_json::Value) -> Self {
+        OntologyResponse { ontology }
+    }
+}
+
+impl SchemaResponse {
+    /// Wrap a serialized schema.
+    pub fn new(schema: serde_json::Value) -> Self {
+        SchemaResponse { schema }
     }
 }

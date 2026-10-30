@@ -199,6 +199,22 @@ impl LitError {
     /// Actionable suggestions for agents to resolve the error
     pub fn suggestions(&self) -> Vec<&'static str> {
         match self {
+            // A remote's rejection is the remote's answer, not this process's
+            // internal state, and sanitizing it away leaves a clone or a push
+            // indistinguishable from a network failure -- the same "Operation
+            // failed" whether the token is absent, expired or simply holds too
+            // low a role. The status itself cannot go in these `&'static str`s,
+            // so name what each class means and where the real status is.
+            LitError::General(msg) | LitError::Network(msg)
+                if msg.contains("HTTP 401") || msg.contains("HTTP 403") =>
+            {
+                vec![
+                    "The remote refused this request as unauthorized, not unreachable",
+                    "401: no session token was sent, or it has expired -- log in again and pass the token in LIT_TOKEN",
+                    "403: the account authenticated but its role is too low for this route",
+                    "Set LIT_DEBUG=1 to record the remote's own status and message to the secure error log",
+                ]
+            }
             // A strict sandbox run refuses when the host cannot enforce every
             // control asked for, and the refusal is the feature — so it has to
             // say something. Sanitized, it arrives as "Operation failed", which

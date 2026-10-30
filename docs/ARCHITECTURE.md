@@ -545,13 +545,14 @@ Some Git features are simplified or use different approaches:
 
 ### Core Dependencies
 - `clap`: CLI argument parsing with derive macros
-- `sha3`: SHA3-512 hashing (NIST FIPS 202)
+- `ic-hash`: SHA3-512 hashing (NIST FIPS 202), SHA-2 (FIPS 180-4)
 - `blake3`: High-performance cryptographic hash
 - `flate2`: zlib compression
 - `serde`/`serde_json`: Serialization
 - `chrono`: Timestamp handling
-- `aes-gcm`: AES-256-GCM encryption
-- `pqcrypto-mldsa`: ML-DSA-87 post-quantum signatures (NIST FIPS 204)
+- `ic-cipher`: AES-256-GCM encryption (FIPS 197, SP 800-38D)
+- `ic-kdf` / `ic-mac` / `ic-drbg`: PBKDF2, HMAC, HMAC_DRBG
+- `ic-mldsa`: ML-DSA-87 post-quantum signatures (NIST FIPS 204)
 - `rmp-serde`: MsgPack serialization
 - `rayon`: Parallel I/O operations
 

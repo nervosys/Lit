@@ -751,14 +751,14 @@ cache_timeout_secs = 300         # Passphrase cache TTL (0 = disabled)
 | Crate             | Version | Purpose                                 |
 | ----------------- | ------- | --------------------------------------- |
 | `clap`            | 4.5     | CLI argument parsing (derive macros)    |
-| `sha3`            | 0.10    | SHA3-512 hashing (NIST FIPS 202)        |
-| `blake3`          | 1.5     | BLAKE3 hashing                          |
-| `aes-gcm`         | 0.10    | AES-256-GCM encryption (NIST FIPS 197)  |
-| `pbkdf2`          | 0.12    | PBKDF2 key derivation (NIST SP 800-132) |
-| `hmac`            | 0.12    | HMAC-SHA-256 (NIST FIPS 198-1)          |
-| `sha2`            | 0.10    | SHA-256/SHA-512 (for HMAC, PBKDF2)      |
-| `pqcrypto-mldsa`  | 0.1     | ML-DSA-87 post-quantum signatures       |
-| `pqcrypto-traits` | 0.3     | Trait abstractions for pqcrypto         |
+| `ic-hash`         | 0.2     | SHA-3 (FIPS 202), SHA-2 (FIPS 180-4)    |
+| `ic-cipher`       | 0.2     | AES-256-GCM (FIPS 197, SP 800-38D)      |
+| `ic-kdf`          | 0.2     | PBKDF2 key derivation (SP 800-132)      |
+| `ic-mac`          | 0.2     | HMAC (FIPS 198-1)                       |
+| `ic-drbg`         | 0.2     | HMAC_DRBG (SP 800-90A Rev. 1)           |
+| `ic-mldsa`        | 0.2     | ML-DSA-87 signatures (FIPS 204)         |
+| `ic-core`         | 0.2     | Traits, errors, constant-time compare   |
+| `blake3`          | 1.5     | BLAKE3 hashing (object-ID second half)  |
 | `serde`           | 1.x     | Serialization framework                 |
 | `serde_json`      | 1.x     | JSON serialization                      |
 | `rmp-serde`       | 1.x     | MsgPack serialization                   |
@@ -768,7 +768,6 @@ cache_timeout_secs = 300         # Passphrase cache TTL (0 = disabled)
 | `ureq`            | 2.x     | HTTP client (pure Rust TLS)             |
 | `rayon`           | 1.x     | Parallel I/O                            |
 | `zeroize`         | 1.8     | Secure memory zeroization               |
-| `subtle`          | 2.6     | Constant-time comparison                |
 | `walkdir`         | 2.x     | Directory traversal                     |
 | `regex`           | 1.x     | URL parsing, pattern matching           |
 

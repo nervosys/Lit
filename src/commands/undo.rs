@@ -19,6 +19,7 @@ pub struct OpLogEntry {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct OpLogResponse {
     pub action: String,
     pub message: String,

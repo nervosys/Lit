@@ -38,7 +38,6 @@ use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 /// How long an unused entry survives, when the caller names no preference.
@@ -246,24 +245,15 @@ impl Endpoint {
 }
 
 /// A token with enough entropy that guessing it is not a strategy.
-fn generate_token() -> String {
-    use aes_gcm::aead::rand_core::RngCore;
-    use aes_gcm::aead::OsRng;
-
-    let mut bytes = [0u8; 32];
-    OsRng.fill_bytes(&mut bytes);
-    hex::encode(bytes)
+fn generate_token() -> Result<String, String> {
+    let bytes = crate::crypto::random::array::<32>()?;
+    Ok(hex::encode(bytes))
 }
 
 /// Compare in constant time. A token check that returns early leaks how much of
 /// a guess was right, which is exactly the feedback a guesser needs.
 fn token_matches(presented: &str, expected: &str) -> bool {
-    let a = presented.as_bytes();
-    let b = expected.as_bytes();
-    if a.len() != b.len() {
-        return false;
-    }
-    a.ct_eq(b).into()
+    ic_core::ct::verify(expected.as_bytes(), presented.as_bytes())
 }
 
 fn token_of(req: &Request) -> Option<&str> {
@@ -289,13 +279,12 @@ fn token_of(req: &Request) -> Option<&str> {
 /// So the client picks a nonce, the server returns this MAC over it, and the
 /// client checks it before sending anything worth stealing.
 fn proof_for(token: &str, nonce: &str) -> String {
-    use hmac::{Hmac, Mac};
-    use sha2::Sha256;
+    use ic_core::traits::Mac;
 
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(token.as_bytes())
-        .expect("HMAC accepts keys of any length");
+    let mut mac =
+        ic_mac::HmacSha256::new(token.as_bytes()).expect("HMAC accepts keys of any length");
     mac.update(nonce.as_bytes());
-    hex::encode(mac.finalize().into_bytes())
+    hex::encode(mac.finalize())
 }
 
 /// Apply a request that has already been authenticated.
@@ -445,7 +434,7 @@ pub fn serve(idle_timeout: Duration) -> Result<(), String> {
         .map_err(|e| format!("Failed to read agent port: {e}"))?
         .port();
 
-    let token = generate_token();
+    let token = generate_token()?;
     Endpoint {
         port,
         token: token.clone(),
@@ -511,7 +500,7 @@ fn request(req: &Request) -> Result<Response, String> {
         .map_err(|e| format!("Failed to read from agent: {e}"))?;
     let mut reader = BufReader::new(peer.take(MAX_REQUEST_BYTES));
 
-    let nonce = generate_token();
+    let nonce = generate_token()?;
     write_line(
         &mut stream,
         &Request::Hello {
@@ -683,7 +672,7 @@ mod tests {
 
     #[test]
     fn test_token_comparison_rejects_wrong_and_short_tokens() {
-        let real = generate_token();
+        let real = generate_token().unwrap();
         assert!(token_matches(&real, &real));
         assert!(!token_matches("", &real));
         assert!(!token_matches(&real[..real.len() - 1], &real));
@@ -698,7 +687,7 @@ mod tests {
 
     #[test]
     fn test_generated_tokens_differ() {
-        assert_ne!(generate_token(), generate_token());
+        assert_ne!(generate_token().unwrap(), generate_token().unwrap());
     }
 
     /// A request carrying the wrong token must be refused whatever it asks for,
@@ -706,7 +695,7 @@ mod tests {
     #[test]
     fn test_wrong_token_is_denied_and_changes_nothing() {
         let store = Arc::new(Mutex::new(Store::new(Duration::from_secs(60))));
-        let real = generate_token();
+        let real = generate_token().unwrap();
 
         let (resp, stop) = respond_to(
             Request::Put {
@@ -731,8 +720,8 @@ mod tests {
     #[test]
     fn test_handshake_proves_the_peer_holds_the_token() {
         let store = Arc::new(Mutex::new(Store::new(Duration::from_secs(60))));
-        let real = generate_token();
-        let nonce = generate_token();
+        let real = generate_token().unwrap();
+        let nonce = generate_token().unwrap();
 
         let (resp, _) = respond_to(
             Request::Hello {
@@ -749,11 +738,11 @@ mod tests {
         assert!(token_matches(&proof, &proof_for(&real, &nonce)));
 
         // An impostor holding a different token cannot produce it.
-        let impostor = generate_token();
+        let impostor = generate_token().unwrap();
         assert!(!token_matches(&proof, &proof_for(&impostor, &nonce)));
 
         // Nor can a proof for one nonce be replayed against another.
-        let other_nonce = generate_token();
+        let other_nonce = generate_token().unwrap();
         assert!(!token_matches(&proof, &proof_for(&real, &other_nonce)));
     }
 
@@ -831,7 +820,7 @@ mod tests {
 
         let endpoint = Endpoint {
             port: 4242,
-            token: generate_token(),
+            token: generate_token().unwrap(),
             idle_timeout_secs: 900,
         };
         endpoint.save_to(&path).unwrap();
@@ -869,7 +858,7 @@ mod tests {
         for port in [1111u16, 2222] {
             Endpoint {
                 port,
-                token: generate_token(),
+                token: generate_token().unwrap(),
                 idle_timeout_secs: 60,
             }
             .save_to(&path)

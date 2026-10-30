@@ -1,7 +1,8 @@
 use crate::crypto::signatures::PQSignature;
 use blake3;
+use ic_core::traits::Digest;
+use ic_hash::Sha3_512;
 use serde::{Deserialize, Serialize};
-use sha3::{Digest, Sha3_512};
 use std::fmt;
 
 /// Object hash type (SHA3-512 + BLAKE3 composite)
@@ -198,14 +199,15 @@ impl Commit {
     }
 
     /// Sign this commit with post-quantum signature
-    pub fn sign(&mut self, keypair: &crate::crypto::signatures::PQKeyPair) {
+    pub fn sign(&mut self, keypair: &crate::crypto::signatures::PQKeyPair) -> Result<(), String> {
         // Serialize commit data (excluding signature)
         let mut commit_data = self.clone();
         commit_data.pq_signature = None;
         let data = serde_json::to_vec(&commit_data).expect("Failed to serialize commit");
 
         // Generate quantum-resistant signature
-        self.pq_signature = Some(keypair.sign(&data));
+        self.pq_signature = Some(keypair.sign(&data)?);
+        Ok(())
     }
 
     /// Verify post-quantum signature
@@ -274,11 +276,12 @@ impl Tag {
     }
 
     /// Sign this tag with post-quantum signature
-    pub fn sign(&mut self, keypair: &crate::crypto::signatures::PQKeyPair) {
+    pub fn sign(&mut self, keypair: &crate::crypto::signatures::PQKeyPair) -> Result<(), String> {
         let mut tag_data = self.clone();
         tag_data.pq_signature = None;
         let data = serde_json::to_vec(&tag_data).expect("Failed to serialize tag");
-        self.pq_signature = Some(keypair.sign(&data));
+        self.pq_signature = Some(keypair.sign(&data)?);
+        Ok(())
     }
 
     /// Verify post-quantum signature

@@ -6,6 +6,131 @@ Written for whoever picks this up next, including a future me who has forgotten
 all of it.
 
 §0 was added **2026-09-17** and is about work that came after all of that.
+§-1 was added **2026-10-12** and is later still — it is first because it
+carries the one blocking item in this document.
+
+---
+
+## -1. Cryptography moved to IronCrypto (2026-10-12, 2.0.0)
+
+### There is one release blocker, and it is the only thing in this section that needs doing
+
+`Cargo.toml` requires `ic-kdf = "0.2.24"`. **Bump it to `0.2.25` before tagging
+2.0.0**, re-measure, and update the two places that name the number (the 2.0.0
+changelog entry and `README.md`'s key-derivation note).
+
+Why: 0.2.24's PBKDF2 calls `M::new(password)` inside the iteration loop, which
+for HMAC re-absorbs both pads — four compression calls per iteration where two
+are needed, plus a volatile wipe of a block. At the 600,000 iterations Lit uses
+that measured 614 ms against the old `pbkdf2` crate's 298 ms, a 2.06×, and it
+is paid on every repository unlock and every server login. It was reported
+upstream with the benchmark; IronCrypto applied the one-line fix (hoist
+`M::new`, `clone()` per iteration — `Mac` already requires `Clone`), measured
+1.75× there, confirmed the output byte-identical, and committed it for 0.2.25.
+
+0.2.25 is **not on crates.io** as of this writing. Its release needs an
+export-notice determination that belongs to IronCrypto's owner, so there is no
+date. `ic-kdf = "0.2.24"` is a caret requirement and will accept 0.2.25 on a
+`cargo update`, but the pin should say 0.2.25 so a fresh lockfile cannot
+silently resolve back.
+
+### What is verified
+
+| | |
+| --- | --- |
+| `cargo test` (lib + integration) | **548 pass, 0 fail, 1 ignored** |
+| `cargo clippy --all-targets -- -D warnings` | **clean** — and it recompiled `litvc 2.0.0`, which is the only way to know a clippy run was not a cached no-op |
+| `cargo fmt --check` | clean |
+| Primitive-by-primitive cross-check against the crates removed | **byte-identical, both directions** |
+| 1.8.0 and 2.0.0 binaries against each other's repositories | **both directions read, and the ML-DSA tag verifies across** |
+
+That last row is the one that matters, and it is worth saying what it means
+rather than that it passed. Before removing anything, one binary depended on
+both libraries and compared them: PBKDF2-HMAC-SHA512 at 600k, SHA3-512,
+SHA3-256, SHA-256, SHA-512, HMAC-SHA256 and HMAC-SHA512 produced identical
+bytes; AES-256-GCM produced an identical `ciphertext || tag` and each opened
+the other's output; and ML-DSA-87 verified across the boundary three ways
+(PQClean signs → IronCrypto verifies; IronCrypto signs over a PQClean secret
+key → PQClean verifies; IronCrypto keygen and sign → PQClean verifies).
+
+ML-DSA-87 was the one worth measuring rather than reasoning about. FIPS 204
+frames the message as `0x00 || len(ctx) || ctx || M`, and an implementation can
+be internally consistent, pass its own round-trip test, and still interoperate
+with nothing — "both are FIPS 204" is not the same claim as "the bytes match."
+It happens that they do, with an empty context, which is why no stored
+signature needed migration. The probe lives in the scratchpad, not the repo;
+rebuilding it means a crate depending on both `pqcrypto-mldsa` and `ic-mldsa`,
+which is a thing to do once rather than keep.
+
+### What stayed, and why it is not an oversight
+
+- **`blake3`.** Every object ID Lit has written is `sha3_512(data) ||
+  blake3(data)`. IronCrypto has BLAKE2, not BLAKE3; substituting would rename
+  every object in every existing repository. It also brings `cc` and so a C
+  build step, which is now the only one in anything Lit's own cryptography
+  touches.
+- **`sha1`.** A Git object ID *is* a SHA-1 digest. `import-git` and
+  `export-git` cannot interoperate without computing one, and IronCrypto
+  declines to implement SHA-1 at all — the right call for a library, and not
+  one Lit gets to make for Git's format. Nothing in Lit's own formats uses it.
+- **`zeroize`.** `ic_core::Zeroizing` covers byte buffers but its `Zeroize` is
+  a no_std subset with no derive macro and no `String` impl. Lit uses
+  `#[derive(Zeroize)]`, `ZeroizeOnDrop` and `Zeroizing<String>`. Swapping the
+  derive for hand-written drops would risk behaviour for nothing.
+
+`subtle` is gone — `ic_core::ct::verify` replaced all six call sites, and it
+returns `false` on a length mismatch where `subtle` required the caller to
+check first. Net dependency change: 26 crates removed, 7 added, 264 → 245.
+`pqcrypto-internals`' C build script went with them.
+
+### Two defects this found, neither of which a test would have caught
+
+- **`lit did generate` was seeded from `/dev/urandom` with no error path.** On
+  Windows that file does not exist, so it fell through to hashing a timestamp,
+  a thread id and a process id — searchable by anyone who knows roughly when
+  the identity was made. On Unix a failed read left the seed all zeroes, giving
+  every identity on the host the same key. The existing tests assert the DID is
+  non-empty and the keypair round-trips, which both paths satisfy. This is the
+  fifth instance in this repository's notes of a green signal measuring
+  nothing, and the shape is the same every time: the test asserted that
+  *something* came back, never that it was unpredictable. The replacement test
+  to want here is two generations differing, which is now what
+  `two_keypairs_are_distinct` does for ML-DSA and what `crypto::random`'s tests
+  do for the DRBG.
+- **`crypto::fips` claimed an SP 800-90A DRBG and called the OS CSPRNG.** The
+  header had said "DRBG (NIST SP 800-90A Rev. 1)" since 1.0; the code was
+  `OsRng.fill_bytes`. An OS CSPRNG is a good entropy source and not an
+  SP 800-90A construction, and nothing ran the health tests the specification
+  asks for. There is now one HMAC_DRBG per process in `crypto::random`, and it
+  refuses a seed whose bytes repeat.
+
+### What `#[non_exhaustive]` cost, in case it is ever reconsidered
+
+1.8.0's changelog promised this for a major and it is done: all 68 structs in
+`src/response.rs` plus four in command modules. The thing not obvious in
+advance is that **`src/main.rs` is a separate crate from the library**, so the
+binary was building ten of those types with struct literals in 36 places and
+every one of them broke. The fix was a `new(action, message)` constructor with
+`.with_details(..)` and one identifying setter per type — generated by a small
+macro in `response.rs` — and the 36 sites read better for it, since `action`
+and `message` are always present and the rest was `None` written out. If
+another output struct is added, give it a constructor at the same time.
+
+`new` takes `String` rather than `impl Into<String>` deliberately: every call
+site already holds an owned string, and the generic form made
+`"literal".into()` ambiguous at all 36 for no gain.
+
+### The one piece of cryptography that did not move
+
+TLS. `tiny_http`'s `ssl-rustls` feature pins `rustls` 0.20, which predates the
+`CryptoProvider` interface `ic-rustls` plugs into by about four years. So
+`ring` 0.16 is still in the tree with its C and assembly, and it is now the
+only C left in anything cryptographic Lit links. Moving it means replacing the
+HTTP server's TLS termination outright or moving to IronSocketLayer — a larger
+change than swapping a primitive, and a decision about the server, not about
+cryptography. `docs/SELF_HOSTING.md`'s proxy pattern remains the answer for a
+deployment that must demonstrate validated cryptography in transit, and
+`src/server/tls.rs` says so in the code as well as the docs.
 
 ---
 
@@ -54,7 +179,8 @@ Two environment traps cost most of a day here and will cost it again:
   `cargo check` continuously against the same target directory. Retry, or run in
   the background. Do not kill its processes; a separate `CARGO_TARGET_DIR` does
   not help either, because a cold build needs MSVC `cl.exe` for the C build
-  scripts in `ring` and `pqcrypto-internals`.
+  scripts in `ring` and `blake3` (`pqcrypto-internals` was the third until
+  2.0.0 removed it; see §-1).
 
 If this suite starts failing in a broad permission-shaped pattern again,
 suspect the environment before the code,

@@ -6,14 +6,50 @@ use crate::storage::ObjectStore;
 use std::fs;
 use std::path::Path;
 
+/// Clone `url` into `directory`.
+///
+/// The directory this creates is removed again if the clone fails part way.
+/// A clone is many round trips and any of them can fail -- a 403 from the
+/// remote, a dropped connection, a bad object -- and what was left behind was
+/// a `.lit/` with no objects in it: not a repository, but enough of one that
+/// the next attempt refused the target as already existing. Nothing else is
+/// touched, because `clone_into` refuses a target that already exists, so the
+/// directory removed here is always one this call made.
 pub fn execute(
     url: String,
     directory: Option<String>,
 ) -> Result<CloneResponse, crate::errors::LitError> {
-    let validator = AirgapValidator::new()?;
-    validator.validate_transport(&url)?;
+    let (target, dir_name) = resolve_target(&url, directory)?;
 
-    let remote_repo = RemoteRepo::open(&url)?;
+    match clone_into(&url, &target, &dir_name) {
+        Ok(response) => Ok(response),
+        Err(e) => {
+            if let Err(cleanup) = fs::remove_dir_all(&target) {
+                // Report the clone's failure, not the cleanup's -- but say the
+                // directory is still there, since the next attempt will refuse
+                // it and the reason would otherwise be invisible.
+                if cleanup.kind() != std::io::ErrorKind::NotFound {
+                    return Err(format!(
+                        "{} (the partial clone in '{}' could not be removed: {})",
+                        e.internal_message(),
+                        dir_name,
+                        cleanup
+                    )
+                    .into());
+                }
+            }
+            Err(e)
+        }
+    }
+}
+
+/// Where the clone will go, without creating anything.
+fn resolve_target(
+    url: &str,
+    directory: Option<String>,
+) -> Result<(std::path::PathBuf, String), crate::errors::LitError> {
+    let validator = AirgapValidator::new()?;
+    validator.validate_transport(url)?;
 
     // Determine target directory
     let dir_name = if let Some(d) = directory {
@@ -34,6 +70,9 @@ pub fn execute(
         }
     };
 
+    // `join` discards the base when `dir_name` is absolute, which is how an
+    // absolute `directory` argument lands where it was asked for rather than
+    // under the working directory. `tests/commands/clone.rs` pins that.
     let target = std::env::current_dir()
         .map_err(|e| format!("Failed to get current directory: {}", e))?
         .join(&dir_name);
@@ -42,12 +81,26 @@ pub fn execute(
         return Err(format!("Directory '{}' already exists", dir_name).into());
     }
 
+    Ok((target, dir_name))
+}
+
+/// Everything that happens after the target directory is decided.
+///
+/// Every path out of here other than the final `Ok` leaves the caller to
+/// remove `target`.
+fn clone_into(
+    url: &str,
+    target: &Path,
+    dir_name: &str,
+) -> Result<CloneResponse, crate::errors::LitError> {
+    let remote_repo = RemoteRepo::open(url)?;
+
     // Initialize the new repo
-    fs::create_dir_all(&target).map_err(|e| format!("Failed to create directory: {}", e))?;
+    fs::create_dir_all(target).map_err(|e| format!("Failed to create directory: {}", e))?;
 
     let original_dir =
         std::env::current_dir().map_err(|e| format!("Failed to get current directory: {}", e))?;
-    std::env::set_current_dir(&target).map_err(|e| format!("Failed to change directory: {}", e))?;
+    std::env::set_current_dir(target).map_err(|e| format!("Failed to change directory: {}", e))?;
 
     let init_result = crate::commands::init::execute(false, None);
     std::env::set_current_dir(&original_dir)
@@ -70,7 +123,7 @@ pub fn execute(
     .map_err(|e| format!("Failed to write remotes config: {}", e))?;
 
     // Get remote branches and download objects
-    let local_store = ObjectStore::new(&target);
+    let local_store = ObjectStore::new(target);
     let remote_branches = remote_repo.list_branches()?;
 
     let wants: Vec<String> = remote_branches.iter().map(|(_, h)| h.clone()).collect();
@@ -79,7 +132,7 @@ pub fn execute(
 
     // Create remote-tracking refs
     for (branch_name, hash) in &remote_branches {
-        transport::update_remote_tracking_ref(&target, "origin", branch_name, hash)?;
+        transport::update_remote_tracking_ref(target, "origin", branch_name, hash)?;
     }
 
     // Determine default branch from remote HEAD
@@ -94,25 +147,31 @@ pub fn execute(
     };
 
     // Set up local branch matching default
+    let mut head_branch = None;
+    let mut head_commit = None;
     if let Some((_, hash)) = remote_branches
         .iter()
         .find(|(name, _)| name == &default_branch)
     {
-        crate::core::refs::write_ref(&target, &format!("heads/{}", default_branch), hash)?;
+        crate::core::refs::write_ref(target, &format!("heads/{}", default_branch), hash)?;
         fs::write(
             target.join(".lit").join("HEAD"),
             format!("ref: refs/heads/{}\n", default_branch),
         )
         .map_err(|e| format!("Failed to write HEAD: {}", e))?;
 
-        checkout_tree(&target, &ObjectHash::from_hex(hash.clone()), &local_store)?;
+        checkout_tree(target, &ObjectHash::from_hex(hash.clone()), &local_store)?;
+        head_branch = Some(default_branch.clone());
+        head_commit = Some(hash.clone());
     }
 
     Ok(CloneResponse {
-        url: url.clone(),
-        directory: dir_name.clone(),
+        url: url.to_string(),
+        directory: dir_name.to_string(),
         branches_cloned: remote_branches.iter().map(|(n, _)| n.clone()).collect(),
         objects_transferred: total_transferred,
+        head_branch,
+        head_commit,
         message: format!(
             "Cloned into '{}'\n  {} objects, {} branches",
             dir_name,

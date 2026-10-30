@@ -3,6 +3,7 @@ use crate::response::CommandResponse;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AiResponse {
     pub action: String,
     pub generated: String,

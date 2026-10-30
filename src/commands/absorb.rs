@@ -5,6 +5,7 @@ use crate::storage::ObjectStore;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AbsorbResponse {
     pub absorbed: Vec<AbsorbEntry>,
     pub unmatched: Vec<String>,

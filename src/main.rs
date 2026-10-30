@@ -387,9 +387,10 @@ enum Commands {
         branch: Option<String>,
     },
 
-    /// Clone a repository into a new directory (LAN only)
+    /// Clone a repository into a new directory (from a `lit serve` or a path)
     Clone {
-        /// Repository URL (must be LAN)
+        /// Repository URL: https://, ssh://, lit:// or a local path. Not a Git
+        /// remote -- use `lit import-git` for those.
         url: String,
 
         /// Directory name
@@ -2113,9 +2114,8 @@ fn run() {
 
         Commands::Ontology => {
             let ont = ontology::get_ontology();
-            let resp = response::OntologyResponse {
-                ontology: serde_json::to_value(&ont).unwrap_or_default(),
-            };
+            let resp =
+                response::OntologyResponse::new(serde_json::to_value(&ont).unwrap_or_default());
             let output = formatter::format_response(&resp, format);
             use std::io::Write;
             if std::io::stdout().write_all(&output).is_err() {
@@ -2140,7 +2140,7 @@ fn run() {
             } else {
                 ontology::generate_schemas()
             };
-            let resp = response::SchemaResponse { schema };
+            let resp = response::SchemaResponse::new(schema);
             let output = formatter::format_response(&resp, format);
             use std::io::Write;
             if std::io::stdout().write_all(&output).is_err() {
@@ -2182,21 +2182,17 @@ fn run() {
                         _ => identity::did::DidMethod::Ed25519,
                     };
 
-                    let keypair = identity::did::DidKeyPair::generate(did_method);
-
-                    let doc = identity::did::DidDocument::from_keypair(&keypair);
-
                     run!(
-                        identity::did::save_identity(&repo_root, &keypair).map(|()| {
-                            response::DidResponse {
-                                action: "generate".into(),
-
-                                did: Some(keypair.did.clone()),
-
-                                message: format!("DID identity generated: {}", keypair.did),
-
-                                details: Some(serde_json::to_value(&doc).unwrap_or_default()),
-                            }
+                        identity::did::DidKeyPair::generate(did_method).and_then(|keypair| {
+                            let doc = identity::did::DidDocument::from_keypair(&keypair);
+                            identity::did::save_identity(&repo_root, &keypair).map(|()| {
+                                response::DidResponse::new(
+                                    "generate".into(),
+                                    format!("DID identity generated: {}", keypair.did),
+                                )
+                                .did(keypair.did.clone())
+                                .with_details(serde_json::to_value(&doc).unwrap_or_default())
+                            })
                         })
                     )
                 }
@@ -2205,29 +2201,20 @@ fn run() {
                     run!(identity::did::load_identity(&repo_root).map(|kp| {
                         let doc = identity::did::DidDocument::from_keypair(&kp);
 
-                        response::DidResponse {
-                            action: "show".into(),
-
-                            did: Some(kp.did.clone()),
-
-                            message: format!("Current identity: {}", kp.did),
-
-                            details: Some(serde_json::to_value(&doc).unwrap_or_default()),
-                        }
+                        response::DidResponse::new(
+                            "show".into(),
+                            format!("Current identity: {}", kp.did),
+                        )
+                        .did(kp.did.clone())
+                        .with_details(serde_json::to_value(&doc).unwrap_or_default())
                     }))
                 }
 
                 DidCommands::Resolve { did } => {
                     run!(identity::did::resolve_did(&repo_root, &did).map(|doc| {
-                        response::DidResponse {
-                            action: "resolve".into(),
-
-                            did: Some(did),
-
-                            message: "DID resolved".into(),
-
-                            details: Some(serde_json::to_value(&doc).unwrap_or_default()),
-                        }
+                        response::DidResponse::new("resolve".into(), "DID resolved".into())
+                            .did(did)
+                            .with_details(serde_json::to_value(&doc).unwrap_or_default())
                     }))
                 }
             }
@@ -2266,15 +2253,11 @@ fn run() {
 
                         let cid = identity::ucan::save_token(&repo_root, &token)?;
 
-                        Ok(response::UcanResponse {
-                            action: "issue".into(),
-
-                            token_cid: Some(cid),
-
-                            message: "UCAN token issued".into(),
-
-                            details: Some(serde_json::to_value(&token).unwrap_or_default()),
-                        })
+                        Ok(
+                            response::UcanResponse::new("issue".into(), "UCAN token issued".into())
+                                .token_cid(cid)
+                                .with_details(serde_json::to_value(&token).unwrap_or_default()),
+                        )
                     }))
                 }
 
@@ -2283,30 +2266,19 @@ fn run() {
 
                     run!(
                         identity::ucan::load_tokens_for(&repo_root, &aud).map(|tokens| {
-                            response::UcanResponse {
-                                action: "list".into(),
-
-                                token_cid: None,
-
-                                message: format!("{} token(s) found", tokens.len()),
-
-                                details: Some(serde_json::to_value(&tokens).unwrap_or_default()),
-                            }
+                            response::UcanResponse::new(
+                                "list".into(),
+                                format!("{} token(s) found", tokens.len()),
+                            )
+                            .with_details(serde_json::to_value(&tokens).unwrap_or_default())
                         })
                     )
                 }
 
                 UcanCommands::Revoke { cid } => {
                     run!(identity::ucan::revoke_token(&repo_root, &cid).map(|()| {
-                        response::UcanResponse {
-                            action: "revoke".into(),
-
-                            token_cid: Some(cid),
-
-                            message: "Token revoked".into(),
-
-                            details: None,
-                        }
+                        response::UcanResponse::new("revoke".into(), "Token revoked".into())
+                            .token_cid(cid)
                     }))
                 }
             }
@@ -2321,55 +2293,37 @@ fn run() {
             match command {
                 TrustCommands::Show { did } => {
                     run!(engine.get_score(&did).map(|score| {
-                        response::TrustResponse {
-                            action: "show".into(),
-
-                            did: Some(score.did.clone()),
-
-                            score: Some(score.score),
-
-                            level: Some(score.level.to_string()),
-
-                            message: format!("Trust score for {}: {:.1}", score.did, score.score),
-
-                            details: Some(serde_json::to_value(&score).unwrap_or_default()),
-                        }
+                        response::TrustResponse::new(
+                            "show".into(),
+                            format!("Trust score for {}: {:.1}", score.did, score.score),
+                        )
+                        .did(score.did.clone())
+                        .score(score.score)
+                        .level(score.level.to_string())
+                        .with_details(serde_json::to_value(&score).unwrap_or_default())
                     }))
                 }
 
                 TrustCommands::List => {
                     run!(engine.list_agents().map(|agents| {
-                        response::TrustResponse {
-                            action: "list".into(),
-
-                            did: None,
-
-                            score: None,
-
-                            level: None,
-
-                            message: format!("{} agent(s) tracked", agents.len()),
-
-                            details: Some(serde_json::to_value(&agents).unwrap_or_default()),
-                        }
+                        response::TrustResponse::new(
+                            "list".into(),
+                            format!("{} agent(s) tracked", agents.len()),
+                        )
+                        .with_details(serde_json::to_value(&agents).unwrap_or_default())
                     }))
                 }
 
                 TrustCommands::History { did } => {
                     run!(engine.get_score(&did).map(|score| {
-                        response::TrustResponse {
-                            action: "history".into(),
-
-                            did: Some(score.did.clone()),
-
-                            score: Some(score.score),
-
-                            level: Some(score.level.to_string()),
-
-                            message: format!("{} events for {}", score.events.len(), score.did),
-
-                            details: Some(serde_json::to_value(&score.events).unwrap_or_default()),
-                        }
+                        response::TrustResponse::new(
+                            "history".into(),
+                            format!("{} events for {}", score.events.len(), score.did),
+                        )
+                        .did(score.did.clone())
+                        .score(score.score)
+                        .level(score.level.to_string())
+                        .with_details(serde_json::to_value(&score.events).unwrap_or_default())
                     }))
                 }
             }
@@ -2388,18 +2342,12 @@ fn run() {
                     run!(
                         commands::issue::create_issue(&repo_root, &title, &body, &author, label)
                             .map(|issue| {
-                                response::IssueResponse {
-                                    action: "create".into(),
-
-                                    id: Some(issue.id),
-
-                                    message: format!(
-                                        "Issue #{} created: {}",
-                                        issue.id, issue.title
-                                    ),
-
-                                    details: Some(serde_json::to_value(&issue).unwrap_or_default()),
-                                }
+                                response::IssueResponse::new(
+                                    "create".into(),
+                                    format!("Issue #{} created: {}", issue.id, issue.title),
+                                )
+                                .id(issue.id)
+                                .with_details(serde_json::to_value(&issue).unwrap_or_default())
                             })
                     )
                 }
@@ -2415,44 +2363,33 @@ fn run() {
 
                     run!(
                         commands::issue::list_issues(&repo_root, filter).map(|issues| {
-                            response::IssueResponse {
-                                action: "list".into(),
-
-                                id: None,
-
-                                message: format!("{} issue(s)", issues.len()),
-
-                                details: Some(serde_json::to_value(&issues).unwrap_or_default()),
-                            }
+                            response::IssueResponse::new(
+                                "list".into(),
+                                format!("{} issue(s)", issues.len()),
+                            )
+                            .with_details(serde_json::to_value(&issues).unwrap_or_default())
                         })
                     )
                 }
 
                 IssueCommands::Show { id } => {
                     run!(commands::issue::get_issue(&repo_root, id).map(|issue| {
-                        response::IssueResponse {
-                            action: "show".into(),
-
-                            id: Some(issue.id),
-
-                            message: format!("#{}: {} [{}]", issue.id, issue.title, issue.state),
-
-                            details: Some(serde_json::to_value(&issue).unwrap_or_default()),
-                        }
+                        response::IssueResponse::new(
+                            "show".into(),
+                            format!("#{}: {} [{}]", issue.id, issue.title, issue.state),
+                        )
+                        .id(issue.id)
+                        .with_details(serde_json::to_value(&issue).unwrap_or_default())
                     }))
                 }
 
                 IssueCommands::Close { id } => {
                     run!(commands::issue::close_issue(&repo_root, id).map(|issue| {
-                        response::IssueResponse {
-                            action: "close".into(),
-
-                            id: Some(issue.id),
-
-                            message: format!("Issue #{} closed", issue.id),
-
-                            details: None,
-                        }
+                        response::IssueResponse::new(
+                            "close".into(),
+                            format!("Issue #{} closed", issue.id),
+                        )
+                        .id(issue.id)
                     }))
                 }
 
@@ -2460,15 +2397,11 @@ fn run() {
                     run!(
                         commands::issue::comment_issue(&repo_root, id, &author, &body).map(
                             |issue| {
-                                response::IssueResponse {
-                                    action: "comment".into(),
-
-                                    id: Some(issue.id),
-
-                                    message: format!("Comment added to issue #{}", issue.id),
-
-                                    details: None,
-                                }
+                                response::IssueResponse::new(
+                                    "comment".into(),
+                                    format!("Comment added to issue #{}", issue.id),
+                                )
+                                .id(issue.id)
                             }
                         )
                     )
@@ -2496,15 +2429,12 @@ fn run() {
                         &repo_root, &title, &body, &author, &head, &base, label
                     )
                     .map(|pr| {
-                        response::PrResponse {
-                            action: "create".into(),
-
-                            id: Some(pr.id),
-
-                            message: format!("PR #{} created: {}", pr.id, pr.title),
-
-                            details: Some(serde_json::to_value(&pr).unwrap_or_default()),
-                        }
+                        response::PrResponse::new(
+                            "create".into(),
+                            format!("PR #{} created: {}", pr.id, pr.title),
+                        )
+                        .id(pr.id)
+                        .with_details(serde_json::to_value(&pr).unwrap_or_default())
                     }))
                 }
 
@@ -2520,75 +2450,47 @@ fn run() {
                     };
 
                     run!(commands::pr::list_prs(&repo_root, filter).map(|prs| {
-                        response::PrResponse {
-                            action: "list".into(),
-
-                            id: None,
-
-                            message: format!("{} PR(s)", prs.len()),
-
-                            details: Some(serde_json::to_value(&prs).unwrap_or_default()),
-                        }
+                        response::PrResponse::new("list".into(), format!("{} PR(s)", prs.len()))
+                            .with_details(serde_json::to_value(&prs).unwrap_or_default())
                     }))
                 }
 
                 PrCommands::Show { id } => {
                     run!(commands::pr::get_pr(&repo_root, id).map(|pr| {
-                        response::PrResponse {
-                            action: "show".into(),
-
-                            id: Some(pr.id),
-
-                            message: format!(
+                        response::PrResponse::new(
+                            "show".into(),
+                            format!(
                                 "#{}: {} [{} -> {}] {}",
                                 pr.id, pr.title, pr.head, pr.base, pr.state
                             ),
-
-                            details: Some(serde_json::to_value(&pr).unwrap_or_default()),
-                        }
+                        )
+                        .id(pr.id)
+                        .with_details(serde_json::to_value(&pr).unwrap_or_default())
                     }))
                 }
 
                 PrCommands::Merge { id } => {
                     run!(commands::pr::merge_pr(&repo_root, id).map(|pr| {
-                        response::PrResponse {
-                            action: "merge".into(),
-
-                            id: Some(pr.id),
-
-                            message: format!("PR #{} merged", pr.id),
-
-                            details: None,
-                        }
+                        response::PrResponse::new("merge".into(), format!("PR #{} merged", pr.id))
+                            .id(pr.id)
                     }))
                 }
 
                 PrCommands::Close { id } => {
                     run!(commands::pr::close_pr(&repo_root, id).map(|pr| {
-                        response::PrResponse {
-                            action: "close".into(),
-
-                            id: Some(pr.id),
-
-                            message: format!("PR #{} closed", pr.id),
-
-                            details: None,
-                        }
+                        response::PrResponse::new("close".into(), format!("PR #{} closed", pr.id))
+                            .id(pr.id)
                     }))
                 }
 
                 PrCommands::Comment { id, body } => {
                     run!(
                         commands::pr::comment_pr(&repo_root, id, &author, &body).map(|pr| {
-                            response::PrResponse {
-                                action: "comment".into(),
-
-                                id: Some(pr.id),
-
-                                message: format!("Comment added to PR #{}", pr.id),
-
-                                details: None,
-                            }
+                            response::PrResponse::new(
+                                "comment".into(),
+                                format!("Comment added to PR #{}", pr.id),
+                            )
+                            .id(pr.id)
                         })
                     )
                 }
@@ -2620,15 +2522,12 @@ fn run() {
                                 branch
                             )
                             .map(|sub| {
-                                response::SubscribeResponse {
-                                    action: "add".into(),
-
-                                    subscription_id: Some(sub.id.clone()),
-
-                                    message: format!("Subscribed ({})", sub.id),
-
-                                    details: Some(serde_json::to_value(&sub).unwrap_or_default()),
-                                }
+                                response::SubscribeResponse::new(
+                                    "add".into(),
+                                    format!("Subscribed ({})", sub.id),
+                                )
+                                .subscription_id(sub.id.clone())
+                                .with_details(serde_json::to_value(&sub).unwrap_or_default())
                             }))
                         }
 
@@ -2652,15 +2551,11 @@ fn run() {
                 SubscribeCommands::List => {
                     run!(
                         events::subscription::list_subscriptions(&repo_root).map(|subs| {
-                            response::SubscribeResponse {
-                                action: "list".into(),
-
-                                subscription_id: None,
-
-                                message: format!("{} subscription(s)", subs.len()),
-
-                                details: Some(serde_json::to_value(&subs).unwrap_or_default()),
-                            }
+                            response::SubscribeResponse::new(
+                                "list".into(),
+                                format!("{} subscription(s)", subs.len()),
+                            )
+                            .with_details(serde_json::to_value(&subs).unwrap_or_default())
                         })
                     )
                 }
@@ -2670,15 +2565,11 @@ fn run() {
 
                     run!(
                         events::subscription::unsubscribe(&repo_root, &id).map(|()| {
-                            response::SubscribeResponse {
-                                action: "remove".into(),
-
-                                subscription_id: Some(id_clone),
-
-                                message: "Subscription removed".into(),
-
-                                details: None,
-                            }
+                            response::SubscribeResponse::new(
+                                "remove".into(),
+                                "Subscription removed".into(),
+                            )
+                            .subscription_id(id_clone)
                         })
                     )
                 }
@@ -2697,15 +2588,11 @@ fn run() {
                                 limit
                             )
                             .map(|evts| {
-                                response::SubscribeResponse {
-                                    action: "events".into(),
-
-                                    subscription_id: None,
-
-                                    message: format!("{} event(s)", evts.len()),
-
-                                    details: Some(serde_json::to_value(&evts).unwrap_or_default()),
-                                }
+                                response::SubscribeResponse::new(
+                                    "events".into(),
+                                    format!("{} event(s)", evts.len()),
+                                )
+                                .with_details(serde_json::to_value(&evts).unwrap_or_default())
                             }))
                         }
 
@@ -2766,18 +2653,12 @@ fn run() {
                         None,
                     )
                     .map(|task| {
-                        response::DelegateResponse {
-                            action: "create".into(),
-
-                            task_id: Some(task.id.clone()),
-
-                            message: format!(
-                                "Task '{}' delegated to {}",
-                                task.title, task.delegatee
-                            ),
-
-                            details: Some(serde_json::to_value(&task).unwrap_or_default()),
-                        }
+                        response::DelegateResponse::new(
+                            "create".into(),
+                            format!("Task '{}' delegated to {}", task.title, task.delegatee),
+                        )
+                        .task_id(task.id.clone())
+                        .with_details(serde_json::to_value(&task).unwrap_or_default())
                     }))
                 }
 
@@ -2789,15 +2670,11 @@ fn run() {
                         Some("Accepted".into()),
                     )
                     .map(|task| {
-                        response::DelegateResponse {
-                            action: "accept".into(),
-
-                            task_id: Some(task.id.clone()),
-
-                            message: format!("Task {} accepted", task.id),
-
-                            details: None,
-                        }
+                        response::DelegateResponse::new(
+                            "accept".into(),
+                            format!("Task {} accepted", task.id),
+                        )
+                        .task_id(task.id.clone())
                     }))
                 }
 
@@ -2805,15 +2682,12 @@ fn run() {
                     run!(
                         commands::delegate::complete_task(&repo_root, &task_id, &result).map(
                             |task| {
-                                response::DelegateResponse {
-                                    action: "complete".into(),
-
-                                    task_id: Some(task.id.clone()),
-
-                                    message: format!("Task {} completed", task.id),
-
-                                    details: Some(serde_json::to_value(&task).unwrap_or_default()),
-                                }
+                                response::DelegateResponse::new(
+                                    "complete".into(),
+                                    format!("Task {} completed", task.id),
+                                )
+                                .task_id(task.id.clone())
+                                .with_details(serde_json::to_value(&task).unwrap_or_default())
                             }
                         )
                     )
@@ -2839,15 +2713,11 @@ fn run() {
                     run!(
                         commands::delegate::list_tasks(&repo_root, agent.as_deref(), st).map(
                             |tasks| {
-                                response::DelegateResponse {
-                                    action: "list".into(),
-
-                                    task_id: None,
-
-                                    message: format!("{} task(s)", tasks.len()),
-
-                                    details: Some(serde_json::to_value(&tasks).unwrap_or_default()),
-                                }
+                                response::DelegateResponse::new(
+                                    "list".into(),
+                                    format!("{} task(s)", tasks.len()),
+                                )
+                                .with_details(serde_json::to_value(&tasks).unwrap_or_default())
                             }
                         )
                     )
@@ -2856,15 +2726,12 @@ fn run() {
                 DelegateCommands::Show { task_id } => {
                     run!(
                         commands::delegate::get_task(&repo_root, &task_id).map(|task| {
-                            response::DelegateResponse {
-                                action: "show".into(),
-
-                                task_id: Some(task.id.clone()),
-
-                                message: format!("{} [{}]", task.title, task.status),
-
-                                details: Some(serde_json::to_value(&task).unwrap_or_default()),
-                            }
+                            response::DelegateResponse::new(
+                                "show".into(),
+                                format!("{} [{}]", task.title, task.status),
+                            )
+                            .task_id(task.id.clone())
+                            .with_details(serde_json::to_value(&task).unwrap_or_default())
                         })
                     )
                 }
@@ -2901,13 +2768,11 @@ fn run() {
                     };
 
                     run!(federation::peers::add_peer(&repo_root, &peer).map(|()| {
-                        response::FederationResponse {
-                            action: "add".into(),
-
-                            message: format!("Peer {} added", did),
-
-                            details: Some(serde_json::to_value(&peer).unwrap_or_default()),
-                        }
+                        response::FederationResponse::new(
+                            "add".into(),
+                            format!("Peer {} added", did),
+                        )
+                        .with_details(serde_json::to_value(&peer).unwrap_or_default())
                     }))
                 }
 
@@ -2915,34 +2780,28 @@ fn run() {
                     let did_clone = did.clone();
 
                     run!(federation::peers::remove_peer(&repo_root, &did).map(|()| {
-                        response::FederationResponse {
-                            action: "remove".into(),
-
-                            message: format!("Peer {} removed", did_clone),
-
-                            details: None,
-                        }
+                        response::FederationResponse::new(
+                            "remove".into(),
+                            format!("Peer {} removed", did_clone),
+                        )
                     }))
                 }
 
                 PeerCommands::List => {
                     run!(federation::peers::list_peers(&repo_root).map(|peers| {
-                        response::FederationResponse {
-                            action: "list".into(),
-
-                            message: format!("{} peer(s)", peers.len()),
-
-                            details: Some(serde_json::to_value(&peers).unwrap_or_default()),
-                        }
+                        response::FederationResponse::new(
+                            "list".into(),
+                            format!("{} peer(s)", peers.len()),
+                        )
+                        .with_details(serde_json::to_value(&peers).unwrap_or_default())
                     }))
                 }
 
                 PeerCommands::Show { did } => {
                     run!(federation::peers::get_peer(&repo_root, &did).map(|peer| {
-                        response::FederationResponse {
-                            action: "show".into(),
-
-                            message: format!(
+                        response::FederationResponse::new(
+                            "show".into(),
+                            format!(
                                 "Peer: {} ({})",
                                 peer.did,
                                 if peer.reachable {
@@ -2951,9 +2810,8 @@ fn run() {
                                     "unreachable"
                                 }
                             ),
-
-                            details: Some(serde_json::to_value(&peer).unwrap_or_default()),
-                        }
+                        )
+                        .with_details(serde_json::to_value(&peer).unwrap_or_default())
                     }))
                 }
 
@@ -2962,13 +2820,11 @@ fn run() {
                         federation::peers::generate_want_list(&repo_root).unwrap_or_default();
 
                     run!(federation::peers::get_peer(&repo_root, &did).map(|_peer| {
-                        response::FederationResponse {
-                            action: "sync".into(),
-
-                            message: format!("Sync with {} — {} objects wanted", did, wants.len()),
-
-                            details: Some(serde_json::json!({"wants": wants})),
-                        }
+                        response::FederationResponse::new(
+                            "sync".into(),
+                            format!("Sync with {} — {} objects wanted", did, wants.len()),
+                        )
+                        .with_details(serde_json::json!({"wants": wants}))
                     }))
                 }
             }

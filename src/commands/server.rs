@@ -525,6 +525,22 @@ fn handle_login(
                 };
                 sessions.create(&username, role, remote)
             };
+            // The credentials were right, but no token could be minted. That
+            // is a server fault, not a credential one, and it must not be
+            // reported as a successful login.
+            let token = match token {
+                Ok(t) => t,
+                Err(e) => {
+                    context.recorder.record(
+                        ServerEvent::AuthFailure,
+                        AuditRecord::failure(&e)
+                            .subject(username.clone())
+                            .source(remote)
+                            .object("/api/v1/auth/login"),
+                    );
+                    return json_response(500, error_body("Session creation failed"));
+                }
+            };
             context.recorder.record(
                 ServerEvent::AuthSuccess,
                 AuditRecord::success()

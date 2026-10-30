@@ -39,8 +39,9 @@
 //! than three separate patches. See `docs/HANDOFF.md`.
 
 use crate::errors::LitError;
+use ic_core::traits::Digest;
+use ic_hash::Sha3_256;
 use serde::{Deserialize, Serialize};
-use sha3::{Digest, Sha3_256};
 use std::fs;
 use std::path::Path;
 
@@ -139,7 +140,10 @@ impl UcanToken {
         let sig_bytes = hex::decode(&self.signature)
             .map_err(|e| LitError::general(format!("Invalid signature: {}", e)))?;
 
-        Ok(subtle::ConstantTimeEq::ct_eq(sig_bytes.as_slice(), expected.as_slice()).into())
+        Ok(ic_core::ct::verify(
+            expected.as_slice(),
+            sig_bytes.as_slice(),
+        ))
     }
 
     /// Check if the token is currently valid (not expired, not before)

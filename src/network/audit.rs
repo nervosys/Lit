@@ -1,14 +1,12 @@
 /// Audit Log with HMAC Integrity Protection
 /// Provides tamper-evident logging for security events
 use crate::crypto::encryption::restrict_to_owner;
-use hmac::{Hmac, Mac};
-use sha2::Sha256;
+use ic_core::traits::Mac;
+use ic_mac::HmacSha256;
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 use zeroize::Zeroizing;
-
-type HmacSha256 = Hmac<Sha256>;
 
 /// Audit log manager with HMAC signing
 pub struct AuditLog {
@@ -127,24 +125,23 @@ impl AuditLog {
 
     /// Sign a message with HMAC-SHA256
     fn sign_message(&self, message: &str) -> Result<Vec<u8>, String> {
-        let mut mac = HmacSha256::new_from_slice(&self.signing_key)
+        let mut mac = HmacSha256::new(&self.signing_key)
             .map_err(|e| format!("HMAC initialization failed: {}", e))?;
 
         mac.update(message.as_bytes());
-        Ok(mac.finalize().into_bytes().to_vec())
+        Ok(mac.finalize().to_vec())
     }
 
     /// Verify a message signature
     fn verify_signature(&self, message: &str, signature: &[u8]) -> Result<bool, String> {
-        let mut mac = HmacSha256::new_from_slice(&self.signing_key)
+        let mut mac = HmacSha256::new(&self.signing_key)
             .map_err(|e| format!("HMAC initialization failed: {}", e))?;
 
         mac.update(message.as_bytes());
 
-        match mac.verify_slice(signature) {
-            Ok(_) => Ok(true),
-            Err(_) => Ok(false),
-        }
+        // Constant-time, and false on a length mismatch rather than an error:
+        // a wrong-length signature is a failed verification, not a bad call.
+        Ok(ic_core::ct::verify(mac.finalize().as_ref(), signature))
     }
 
     /// Get or create the HMAC signing key
@@ -164,11 +161,8 @@ impl AuditLog {
             Ok(Zeroizing::new(key_data))
         } else {
             // Generate new key
-            use aes_gcm::aead::rand_core::RngCore;
-            use aes_gcm::aead::OsRng;
-
             let mut key = vec![0u8; 32]; // 256-bit key
-            OsRng.fill_bytes(&mut key);
+            crate::crypto::random::fill(&mut key)?;
 
             // Save key with restrictive permissions
             fs::write(&key_path, &key)

@@ -1,4 +1,3 @@
-use hmac::{Hmac, Mac};
 /// FIPS 140-3 Compliance Module
 /// Implements Federal Information Processing Standards Publication 140-3
 /// Security Requirements for Cryptographic Modules
@@ -10,8 +9,15 @@ use hmac::{Hmac, Mac};
 /// - FIPS 198-1: Keyed-Hash Message Authentication Code (HMAC)
 /// - NIST SP 800-90A Rev. 1: Random Number Generation
 /// - NIST SP 800-132: Password-Based Key Derivation
-use sha2::{Digest, Sha256, Sha512};
-use sha3::Sha3_512;
+///
+/// Every algorithm below comes from IronCrypto (the IronSecurity stack), which
+/// carries the published vectors for each primitive in its own test suite. The
+/// known-answer tests here are Lit's own gate, run in this process before Lit
+/// performs any AES-GCM operation; they are not a substitute for a CMVP
+/// validation, which no pure-Rust module currently holds.
+use ic_core::traits::{Digest, Mac};
+use ic_hash::{Sha256, Sha3_512, Sha512};
+use ic_mac::{HmacSha256, HmacSha512};
 use std::sync::atomic::{AtomicBool, Ordering};
 use zeroize::Zeroize;
 
@@ -182,11 +188,9 @@ impl FipsModule {
         let message = b"The quick brown fox jumps over the lazy dog";
         let expected_output = "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8";
 
-        type HmacSha256 = Hmac<Sha256>;
-        let mut mac = HmacSha256::new_from_slice(key).map_err(|_| "HMAC initialization failed")?;
+        let mut mac = HmacSha256::new(key).map_err(|_| "HMAC initialization failed")?;
         mac.update(message);
-        let result = mac.finalize();
-        let result_hex = hex::encode(result.into_bytes());
+        let result_hex = hex::encode(mac.finalize());
 
         if result_hex == expected_output {
             Ok(true)
@@ -199,14 +203,12 @@ impl FipsModule {
     /// FIPS 140-3 IG 9.8 - DRBG Health Tests (SP 800-90A Rev. 1)
     /// Verifies randomness source meets entropy requirements
     fn test_rng(&self) -> Result<bool, String> {
-        use aes_gcm::aead::rand_core::RngCore;
-        use aes_gcm::aead::OsRng;
-
-        // Generate two independent 32-byte blocks from the OS CSPRNG
-        let mut block_a = [0u8; 32];
-        let mut block_b = [0u8; 32];
-        OsRng.fill_bytes(&mut block_a);
-        OsRng.fill_bytes(&mut block_b);
+        // Two independent 32-byte blocks from the module's DRBG — an SP 800-90A
+        // HMAC_DRBG seeded from the OS, not the OS CSPRNG directly. Seeding it
+        // is itself part of the test: `crypto::random` refuses a seed whose
+        // bytes repeat, so an entropy source that has stopped fails here.
+        let mut block_a = crate::crypto::random::array::<32>()?;
+        let mut block_b = crate::crypto::random::array::<32>()?;
 
         // Continuous RNG test: two consecutive outputs must not be identical
         if block_a == block_b {
@@ -323,21 +325,22 @@ pub struct FipsHmac;
 impl FipsHmac {
     /// HMAC-SHA-512 (FIPS 198-1 approved)
     pub fn hmac_sha512(key: &[u8], data: &[u8]) -> Result<Vec<u8>, String> {
-        type HmacSha512 = Hmac<Sha512>;
         let mut mac =
-            HmacSha512::new_from_slice(key).map_err(|_| "HMAC key initialization failed")?;
+            HmacSha512::new(key).map_err(|_| "HMAC key initialization failed".to_string())?;
         mac.update(data);
-        Ok(mac.finalize().into_bytes().to_vec())
+        Ok(mac.finalize().to_vec())
     }
 
     /// Verify HMAC-SHA-512
     pub fn verify_hmac_sha512(key: &[u8], data: &[u8], tag: &[u8]) -> Result<(), String> {
-        type HmacSha512 = Hmac<Sha512>;
         let mut mac =
-            HmacSha512::new_from_slice(key).map_err(|_| "HMAC key initialization failed")?;
+            HmacSha512::new(key).map_err(|_| "HMAC key initialization failed".to_string())?;
         mac.update(data);
-        mac.verify_slice(tag)
-            .map_err(|_| "HMAC verification failed".to_string())
+        if ic_core::ct::verify(mac.finalize().as_ref(), tag) {
+            Ok(())
+        } else {
+            Err("HMAC verification failed".to_string())
+        }
     }
 }
 
