@@ -202,12 +202,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so a branch a clone fetched cannot be checked out by name. The workaround is
   to read the remote-tracking ref and check out the hash.
 
-- **Three hostnames now referenced do not necessarily resolve.**
-  `ironvcs.dev` (ontology namespace) and `ironvcs.nervosys.com` (JSON-LD API
-  context) are published in output as of this release. They need to serve those
-  documents for a strict JSON-LD consumer, and `lit-vcs.dev` and
-  `lit.nervosys.com` should keep resolving or redirect, for as long as
-  responses written by 2.x are still being read.
+- **The hostnames now referenced do not necessarily resolve.**
+  `ironvcs.dev` (ontology namespace) and `ironvcs.nervosys.ai` (JSON-LD API
+  context) are published in output as of this release and need to serve those
+  documents for a strict JSON-LD consumer. `lit-vcs.dev` should keep resolving
+  or redirect, for as long as responses written by 2.x are still being read.
+
+  The JSON-LD context is the exception, and it was already broken before this
+  release: 2.x emitted `https://lit.nervosys.com/api/v1/context.jsonld`, on
+  `nervosys.com` rather than the company's `nervosys.ai`. Nothing can be done
+  to make that URL resolve from here, so unlike every other renamed name it has
+  no compatibility path — a consumer that dereferenced a 2.x context got a
+  failure then and still will.
 
 ## [2.0.0] - 2026-10-12
 

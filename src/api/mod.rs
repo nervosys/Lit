@@ -9,10 +9,14 @@ use serde::{Deserialize, Serialize};
 ///
 /// Renamed with the project. This host and `ironvcs.dev` (the ontology
 /// namespace) have to actually serve these documents for a strict JSON-LD
-/// consumer to resolve them; the old `lit.nervosys.com` and `lit-vcs.dev`
-/// URLs should keep resolving, or redirect here, for as long as responses
-/// written by 2.x are still being read.
-pub const IRONVCS_CONTEXT: &str = "https://ironvcs.nervosys.com/api/v1/context.jsonld";
+/// consumer to resolve them.
+///
+/// The 2.x value was `https://lit.nervosys.com/api/v1/context.jsonld`. The
+/// company domain is `nervosys.ai`, so that host was wrong in every response
+/// 2.x ever emitted, and it cannot be made to redirect here by anyone who
+/// does not hold `nervosys.com` — unlike the other renamed names, this one
+/// has no compatibility path to offer. `lit-vcs.dev` should still resolve.
+pub const IRONVCS_CONTEXT: &str = "https://ironvcs.nervosys.ai/api/v1/context.jsonld";
 
 /// A hypermedia link (Hydra-style)
 #[derive(Debug, Clone, Serialize, Deserialize)]

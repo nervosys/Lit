@@ -121,10 +121,17 @@ is:
 
 ### Loose ends
 
-- `ironvcs.dev` and `ironvcs.nervosys.com` are published in output as of this
+- `ironvcs.dev` and `ironvcs.nervosys.ai` are published in output as of this
   release (ontology namespace, JSON-LD context). They need to serve those
-  documents, and `lit-vcs.dev` / `lit.nervosys.com` should keep resolving or
-  redirect, for as long as 2.x-written responses are being read.
+  documents, and `lit-vcs.dev` should keep resolving or redirect, for as long
+  as 2.x-written responses are being read.
+
+  The JSON-LD context URL has no compatibility path, because the name it is
+  replacing never worked: 2.x published `lit.nervosys.com`, and the company
+  domain is `nervosys.ai`. That host is not ours to redirect. Worth checking
+  whether anything else in this repository inherited the same `.com` typo
+  before it reaches output — the ontology and the API context were the two
+  places that published a hostname, and both are now correct.
 - `checkout <name>` still does not fall back to
   `refs/remotes/<remote>/<name>`, so a branch a clone fetched cannot be checked
   out by name. Read the remote-tracking ref and check out the hash.
