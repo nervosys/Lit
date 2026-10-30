@@ -8,8 +8,133 @@ all of it.
 §0 was added **2026-09-17** and is about work that came after all of that.
 §-1 was added **2026-10-12** and is later still — it is first because it
 carries the one blocking item in this document.
+§-2 was added **2026-10-30** for the rename to IronVCS. It is before §-1
+because the compatibility contract in it is the thing another project is most
+likely to need, and because §-1's blocker is still open underneath it.
 
 ---
+
+## -2. The rename to IronVCS, and the compatibility contract (2026-10-30, 3.0.0)
+
+This section exists mostly to write down one thing that is otherwise only in a
+commit message and in the heads of two sessions that have since ended: **what
+3.0.0 promises to keep reading.** An integration was being built against the
+old names while this landed, and the useful half of that conversation was the
+contract, not the rename.
+
+### What keeps working, and why each one had to
+
+Every item below is a name that something *other than this repository* holds.
+That is the whole reason none of them is a flag day.
+
+| Old | New | Kept because |
+| --- | --- | --- |
+| `lit` command | `ironvcs` | Both installed, same source. Scripts, CI jobs and `execvp` from other programs name the binary. |
+| `.lit/` | `.ironvcs/` | It is on disk, in repositories this project does not own. |
+| `lit://` | `ironvcs://` | Remote URLs live in other people's config, CI jobs and wiki pages. |
+| `did:lit:` | `did:ironvcs:` | A DID is a name for a key, written into commits, tags, UCANs and delegations, and signed over by peers. |
+| `LIT_*` | `IRONVCS_*` | Variables are set by scripts and CI, often far from here. |
+| `lit_*` MCP tools, `lit://` resources | `ironvcs_*`, `ironvcs://` | Cached tool lists and prompts written months ago. |
+| `.litignore`, `~/.litconfig.toml` | `.ironvcsignore`, `~/.ironvcsconfig.toml` | Checked into repositories. |
+| `https://lit-vcs.dev/ontology/v1#` | `https://ironvcs.dev/ontology/v1#` | An IRI is what other people's triples point at. Old prefix still bound, `owl:sameAs` published. |
+
+Two of these are subtler than "accept both":
+
+- **`did:lit:X` and `did:ironvcs:X` compare equal.** Use `same_did`, never
+  `==`. They name one key. String comparison would have revoked every
+  delegation granted to a `did:lit:` holder and reset every trust score
+  recorded against one, silently, and the symptom would have been "my
+  permissions stopped working" with nothing in any log.
+- **A repository holding both `.lit` and `.ironvcs` is an error, not a
+  choice.** `layout::require` refuses; `migrate-layout` refuses and says to
+  compare `refs/heads` and `HEAD`. Picking one would ignore the other's refs
+  while appearing to work, which is the worst outcome available.
+
+### The one thing that is not backward compatible
+
+**A 3.0.0 repository is unreadable by a 2.x binary.** 2.x joins `".lit"`
+literally and reports "not a repository". For a tool that must hand a
+repository to an older consumer:
+
+```
+ironvcs init --compat-layout <dir>     # creates .lit
+IRONVCS_LAYOUT=lit ironvcs clone ...   # honoured by clone, which runs init
+```
+
+`migrate-layout` goes the other way, when you no longer need it.
+
+Also not compatible, and with no alias at all: **Prometheus metric names**.
+`lit_objects_total` and four others are `ironvcs_*` now. Metrics have no
+dispatch point, so aliasing would mean emitting every series twice forever.
+Dashboards need updating.
+
+### Four bugs this found, and the one it caused
+
+The rename itself was mechanical. What it cost was finding these, three of
+which are instances of the pattern this document keeps recording.
+
+- **`status` reported a clean repository as dirty, always.** `staged` was every
+  index entry with no comparison against HEAD, and `commit` does not clear the
+  index — so no sequence of commands produced `clean: true` in a repository
+  with content in it. This is the sixth instance, and the first where the
+  measurement itself was wrong rather than missing: `clean` was a field every
+  consumer could read, and it was never right. An external integration had
+  already worked around it by not reading `clean`, and had diagnosed it as a
+  checkout bug; checkout was not the cause.
+- **`status` reported zero untracked files for any repository in a
+  dot-prefixed directory.** `walkdir`'s `filter_entry` is applied to the walk
+  root as well as its contents, and the predicate rejected anything starting
+  with `.`. The seventh instance, and the most instructive one here: **no test
+  caught it because `tempfile` names its directories `.tmpXXXXXX`**, so every
+  status test in the suite walked nothing — and the assertions, which only
+  checked that the call returned `Ok`, passed. The test harness was
+  constructing the exact condition that hid the bug. If you add a test that
+  depends on a filesystem walk, check that the walk is actually visiting
+  something.
+- **`add` skipped only the current metadata directory**, so `add .lit/x` in an
+  `.ironvcs` repository staged the legacy directory's objects and refs as
+  content. `layout::is_metadata_dir_name` exists so this class of check has one
+  answer; `add` was not using it.
+- **Cloning needed an admin account.** `required_role` had no
+  `/api/v1/transport/` arm, so all four routes fell to the fail-closed
+  `_ => Admin`. The table's doc comment predicted exactly this ("adding a route
+  without considering its authorization makes it unreachable rather than
+  public") and that is what happened — the fail-closed default worked, and the
+  consequence was that every automated cloner held an admin credential for
+  every server it touched. Now Reader for reads, which grants nothing new since
+  a Reader already reads objects through `/log` and `/show/`. **This was
+  verified by unit tests over the routing table, not by driving a real server
+  with a reader account.** An end-to-end check is still worth doing.
+
+And the one I caused, which is the reason `migrate-layout` is shaped the way it
+is:
+
+- **`migrate-layout` used to search upwards** for a repository root, like every
+  other command. A test meaning to assert "a non-repository is refused" called
+  it from a temporary directory; the walk reached `C:\Users\<user>`, which had
+  a `.lit`, and renamed it. Nothing was lost — a rename loses nothing, and the
+  directory was intact under the new name — but a destructive command acting a
+  long way from where it was invoked is a property to remove, not to document.
+  It now acts only on the directory it is given or the working directory, and
+  refuses with the nearest repository above named rather than acting on it.
+  Pinned by `no_action_at_a_distance_tests`.
+
+### Loose ends
+
+- `ironvcs.dev` and `ironvcs.nervosys.com` are published in output as of this
+  release (ontology namespace, JSON-LD context). They need to serve those
+  documents, and `lit-vcs.dev` / `lit.nervosys.com` should keep resolving or
+  redirect, for as long as 2.x-written responses are being read.
+- `checkout <name>` still does not fall back to
+  `refs/remotes/<remote>/<name>`, so a branch a clone fetched cannot be checked
+  out by name. Read the remote-tracking ref and check out the hash.
+- `clone` has no `--branch`, `--rev` or `--depth`.
+- No machine credential: there is no long-lived, revocable, read-scoped token,
+  so an automated cloner stores a username and password and logs in per clone.
+  Session tokens expire (900 s idle, 8 h lifetime).
+
+---
+
 
 ## -1. Cryptography moved to IronCrypto (2026-10-12, 2.0.0)
 
