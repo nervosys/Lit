@@ -32,7 +32,10 @@ impl Default for NetworkConfig {
             ],
             allowed_hosts: vec![],
             audit_log: true,
-            audit_log_path: Some("~/.lit/audit.log".to_string()),
+            audit_log_path: Some(format!(
+                "{}/audit.log",
+                crate::core::layout::user_dir_tilde()
+            )),
         }
     }
 }

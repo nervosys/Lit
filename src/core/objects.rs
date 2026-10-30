@@ -63,7 +63,7 @@ impl fmt::Display for ObjectHash {
     }
 }
 
-/// Lit object types
+/// IronVCS object types
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Object {
     /// File content
@@ -170,7 +170,7 @@ pub struct Commit {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<serde_json::Value>,
     /// Original Git timezone offset (e.g. `-0700`) for a commit imported from
-    /// Git, so re-exporting it reproduces the same Git hash. Commits Lit
+    /// Git, so re-exporting it reproduces the same Git hash. Commits IronVCS
     /// creates itself record UTC and leave this unset — and because the field
     /// is skipped when absent, their serialization is unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -194,7 +194,7 @@ impl Commit {
             message,
             pq_signature: None, // Can be added after creation
             metadata: None,
-            timezone: None, // Lit's own commits are UTC
+            timezone: None, // IronVCS's own commits are UTC
         }
     }
 
@@ -271,7 +271,7 @@ impl Tag {
             message,
             pq_signature: None,
             metadata: None,
-            timezone: None, // Lit's own tags are UTC
+            timezone: None, // IronVCS's own tags are UTC
         }
     }
 

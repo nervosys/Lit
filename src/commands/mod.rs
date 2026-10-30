@@ -31,6 +31,7 @@ pub mod log;
 pub mod mcp_serve;
 pub mod merge;
 pub mod migrate_encryption;
+pub mod migrate_layout;
 pub mod pr;
 pub mod pull;
 pub mod push;

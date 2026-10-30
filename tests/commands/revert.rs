@@ -8,7 +8,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -18,8 +18,8 @@ fn create_file(dir: &std::path::Path, name: &str, content: &str) {
 
 fn add_and_commit(temp: &TempDir, filename: &str, content: &str, msg: &str) -> String {
     create_file(temp.path(), filename, content);
-    lit::commands::add::execute(vec![filename.to_string()]).unwrap();
-    let resp = lit::commands::commit::execute(msg.to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec![filename.to_string()]).unwrap();
+    let resp = ironvcs::commands::commit::execute(msg.to_string(), None).unwrap();
     resp.hash
 }
 
@@ -33,7 +33,7 @@ fn test_revert_commit() {
 
     assert!(temp.path().join("added.txt").exists());
 
-    let result = lit::commands::revert::execute(target_hash);
+    let result = ironvcs::commands::revert::execute(target_hash);
     assert!(result.is_ok(), "Revert should succeed: {:?}", result.err());
 }
 
@@ -44,6 +44,6 @@ fn test_revert_invalid_target() {
 
     add_and_commit(&temp, "f.txt", "x", "first");
 
-    let result = lit::commands::revert::execute("nonexistent".to_string());
+    let result = ironvcs::commands::revert::execute("nonexistent".to_string());
     assert!(result.is_err(), "Revert of invalid target should fail");
 }

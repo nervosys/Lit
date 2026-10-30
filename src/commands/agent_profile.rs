@@ -3,7 +3,7 @@
 //! DBAs, reviewers, CI bots, security auditors, etc.).
 //!
 //! Each agent profile declares capabilities, supported content types, trust
-//! domains, and resource limits so Lit can intelligently route work, enforce
+//! domains, and resource limits so IronVCS can intelligently route work, enforce
 //! access policies, and schedule across heterogeneous agent fleets.
 
 use crate::core::find_repo_root;
@@ -501,7 +501,7 @@ fn builtin_profiles() -> Vec<AgentProfile> {
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 fn profiles_dir(repo_root: &Path) -> std::path::PathBuf {
-    repo_root.join(".lit").join("agent-profiles")
+    crate::core::layout::metadata_dir(repo_root).join("agent-profiles")
 }
 
 fn save_profile(repo_root: &Path, profile: &AgentProfile) -> Result<(), LitError> {

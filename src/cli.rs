@@ -1,8 +1,15 @@
-// The CLI is a consumer of the library, not a second copy of it. Declaring
-// these as modules here would compile every one of them a second time into
-// this binary — and run their unit tests twice — so they are imported from
-// `lit` instead.
-use lit::{
+//! The command-line interface.
+//!
+//! This lives in the library rather than in a `main.rs` because the project
+//! ships two binaries -- `ironvcs` and its former name `lit` -- from one
+//! source. Two `[[bin]]` targets pointing at the same file makes Cargo warn
+//! that the file belongs to several targets, and the alias is not a thing to
+//! build on a warning; so the CLI is a module and each binary is a three-line
+//! shim that calls [`main`].
+//!
+//! It is still a consumer of the rest of the library rather than a second
+//! copy: the modules below are imported, not declared.
+use crate::{
     commands, config, core, crypto, errors, events, federation, formatter, identity, network,
     ontology, response,
 };
@@ -13,8 +20,8 @@ use std::path::PathBuf;
 use std::process;
 
 #[derive(Parser)]
-#[command(name = "lit")]
-#[command(about = "Lit - The agentic-first distributed version control system", long_about = None)]
+#[command(name = "ironvcs")]
+#[command(about = "IronVCS - The agentic-first distributed version control system", long_about = None)]
 // Takes the version from Cargo.toml, so `lit --version` and `-V` answer the
 // question every CLI is expected to answer. Without this clap rejects both as
 // unknown arguments, which left a released binary unable to say what it was.
@@ -33,19 +40,24 @@ struct Cli {
     human: bool,
 
     /// Pretty-print (indent) JSON output. Token-heavy; for human inspection.
-    #[arg(long, global = true, env = "LIT_PRETTY")]
+    #[arg(long, global = true, env = "IRONVCS_PRETTY")]
     pretty: bool,
 
     /// Output format: json, human, msgpack
-    #[arg(long, global = true, env = "LIT_OUTPUT")]
+    #[arg(long, global = true, env = "IRONVCS_OUTPUT")]
     output: Option<String>,
 
     /// Passphrase for encrypted repositories (avoids interactive prompt)
-    #[arg(long, global = true, env = "LIT_PASSPHRASE", hide_env_values = true)]
+    #[arg(
+        long,
+        global = true,
+        env = "IRONVCS_PASSPHRASE",
+        hide_env_values = true
+    )]
     passphrase: Option<String>,
 
     /// Path to file containing passphrase (avoids interactive prompt)
-    #[arg(long, global = true, env = "LIT_PASSPHRASE_FILE")]
+    #[arg(long, global = true, env = "IRONVCS_PASSPHRASE_FILE")]
     passphrase_file: Option<String>,
 
     #[command(subcommand)]
@@ -54,20 +66,20 @@ struct Cli {
 
 /// Read a server account password without putting it on the command line.
 ///
-/// Lit is a zero-prompt tool, so there is no interactive fallback: the password
-/// comes from a file, from stdin, or from `LIT_SERVER_PASSWORD`. There is
+/// IronVCS is a zero-prompt tool, so there is no interactive fallback: the password
+/// comes from a file, from stdin, or from `IRONVCS_SERVER_PASSWORD`. There is
 /// deliberately no `--password` flag — an argument is visible in the process
 /// table to every other account on the host, which would undo the point of
 /// having accounts at all.
 fn read_server_password(
     password_file: Option<PathBuf>,
     password_stdin: bool,
-) -> Result<String, lit::errors::LitError> {
+) -> Result<String, crate::errors::LitError> {
     use std::io::Read;
 
     if let Some(path) = password_file {
         let raw = std::fs::read_to_string(&path).map_err(|e| {
-            lit::errors::LitError::Config(format!(
+            crate::errors::LitError::Config(format!(
                 "Failed to read password file {}: {}",
                 path.display(),
                 e
@@ -79,19 +91,19 @@ fn read_server_password(
     if password_stdin {
         let mut raw = String::new();
         std::io::stdin().read_to_string(&mut raw).map_err(|e| {
-            lit::errors::LitError::Config(format!("Failed to read password from stdin: {}", e))
+            crate::errors::LitError::Config(format!("Failed to read password from stdin: {}", e))
         })?;
         return Ok(raw.trim_end_matches(['\n', '\r']).to_string());
     }
 
-    if let Ok(value) = std::env::var("LIT_SERVER_PASSWORD") {
+    if let Ok(value) = std::env::var("IRONVCS_SERVER_PASSWORD") {
         if !value.is_empty() {
             return Ok(value);
         }
     }
 
-    Err(lit::errors::LitError::Config(
-        "No password supplied. Use --password-file <path>, --password-stdin,          or set LIT_SERVER_PASSWORD."
+    Err(crate::errors::LitError::Config(
+        "No password supplied. Use --password-file <path>, --password-stdin,          or set IRONVCS_SERVER_PASSWORD."
             .to_string(),
     ))
 }
@@ -120,11 +132,11 @@ enum ServerCommands {
         #[arg(long)]
         banner: Option<PathBuf>,
 
-        /// Account store (default: ~/.lit/server/users.json)
+        /// Account store (default: ~/.ironvcs/server/users.json)
         #[arg(long)]
         users: Option<PathBuf>,
 
-        /// Audit log path (default: ~/.lit/audit.log)
+        /// Audit log path (default: ~/.ironvcs/audit.log)
         #[arg(long)]
         audit_log: Option<String>,
 
@@ -185,7 +197,7 @@ enum ServerUserCommands {
         #[arg(long)]
         password_stdin: bool,
 
-        /// Account store (default: ~/.lit/server/users.json)
+        /// Account store (default: ~/.ironvcs/server/users.json)
         #[arg(long)]
         users: Option<PathBuf>,
     },
@@ -247,11 +259,16 @@ enum ServerUserCommands {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Initialize a new Lit repository
+    /// Initialize a new IronVCS repository
     Init {
         /// Create a bare repository
         #[arg(long)]
         bare: bool,
+
+        /// Use the old `.lit` metadata directory instead of `.ironvcs`, so an
+        /// IronVCS 2.x or Lit binary can read the repository
+        #[arg(long)]
+        compat_layout: bool,
 
         /// Path to initialize (defaults to current directory)
         path: Option<String>,
@@ -470,6 +487,27 @@ enum Commands {
     /// Encrypt a repository created before encryption was enabled
     MigrateEncryption,
 
+    /// Rename this repository's metadata directory from `.lit` to `.ironvcs`
+    ///
+    /// Not required: both names are read. This only changes what is on disk.
+    /// An older binary cannot read `.ironvcs`, so migrating a repository other
+    /// tools still open with `lit` 2.x will stop them finding it.
+    MigrateLayout {
+        /// Report what would change without changing anything
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Migrate `~/.lit` to `~/.ironvcs` instead of a repository
+        #[arg(long)]
+        user: bool,
+
+        /// Repository to migrate (defaults to the current directory)
+        ///
+        /// Must be a repository root. Unlike other commands this does not
+        /// search upwards, because it renames a directory.
+        path: Option<String>,
+    },
+
     // --- Phase 1.5-1.8 ---
     /// Stash changes temporarily
     Stash {
@@ -614,14 +652,14 @@ enum Commands {
     Verify,
 
     // --- Phase 3: API Server & MCP ---
-    /// Start the Lit REST API server
+    /// Start the IronVCS REST API server
     Serve {
         /// Port to listen on
         #[arg(short, long, default_value = "3000")]
         port: u16,
 
         /// Bearer token for authentication
-        #[arg(long, env = "LIT_API_TOKEN", hide_env_values = true)]
+        #[arg(long, env = "IRONVCS_API_TOKEN", hide_env_values = true)]
         token: Option<String>,
 
         /// Use stdio transport (for SSH pipe mode)
@@ -660,13 +698,13 @@ enum Commands {
     },
 
     // --- Phase 4: Git Interop ---
-    /// Import a Git repository into Lit format
+    /// Import a Git repository into IronVCS format
     ImportGit {
         /// Path to Git repository (directory containing .git)
         source: String,
     },
 
-    /// Export a Lit repository to Git format
+    /// Export an IronVCS repository to Git format
     ExportGit {
         /// Destination path for Git repository
         destination: String,
@@ -681,7 +719,7 @@ enum Commands {
         #[command(subcommand)]
         command: LfsCommands,
     },
-    /// Output the Lit ontology for agent discovery
+    /// Output the IronVCS ontology for agent discovery
     Ontology,
     /// Generate JSON Schema from the ontology for agent SDK discovery
     Schema {
@@ -1000,38 +1038,38 @@ enum BisectCommands {
 // These are free functions rather than `From` impls because both the trait and
 // the target type are foreign here, which the orphan rule forbids.
 
-fn to_lib_remote(command: RemoteCommands) -> lit::RemoteCommands {
+fn to_lib_remote(command: RemoteCommands) -> crate::RemoteCommands {
     match command {
-        RemoteCommands::Add { name, url } => lit::RemoteCommands::Add { name, url },
-        RemoteCommands::Remove { name } => lit::RemoteCommands::Remove { name },
-        RemoteCommands::List { verbose } => lit::RemoteCommands::List { verbose },
+        RemoteCommands::Add { name, url } => crate::RemoteCommands::Add { name, url },
+        RemoteCommands::Remove { name } => crate::RemoteCommands::Remove { name },
+        RemoteCommands::List { verbose } => crate::RemoteCommands::List { verbose },
     }
 }
 
-fn to_lib_config(command: ConfigCommands) -> lit::ConfigCommands {
+fn to_lib_config(command: ConfigCommands) -> crate::ConfigCommands {
     match command {
-        ConfigCommands::Show => lit::ConfigCommands::Show,
-        ConfigCommands::Get { key } => lit::ConfigCommands::Get { key },
-        ConfigCommands::Set { key, value } => lit::ConfigCommands::Set { key, value },
+        ConfigCommands::Show => crate::ConfigCommands::Show,
+        ConfigCommands::Get { key } => crate::ConfigCommands::Get { key },
+        ConfigCommands::Set { key, value } => crate::ConfigCommands::Set { key, value },
     }
 }
 
-fn to_lib_stash(command: StashCommands) -> lit::StashCommands {
+fn to_lib_stash(command: StashCommands) -> crate::StashCommands {
     match command {
-        StashCommands::Push { message } => lit::StashCommands::Push { message },
-        StashCommands::Pop => lit::StashCommands::Pop,
-        StashCommands::Apply { index } => lit::StashCommands::Apply { index },
-        StashCommands::List => lit::StashCommands::List,
-        StashCommands::Drop { index } => lit::StashCommands::Drop { index },
+        StashCommands::Push { message } => crate::StashCommands::Push { message },
+        StashCommands::Pop => crate::StashCommands::Pop,
+        StashCommands::Apply { index } => crate::StashCommands::Apply { index },
+        StashCommands::List => crate::StashCommands::List,
+        StashCommands::Drop { index } => crate::StashCommands::Drop { index },
     }
 }
 
-fn to_lib_bisect(command: BisectCommands) -> lit::BisectCommands {
+fn to_lib_bisect(command: BisectCommands) -> crate::BisectCommands {
     match command {
-        BisectCommands::Start => lit::BisectCommands::Start,
-        BisectCommands::Good { commit } => lit::BisectCommands::Good { commit },
-        BisectCommands::Bad { commit } => lit::BisectCommands::Bad { commit },
-        BisectCommands::Reset => lit::BisectCommands::Reset,
+        BisectCommands::Start => crate::BisectCommands::Start,
+        BisectCommands::Good { commit } => crate::BisectCommands::Good { commit },
+        BisectCommands::Bad { commit } => crate::BisectCommands::Bad { commit },
+        BisectCommands::Reset => crate::BisectCommands::Reset,
     }
 }
 
@@ -1675,14 +1713,20 @@ enum AiCommands {
     },
 }
 
-fn main() {
+/// Run the CLI. Both binaries call this and nothing else.
+pub fn main() {
+    // Honour the former `LIT_*` variable names before anything reads the
+    // environment, and before the worker thread below exists -- `set_var`
+    // wants a single-threaded process.
+    crate::env_compat::bridge_legacy_vars();
+
     // Use a thread with a larger stack to avoid stack overflow in debug builds.
     // The Commands enum + route_request match arms produce large stack frames
     // that exceed the default 8 MB stack in unoptimized debug builds on Windows.
     const STACK_SIZE: usize = 16 * 1024 * 1024; // 16 MB
 
     let builder = std::thread::Builder::new()
-        .name("lit-main".to_string())
+        .name("ironvcs-main".to_string())
         .stack_size(STACK_SIZE);
 
     let handler = builder.spawn(run).expect("Failed to spawn main thread");
@@ -1690,6 +1734,52 @@ fn main() {
     if let Err(e) = handler.join() {
         // Re-panic on the main thread so the exit code is non-zero
         std::panic::resume_unwind(e);
+    }
+}
+
+/// Which metadata directory a newly created repository gets.
+///
+/// `--compat-layout` wins over `IRONVCS_LAYOUT`, because a flag on this
+/// invocation is a more specific statement than a variable inherited from the
+/// environment.
+fn layout_for_new(compat_layout: bool) -> core::layout::Layout {
+    if compat_layout {
+        core::layout::Layout::Legacy
+    } else {
+        core::layout::Layout::default_for_new()
+    }
+}
+
+/// Parse the command line, naming the command after however it was invoked.
+///
+/// The binary is installed twice, as `ironvcs` and as `lit`. Usage and error
+/// text must name the command the reader actually typed: help that says
+/// `ironvcs` to someone who typed `lit` cannot be copied back into their
+/// shell, and for an agent reading `--help` to discover the interface it is
+/// worse than cosmetic -- it would learn a command name that may not be on
+/// its `PATH`.
+///
+/// Anything other than `lit` is reported as `ironvcs`, including a renamed
+/// copy, since inventing a third name from `argv[0]` would let a symlink
+/// decide what the tool calls itself.
+fn parse_args() -> Cli {
+    use clap::{CommandFactory, FromArgMatches};
+
+    let invoked_as = std::env::args_os()
+        .next()
+        .map(PathBuf::from)
+        .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()));
+
+    let name = match invoked_as.as_deref() {
+        Some("lit") => "lit",
+        _ => "ironvcs",
+    };
+
+    let matches = Cli::command().name(name).bin_name(name).get_matches();
+    match Cli::from_arg_matches(&matches) {
+        Ok(cli) => cli,
+        // clap has already written the message; mirror its own exit path.
+        Err(e) => e.exit(),
     }
 }
 
@@ -1705,7 +1795,7 @@ fn run() {
         }
     }
 
-    let cli = Cli::parse();
+    let cli = parse_args();
 
     // Enable airgap mode if flag is set
     if cli.airgapped {
@@ -1717,12 +1807,12 @@ fn run() {
     if let Some(passphrase) = &cli.passphrase {
         // SAFETY: Called in single-threaded main() before any thread spawning
         unsafe {
-            std::env::set_var("LIT_PASSPHRASE", passphrase);
+            std::env::set_var("IRONVCS_PASSPHRASE", passphrase);
         }
     } else if let Some(file_path) = &cli.passphrase_file {
         // SAFETY: Called in single-threaded main() before any thread spawning
         unsafe {
-            std::env::set_var("LIT_PASSPHRASE_FILE", file_path);
+            std::env::set_var("IRONVCS_PASSPHRASE_FILE", file_path);
         }
     }
 
@@ -1739,10 +1829,10 @@ fn run() {
             // SAFETY: Called during main() cleanup, no other threads accessing env
             unsafe {
                 if self.clear_passphrase {
-                    std::env::remove_var("LIT_PASSPHRASE");
+                    std::env::remove_var("IRONVCS_PASSPHRASE");
                 }
                 if self.clear_passphrase_file {
-                    std::env::remove_var("LIT_PASSPHRASE_FILE");
+                    std::env::remove_var("IRONVCS_PASSPHRASE_FILE");
                 }
             }
         }
@@ -1782,7 +1872,15 @@ fn run() {
     }
 
     match cli.command {
-        Commands::Init { bare, path } => run!(commands::init::execute(bare, path)),
+        Commands::Init {
+            bare,
+            compat_layout,
+            path,
+        } => run!(commands::init::execute_with_layout(
+            bare,
+            path,
+            layout_for_new(compat_layout)
+        )),
         Commands::Add { files } => run!(commands::add::execute(files)),
         Commands::Commit {
             message,
@@ -1859,6 +1957,11 @@ fn run() {
         },
         Commands::RotateKey => run!(commands::rotate_key::rotate_key()),
         Commands::MigrateEncryption => run!(commands::migrate_encryption::execute()),
+        Commands::MigrateLayout {
+            dry_run,
+            user,
+            path,
+        } => run!(commands::migrate_layout::execute(dry_run, user, path)),
 
         // Phase 1.5-1.8
         Commands::Stash { command } => run!(commands::stash::execute(command.map(to_lib_stash))),
@@ -1963,10 +2066,10 @@ fn run() {
                 max_attempts,
                 lockout_secs,
             } => {
-                let mut options = match lit::server::ServerOptions::local(port) {
+                let mut options = match crate::server::ServerOptions::local(port) {
                     Ok(o) => o,
                     Err(e) => {
-                        let err = lit::errors::LitError::Config(e);
+                        let err = crate::errors::LitError::Config(e);
                         let output = formatter::format_error(&err, err.error_code(), format);
                         use std::io::Write;
                         let _ = std::io::stderr().write_all(&output);
@@ -1979,7 +2082,7 @@ fn run() {
                 };
                 options.bind = format!("{}:{}", bind, port);
                 options.tls = match (tls_cert, tls_key) {
-                    (Some(certificate), Some(private_key)) => Some(lit::server::tls::TlsPaths {
+                    (Some(certificate), Some(private_key)) => Some(crate::server::tls::TlsPaths {
                         certificate,
                         private_key,
                     }),
@@ -1994,15 +2097,15 @@ fn run() {
                 options.audit_enabled = !no_audit;
                 options.allow_plaintext = allow_plaintext;
                 options.trusted_proxies = trusted_proxy;
-                options.session_policy = lit::server::session::SessionPolicy {
+                options.session_policy = crate::server::session::SessionPolicy {
                     idle_timeout: std::time::Duration::from_secs(idle_timeout),
                     max_lifetime: std::time::Duration::from_secs(max_lifetime),
-                    ..lit::server::session::SessionPolicy::default()
+                    ..crate::server::session::SessionPolicy::default()
                 };
-                options.lockout_policy = lit::server::auth::LockoutPolicy {
+                options.lockout_policy = crate::server::auth::LockoutPolicy {
                     max_attempts,
                     lockout_secs,
-                    ..lit::server::auth::LockoutPolicy::default()
+                    ..crate::server::auth::LockoutPolicy::default()
                 };
                 run!(commands::server::execute_serve(options))
             }

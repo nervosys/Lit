@@ -9,7 +9,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -27,24 +27,24 @@ fn test_commit_creates_commit_object() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Add file
-    lit::commands::add::execute(vec!["test.txt".to_string()]).unwrap();
+    ironvcs::commands::add::execute(vec!["test.txt".to_string()]).unwrap();
 
     // Commit
-    let result = lit::commands::commit::execute(
+    let result = ironvcs::commands::commit::execute(
         "Initial commit".to_string(),
         Some("Test Author".to_string()),
     );
     assert!(result.is_ok(), "Commit should succeed");
 
     // Verify HEAD was updated
-    let head_content = fs::read_to_string(temp.path().join(".lit/HEAD")).unwrap();
+    let head_content = fs::read_to_string(temp.path().join(".ironvcs/HEAD")).unwrap();
     assert!(
         head_content.contains("refs/heads/main"),
         "HEAD should point to main branch"
     );
 
     // Verify branch ref exists
-    let branch_ref = temp.path().join(".lit/refs/heads/main");
+    let branch_ref = temp.path().join(".ironvcs/refs/heads/main");
     assert!(branch_ref.exists(), "main branch reference should exist");
 }
 
@@ -54,7 +54,7 @@ fn test_commit_fails_with_empty_staging() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::commit::execute("Empty commit".to_string(), None);
+    let result = ironvcs::commands::commit::execute("Empty commit".to_string(), None);
     assert!(result.is_err(), "Commit with empty staging should fail");
     assert!(
         result.unwrap_err().internal_message().contains("empty"),
@@ -70,10 +70,10 @@ fn test_commit_with_message() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    lit::commands::add::execute(vec!["file.txt".to_string()]).unwrap();
+    ironvcs::commands::add::execute(vec!["file.txt".to_string()]).unwrap();
 
     let message = "Test commit message";
-    let result = lit::commands::commit::execute(message.to_string(), None);
+    let result = ironvcs::commands::commit::execute(message.to_string(), None);
     assert!(result.is_ok(), "Commit should succeed");
 }
 
@@ -85,17 +85,19 @@ fn test_commit_creates_parent_chain() {
 
     // First commit
     create_file(temp.path(), "file1.txt", "content1");
-    lit::commands::add::execute(vec!["file1.txt".to_string()]).unwrap();
-    lit::commands::commit::execute("First commit".to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec!["file1.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("First commit".to_string(), None).unwrap();
 
-    let first_commit_hash = fs::read_to_string(temp.path().join(".lit/refs/heads/main")).unwrap();
+    let first_commit_hash =
+        fs::read_to_string(temp.path().join(".ironvcs/refs/heads/main")).unwrap();
 
     // Second commit
     create_file(temp.path(), "file2.txt", "content2");
-    lit::commands::add::execute(vec!["file2.txt".to_string()]).unwrap();
-    lit::commands::commit::execute("Second commit".to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec!["file2.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("Second commit".to_string(), None).unwrap();
 
-    let second_commit_hash = fs::read_to_string(temp.path().join(".lit/refs/heads/main")).unwrap();
+    let second_commit_hash =
+        fs::read_to_string(temp.path().join(".ironvcs/refs/heads/main")).unwrap();
 
     // Hashes should be different
     assert_ne!(
@@ -113,9 +115,9 @@ fn test_commit_with_custom_author() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    lit::commands::add::execute(vec!["test.txt".to_string()]).unwrap();
+    ironvcs::commands::add::execute(vec!["test.txt".to_string()]).unwrap();
 
-    let result = lit::commands::commit::execute(
+    let result = ironvcs::commands::commit::execute(
         "Test commit".to_string(),
         Some("Custom Author <author@example.com>".to_string()),
     );
@@ -130,16 +132,16 @@ fn test_commit_updates_branch_reference() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    lit::commands::add::execute(vec!["file.txt".to_string()]).unwrap();
+    ironvcs::commands::add::execute(vec!["file.txt".to_string()]).unwrap();
 
     // Branch ref shouldn't exist yet
-    let branch_ref_path = temp.path().join(".lit/refs/heads/main");
+    let branch_ref_path = temp.path().join(".ironvcs/refs/heads/main");
     assert!(
         !branch_ref_path.exists(),
         "Branch ref shouldn't exist before first commit"
     );
 
-    lit::commands::commit::execute("First commit".to_string(), None).unwrap();
+    ironvcs::commands::commit::execute("First commit".to_string(), None).unwrap();
 
     // Now it should exist
     assert!(
@@ -164,14 +166,14 @@ fn test_commit_with_multiple_files() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    lit::commands::add::execute(vec![
+    ironvcs::commands::add::execute(vec![
         "file1.txt".to_string(),
         "file2.txt".to_string(),
         "file3.txt".to_string(),
     ])
     .unwrap();
 
-    let result = lit::commands::commit::execute("Multi-file commit".to_string(), None);
+    let result = ironvcs::commands::commit::execute("Multi-file commit".to_string(), None);
     assert!(result.is_ok(), "Commit with multiple files should succeed");
 }
 
@@ -184,8 +186,8 @@ fn test_commit_with_subdirectory() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    lit::commands::add::execute(vec!["subdir".to_string()]).unwrap();
+    ironvcs::commands::add::execute(vec!["subdir".to_string()]).unwrap();
 
-    let result = lit::commands::commit::execute("Commit with subdirectory".to_string(), None);
+    let result = ironvcs::commands::commit::execute("Commit with subdirectory".to_string(), None);
     assert!(result.is_ok(), "Commit with subdirectory should succeed");
 }

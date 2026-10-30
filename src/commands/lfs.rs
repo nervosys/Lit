@@ -139,9 +139,8 @@ fn store_lfs_object(
 ) -> Result<LfsPointer, crate::errors::LitError> {
     let pointer = LfsPointer::from_content(content);
 
-    // Store in .lit/lfs/objects/{oid[..4]}/{oid[4..]}
-    let lfs_dir = repo_root
-        .join(".lit")
+    // Store in <metadata dir>/lfs/objects/{oid[..4]}/{oid[4..]}
+    let lfs_dir = crate::core::layout::metadata_dir(repo_root)
         .join("lfs")
         .join("objects")
         .join(&pointer.oid[..4.min(pointer.oid.len())]);
@@ -171,8 +170,7 @@ pub fn read_lfs_object(
     } else {
         "data"
     };
-    let obj_path = repo_root
-        .join(".lit")
+    let obj_path = crate::core::layout::metadata_dir(repo_root)
         .join("lfs")
         .join("objects")
         .join(oid_prefix)
@@ -223,7 +221,7 @@ pub fn execute_migrate(
         .into_iter()
         .filter_entry(|e| {
             let name = e.file_name().to_string_lossy();
-            name != ".lit" && name != ".git" && name != "target"
+            !crate::core::layout::is_metadata_dir_name(&name) && name != ".git" && name != "target"
         })
     {
         let entry = match entry {

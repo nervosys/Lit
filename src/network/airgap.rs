@@ -78,7 +78,10 @@ impl Default for AirgapConfig {
             allowed_shares: vec![],
             strict_mode: false,
             audit_log: true,
-            audit_log_path: Some("~/.lit/airgap_audit.log".to_string()),
+            audit_log_path: Some(format!(
+                "{}/airgap_audit.log",
+                crate::core::layout::user_dir_tilde()
+            )),
         }
     }
 }
@@ -100,8 +103,7 @@ impl AirgapConfig {
 
     /// Get the config file path
     fn config_path() -> Result<PathBuf, String> {
-        let home = dirs::home_dir().ok_or("Could not find home directory")?;
-        Ok(home.join(".lit").join("airgap.toml"))
+        Ok(crate::core::layout::user_dir()?.join("airgap.toml"))
     }
 
     /// Save configuration to file
@@ -228,7 +230,7 @@ impl AirgapValidator {
         if path.starts_with("ssh://") || path.starts_with("scp://") {
             return Ok(TransportType::Ssh);
         }
-        if path.starts_with("lit://") {
+        if crate::network::lit_protocol::is_lit_url(path) {
             return Ok(TransportType::LitProtocol);
         }
         if path.starts_with("ftp://") || path.starts_with("ftps://") {

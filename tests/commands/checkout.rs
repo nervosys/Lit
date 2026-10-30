@@ -9,7 +9,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -24,8 +24,8 @@ fn create_commit(repo_path: &std::path::Path, filename: &str, content: &str, mes
 
     let _cwd = super::test_helpers::CwdGuard::new(repo_path);
 
-    lit::commands::add::execute(vec![filename.to_string()]).unwrap();
-    lit::commands::commit::execute(message.to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec![filename.to_string()]).unwrap();
+    ironvcs::commands::commit::execute(message.to_string(), None).unwrap();
 }
 
 #[test]
@@ -36,18 +36,18 @@ fn test_checkout_create_new_branch() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::checkout::execute("new-branch".to_string(), true);
+    let result = ironvcs::commands::checkout::execute("new-branch".to_string(), true);
     assert!(
         result.is_ok(),
         "Creating and checking out new branch should succeed"
     );
 
     // Verify branch reference exists
-    let branch_ref = temp.path().join(".lit/refs/heads/new-branch");
+    let branch_ref = temp.path().join(".ironvcs/refs/heads/new-branch");
     assert!(branch_ref.exists(), "New branch reference should exist");
 
     // Verify HEAD points to new branch
-    let head_content = fs::read_to_string(temp.path().join(".lit/HEAD")).unwrap();
+    let head_content = fs::read_to_string(temp.path().join(".ironvcs/HEAD")).unwrap();
     assert!(
         head_content.contains("new-branch"),
         "HEAD should point to new branch"
@@ -63,17 +63,17 @@ fn test_checkout_existing_branch() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Create a branch
-    lit::commands::branch::execute(Some("feature".to_string()), false, false).unwrap();
+    ironvcs::commands::branch::execute(Some("feature".to_string()), false, false).unwrap();
 
     // Checkout the branch
-    let result = lit::commands::checkout::execute("feature".to_string(), false);
+    let result = ironvcs::commands::checkout::execute("feature".to_string(), false);
     assert!(
         result.is_ok(),
         "Checking out existing branch should succeed"
     );
 
     // Verify HEAD points to feature branch
-    let head_content = fs::read_to_string(temp.path().join(".lit/HEAD")).unwrap();
+    let head_content = fs::read_to_string(temp.path().join(".ironvcs/HEAD")).unwrap();
     assert!(
         head_content.contains("feature"),
         "HEAD should point to feature branch"
@@ -90,13 +90,13 @@ fn test_checkout_switches_working_directory() {
     create_commit(temp.path(), "file1.txt", "content1", "First commit");
 
     // Create branch
-    lit::commands::branch::execute(Some("branch2".to_string()), false, false).unwrap();
+    ironvcs::commands::branch::execute(Some("branch2".to_string()), false, false).unwrap();
 
     // Add another file on main
     create_commit(temp.path(), "file2.txt", "content2", "Second commit");
 
     // Checkout branch2 (should have only file1.txt)
-    lit::commands::checkout::execute("branch2".to_string(), false).unwrap();
+    ironvcs::commands::checkout::execute("branch2".to_string(), false).unwrap();
 
     // file1.txt should exist, file2.txt should not (it was added after branch creation)
     assert!(
@@ -114,10 +114,10 @@ fn test_checkout_updates_index() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Create and checkout new branch
-    lit::commands::checkout::execute("new-branch".to_string(), true).unwrap();
+    ironvcs::commands::checkout::execute("new-branch".to_string(), true).unwrap();
 
     // Load index and verify it has the file
-    let index = lit::storage::Index::load(temp.path()).unwrap();
+    let index = ironvcs::storage::Index::load(temp.path()).unwrap();
     assert!(
         index.entries.contains_key("test.txt"),
         "Index should contain test.txt after checkout"
@@ -133,14 +133,14 @@ fn test_checkout_creates_branch_at_current_commit() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Get current commit hash
-    let main_hash = fs::read_to_string(temp.path().join(".lit/refs/heads/main")).unwrap();
+    let main_hash = fs::read_to_string(temp.path().join(".ironvcs/refs/heads/main")).unwrap();
 
     // Create new branch
-    lit::commands::checkout::execute("new-branch".to_string(), true).unwrap();
+    ironvcs::commands::checkout::execute("new-branch".to_string(), true).unwrap();
 
     // New branch should point to same commit
     let new_branch_hash =
-        fs::read_to_string(temp.path().join(".lit/refs/heads/new-branch")).unwrap();
+        fs::read_to_string(temp.path().join(".ironvcs/refs/heads/new-branch")).unwrap();
     assert_eq!(
         main_hash.trim(),
         new_branch_hash.trim(),
@@ -170,7 +170,7 @@ fn test_checkout_restores_files() {
     assert_eq!(modified_content, "modified content");
 
     // Checkout main again (should restore file)
-    lit::commands::checkout::execute("main".to_string(), false).unwrap();
+    ironvcs::commands::checkout::execute("main".to_string(), false).unwrap();
 
     // File should be restored
     let restored_content = fs::read_to_string(temp.path().join("file.txt")).unwrap();
@@ -190,11 +190,11 @@ fn test_checkout_with_subdirectory() {
     fs::create_dir(temp.path().join("subdir")).unwrap();
     create_file(&temp.path().join("subdir"), "nested.txt", "nested content");
 
-    lit::commands::add::execute(vec!["subdir".to_string()]).unwrap();
-    lit::commands::commit::execute("Commit with subdir".to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec!["subdir".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("Commit with subdir".to_string(), None).unwrap();
 
     // Create and checkout new branch
-    let result = lit::commands::checkout::execute("new-branch".to_string(), true);
+    let result = ironvcs::commands::checkout::execute("new-branch".to_string(), true);
     assert!(result.is_ok(), "Checkout with subdirectory should succeed");
 
     // Verify subdirectory file still exists
@@ -213,18 +213,18 @@ fn test_checkout_by_commit_hash() {
     create_commit(temp.path(), "file.txt", "content", "Initial commit");
 
     // Get the commit hash
-    let commit_hash = fs::read_to_string(temp.path().join(".lit/refs/heads/main")).unwrap();
+    let commit_hash = fs::read_to_string(temp.path().join(".ironvcs/refs/heads/main")).unwrap();
     let commit_hash = commit_hash.trim().to_string();
 
     // Make another commit
     create_commit(temp.path(), "file2.txt", "content2", "Second commit");
 
     // Checkout by commit hash (should go to detached HEAD)
-    let result = lit::commands::checkout::execute(commit_hash.clone(), false);
+    let result = ironvcs::commands::checkout::execute(commit_hash.clone(), false);
     assert!(result.is_ok(), "Checkout by commit hash should succeed");
 
     // HEAD should be detached
-    let head_content = fs::read_to_string(temp.path().join(".lit/HEAD")).unwrap();
+    let head_content = fs::read_to_string(temp.path().join(".ironvcs/HEAD")).unwrap();
     // In detached state, HEAD contains the commit hash
     assert!(
         head_content.contains(&commit_hash) || head_content.contains("detached"),
@@ -242,21 +242,21 @@ fn test_checkout_indexes_nested_files_by_full_path() {
     create_file(temp.path(), "README.md", "# readme\n");
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
-    lit::commands::add::execute(vec![
+    ironvcs::commands::add::execute(vec![
         "src/main.rs".to_string(),
         "src/deep/n.rs".to_string(),
         "README.md".to_string(),
     ])
     .unwrap();
-    lit::commands::commit::execute("nested".to_string(), None).unwrap();
+    ironvcs::commands::commit::execute("nested".to_string(), None).unwrap();
 
-    lit::commands::checkout::execute("main".to_string(), false).unwrap();
+    ironvcs::commands::checkout::execute("main".to_string(), false).unwrap();
 
     // The index was previously rebuilt from the root tree's entries alone, so a
     // subdirectory was recorded as if it were a file — "src" carrying the
     // subtree's hash — and the blobs under it got no entry. status then called
     // fs::read on a directory and the whole command failed.
-    let index = lit::storage::Index::load(temp.path()).unwrap();
+    let index = ironvcs::storage::Index::load(temp.path()).unwrap();
     let mut keys: Vec<String> = index.entries.keys().cloned().collect();
     keys.sort();
     assert_eq!(
@@ -270,7 +270,7 @@ fn test_checkout_indexes_nested_files_by_full_path() {
     );
 
     assert!(
-        lit::commands::status::execute().is_ok(),
+        ironvcs::commands::status::execute().is_ok(),
         "status must survive a checkout in a repository with subdirectories"
     );
 }

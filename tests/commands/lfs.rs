@@ -7,10 +7,11 @@ fn test_lfs_track_creates_litattributes() {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
 
-    lit::commands::init::execute(false, Some(repo_path.clone())).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path.clone())).unwrap();
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::lfs::execute_track(vec!["*.bin".to_string(), "*.dat".to_string()]);
+    let result =
+        ironvcs::commands::lfs::execute_track(vec!["*.bin".to_string(), "*.dat".to_string()]);
 
     assert!(result.is_ok(), "LFS track should succeed: {:?}", result);
     let response = result.unwrap();
@@ -29,11 +30,12 @@ fn test_lfs_track_deduplicates_patterns() {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
 
-    lit::commands::init::execute(false, Some(repo_path.clone())).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path.clone())).unwrap();
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    lit::commands::lfs::execute_track(vec!["*.bin".to_string()]).unwrap();
-    let result = lit::commands::lfs::execute_track(vec!["*.bin".to_string(), "*.dat".to_string()]);
+    ironvcs::commands::lfs::execute_track(vec!["*.bin".to_string()]).unwrap();
+    let result =
+        ironvcs::commands::lfs::execute_track(vec!["*.bin".to_string(), "*.dat".to_string()]);
 
     assert!(result.is_ok(), "Second track should succeed: {:?}", result);
     let response = result.unwrap();
@@ -46,10 +48,10 @@ fn test_lfs_migrate_empty_repo() {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
 
-    lit::commands::init::execute(false, Some(repo_path.clone())).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path.clone())).unwrap();
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::lfs::execute_migrate(Some(1024));
+    let result = ironvcs::commands::lfs::execute_migrate(Some(1024));
 
     assert!(result.is_ok(), "LFS migrate should succeed: {:?}", result);
     let response = result.unwrap();

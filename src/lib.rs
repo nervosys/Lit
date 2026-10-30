@@ -1,6 +1,6 @@
-//! # Lit — The Agentic-First Distributed Version Control System
+//! # IronVCS — The Agentic-First Distributed Version Control System
 //!
-//! Lit is a complete Git replacement written in Rust, designed for AI agents first and humans
+//! IronVCS is a complete Git replacement written in Rust, designed for AI agents first and humans
 //! second. Every command emits structured JSON by default with typed error codes, merge conflicts
 //! as structured objects, and native MCP/REST API integration.
 //!
@@ -27,6 +27,7 @@
 
 /// VCS command implementations (init, add, commit, status, diff, merge, etc.)
 pub mod api;
+pub mod cli;
 pub mod commands;
 /// Hierarchical configuration (repo-local → user global → env vars)
 pub mod config;
@@ -35,6 +36,7 @@ pub mod core;
 /// Post-quantum cryptographic operations: hashing, signing, encryption, key management
 pub mod crypto;
 /// Typed error system with machine-readable error codes and remediation hints
+pub mod env_compat;
 pub mod errors;
 pub mod events;
 pub mod federation;

@@ -2,7 +2,7 @@
 
 ## Overview
 
-Lit implements **military-grade encryption at rest** to protect all repository data stored on disk. Every object, commit, tree, blob, and index file is encrypted using **AES-256-GCM** (Advanced Encryption Standard with Galois/Counter Mode), a **FIPS 140-3** approved algorithm providing both confidentiality and authenticity.
+IronVCS implements **military-grade encryption at rest** to protect all repository data stored on disk. Every object, commit, tree, blob, and index file is encrypted using **AES-256-GCM** (Advanced Encryption Standard with Galois/Counter Mode), a **FIPS 140-3** approved algorithm providing both confidentiality and authenticity.
 
 **Implementation Date**: October 24, 2025  
 **Status**: ✅ Production Ready  
@@ -15,7 +15,7 @@ Lit implements **military-grade encryption at rest** to protect all repository d
 
 ### FIPS 140-3 Compliance
 
-Lit's encryption implementation adheres to **FIPS 140-3** (Federal Information Processing Standard Publication 140-3), the current U.S. government standard for cryptographic modules. FIPS 140-3 supersedes FIPS 140-2 as of September 2024 and aligns with international standards ISO/IEC 19790:2012 and ISO/IEC 24759:2017.
+IronVCS's encryption implementation adheres to **FIPS 140-3** (Federal Information Processing Standard Publication 140-3), the current U.S. government standard for cryptographic modules. FIPS 140-3 supersedes FIPS 140-2 as of September 2024 and aligns with international standards ISO/IEC 19790:2012 and ISO/IEC 24759:2017.
 
 **Security Level**: Level 1 (Software Cryptographic Module)
 
@@ -86,7 +86,7 @@ All cryptographic algorithms are FIPS 140-3 approved and use CAVP (Cryptographic
 │    File      │
 └──────────────┘
        │
-       └──> Written to .lit/objects/ or .lit/index
+       └──> Written to .ironvcs/objects/ or .ironvcs/index
 ```
 
 ### Data Format
@@ -115,22 +115,22 @@ When initializing a repository, encryption can be enabled:
 
 ```bash
 # Initialize repository with encryption
-lit init
+ironvcs init
 
-# Edit .lit/encryption.toml to enable
+# Edit .ironvcs/encryption.toml to enable
 echo 'enabled = true
-fips_mode = true' > .lit/encryption.toml
+fips_mode = true' > .ironvcs/encryption.toml
 
 # Set your passphrase (will be prompted)
 # On first commit/operation, passphrase will be required
-lit add file.txt
-lit commit -m "First encrypted commit"
+ironvcs add file.txt
+ironvcs commit -m "First encrypted commit"
 # Enter passphrase: ********
 ```
 
 ### Configuration File
 
-**Location**: `.lit/encryption.toml` (in repository)
+**Location**: `.ironvcs/encryption.toml` (in repository)
 
 ```toml
 # Enable encryption for all repository data
@@ -138,7 +138,7 @@ enabled = true
 
 # Path to the encrypted key file, which stores the salt for key derivation.
 #
-# Leave it out. Lit then gives this repository a key file of its own, under
+# Leave it out. IronVCS then gives this repository a key file of its own, under
 # ~/.lit/keys/, and writes the path it chose back into this file.
 #
 # Naming one explicitly is supported, but a path shared between repositories
@@ -177,13 +177,13 @@ Two properties are deliberate:
   passphrase that is correct, just not for that key.
 - **Outside the working tree.** The file holds no key material, but it does hold
   the salt and the verification hash, which together let anyone holding it test
-  passphrase guesses offline. Keeping it in `.lit/` would ship that with every
+  passphrase guesses offline. Keeping it in `.ironvcs/` would ship that with every
   copy, backup or clone of the repository it protects.
 
 The path is chosen the first time the repository is opened and written back into
-`.lit/encryption.toml`, so moving the repository afterwards keeps it pointing at
+`.ironvcs/encryption.toml`, so moving the repository afterwards keeps it pointing at
 the same key. **Back this file up.** Without it the repository cannot be opened
-by any passphrase; Lit refuses to create a replacement over data the old key
+by any passphrase; IronVCS refuses to create a replacement over data the old key
 holds, rather than appearing to work and then failing to decrypt.
 
 Repositories created before 1.6.0 have an explicit `key_file` in their config
@@ -193,7 +193,7 @@ rotate.
 
 ### Passphrase Caching
 
-Lit caches your passphrase in memory for a configurable duration:
+IronVCS caches your passphrase in memory for a configurable duration:
 
 - **Default timeout**: 5 minutes (300 seconds)
 - **Disable caching**: Set `cache_timeout_secs = 0`
@@ -202,12 +202,12 @@ Lit caches your passphrase in memory for a configurable duration:
 - **Automatic expiration**: Cached passphrases automatically removed after timeout
 
 > **The cache lives inside a single process, and does not span CLI commands.**
-> Each `lit` invocation is a new process that starts with an empty cache, so
-> running `lit commit` and then `lit status` prompts twice however
+> Each `ironvcs` invocation is a new process that starts with an empty cache, so
+> running `ironvcs commit` and then `ironvcs status` prompts twice however
 > `cache_timeout_secs` is set. The setting has effect where one process performs
 > several operations — the GUI, the daemon, a long-running embedder using the
-> library — and none at all for ordinary command-line use. Set `LIT_PASSPHRASE`
-> or `LIT_PASSPHRASE_FILE` to avoid repeated prompts from the CLI, keeping in
+> library — and none at all for ordinary command-line use. Set `IRONVCS_PASSPHRASE`
+> or `IRONVCS_PASSPHRASE_FILE` to avoid repeated prompts from the CLI, keeping in
 > mind that an environment variable is readable by other processes running as
 > you. To reuse a passphrase across commands, run a passphrase agent — see
 > below.
@@ -216,24 +216,24 @@ Lit caches your passphrase in memory for a configurable duration:
 
 The agent is one long-lived process holding a passphrase, so separate commands
 can reuse it. It is off unless started: nothing listens on a port, writes a
-token, or holds a secret until you run `lit agent start`.
+token, or holds a secret until you run `ironvcs agent start`.
 
 ```bash
 # Start it, and leave it running. It blocks, so background it.
-lit agent start --timeout 900 &
+ironvcs agent start --timeout 900 &
 
 # Hand it this repository's passphrase, once.
-lit agent unlock
+ironvcs agent unlock
 # Passphrase: ********
 
 # Later commands find it, with no prompt and no environment variable.
-lit status
-lit log
+ironvcs status
+ironvcs log
 
-lit agent status      # is one running, and how much does it hold
-lit agent lock        # forget this repository
-lit agent lock --all  # forget everything
-lit agent stop        # stop it, clearing everything it holds
+ironvcs agent status      # is one running, and how much does it hold
+ironvcs agent lock        # forget this repository
+ironvcs agent lock --all  # forget everything
+ironvcs agent stop        # stop it, clearing everything it holds
 ```
 
 Entries expire after `--timeout` seconds **unused**, rather than at a fixed age,
@@ -246,7 +246,7 @@ lost to a reboot that left the file behind, anything may be listening there. So
 the client sends a nonce and requires a MAC over it under the token before it
 sends anything else. A peer that answers wrongly, answers with something else,
 or does not answer at all gets nothing, and you are told to run
-`lit agent stop` and start a new one.
+`ironvcs agent stop` and start a new one.
 
 **What the agent protects, and what it does not.** It listens on loopback and
 authenticates with a token in a file only you can read. That keeps out *other
@@ -259,7 +259,7 @@ restricted to the owner would grant exactly the same set of processes — this i
 not a transport problem. On an ordinary operating system, "another program
 running as me" is inside the trust boundary.
 
-So against a same-user attacker the agent is no stronger than `LIT_PASSPHRASE`.
+So against a same-user attacker the agent is no stronger than `IRONVCS_PASSPHRASE`.
 It is better in two narrower ways: the secret is not in an environment block,
 where it shows up in process listings and is inherited by every child; and it
 expires, where an exported variable lasts as long as the shell.
@@ -288,26 +288,26 @@ This file contains:
 
 All repository data is automatically encrypted when encryption is enabled:
 
-1. **Objects** (`.lit/objects/`)
+1. **Objects** (`.ironvcs/objects/`)
    - Blobs (file contents)
    - Trees (directory structures)
    - Commits (snapshots)
 
-2. **Index** (`.lit/index`)
+2. **Index** (`.ironvcs/index`)
    - Staging area data
    - File paths and hashes
 
-3. **Refs** (`.lit/refs/`)
-   - Branch references (`.lit/refs/heads/*`)
-   - Tags (`.lit/refs/tags/*`)
-   - Remote tracking branches (`.lit/refs/remotes/*`)
+3. **Refs** (`.ironvcs/refs/`)
+   - Branch references (`.ironvcs/refs/heads/*`)
+   - Tags (`.ironvcs/refs/tags/*`)
+   - Remote tracking branches (`.ironvcs/refs/remotes/*`)
 
-4. **HEAD** (`.lit/HEAD`)
+4. **HEAD** (`.ironvcs/HEAD`)
    - Current branch pointer
    - Detached HEAD state
 
 **Not encrypted** (by design):
-- Configuration files (`.lit/encryption.toml`, `.lit/config`)
+- Configuration files (`.ironvcs/encryption.toml`, `.ironvcs/config`)
 - Directory structure (file/folder names visible)
 - Repository format metadata
 
@@ -319,27 +319,27 @@ Once encryption is enabled, **all operations require your passphrase**:
 
 ```bash
 # Each command is its own process, so each one prompts.
-lit commit -m "Add feature"
+ironvcs commit -m "Add feature"
 # Enter passphrase: ********
 
-lit status
+ironvcs status
 # Enter passphrase: ********
 
-lit log
+ironvcs log
 # Enter passphrase: ********
 
 # To avoid the repeated prompts, supply the passphrase from the environment.
-export LIT_PASSPHRASE='...'
-lit status
-lit log
+export IRONVCS_PASSPHRASE='...'
+ironvcs status
+ironvcs log
 
 # Or keep it out of the environment, where other processes running as you can
 # read it, by pointing at a file only you can read.
-export LIT_PASSPHRASE_FILE=~/.lit/passphrase
-lit status
+export IRONVCS_PASSPHRASE_FILE=~/.lit/passphrase
+ironvcs status
 
 # Clone encrypted repository
-lit clone file:///path/to/encrypted/repo.lit
+ironvcs clone file:///path/to/encrypted/repo.lit
 # Enter passphrase: ********
 ```
 
@@ -347,11 +347,11 @@ lit clone file:///path/to/encrypted/repo.lit
 - Within one process: the first operation caches, later ones reuse it until the timeout
 - Across CLI commands: no reuse — a new process starts with an empty cache
 - After timeout: the next operation in that process derives the key again
-- Manual clear: `lit rotate-key` clears the cache
+- Manual clear: `ironvcs rotate-key` clears the cache
 
 ### CLI Passphrase Prompting
 
-Lit provides secure passphrase input that never echoes to the terminal:
+IronVCS provides secure passphrase input that never echoes to the terminal:
 
 ```rust
 // Programmatic usage in commands
@@ -379,7 +379,7 @@ let passphrase = prompt_for_passphrase_confirmation(
 
 ### Encrypted Refs Operations
 
-Lit supports encrypted reference operations for maximum security:
+IronVCS supports encrypted reference operations for maximum security:
 
 ```rust
 use crate::core::refs::{
@@ -429,7 +429,7 @@ Change your repository passphrase with the `rotate-key` command:
 
 ```bash
 # Rotate to new passphrase
-lit rotate-key
+ironvcs rotate-key
 ```
 
 **Process**:
@@ -444,7 +444,7 @@ lit rotate-key
 > a pack cannot be re-keyed in place without recomputing every offset and its
 > index. Rotation therefore writes packed objects back out as loose objects
 > under the new key and removes the packs, exactly as `migrate-encryption` does.
-> Run `lit gc` afterwards to pack them again.
+> Run `ironvcs gc` afterwards to pack them again.
 
 > **Before 1.6.0 this command could not succeed.** It built the new key by
 > re-reading the key file, which still described the old passphrase, so it
@@ -453,7 +453,7 @@ lit rotate-key
 
 **Example session**:
 ```
-$ lit rotate-key
+$ ironvcs rotate-key
 🔄 Starting passphrase rotation...
 
 Step 1/5: Verify current passphrase
@@ -547,9 +547,9 @@ cp ~/.lit/encryption.key ~/secure-backup/lit-key-$(date +%Y%m%d).key
 
 ```bash
 # Maximum security configuration
-lit config set airgap.enabled true
-lit config set airgap.strict_mode true
-# Edit .lit/encryption.toml: enabled = true, fips_mode = true
+ironvcs config set airgap.enabled true
+ironvcs config set airgap.strict_mode true
+# Edit .ironvcs/encryption.toml: enabled = true, fips_mode = true
 ```
 
 ### 5. **Secure Deletion**
@@ -558,12 +558,12 @@ When deleting encrypted repositories:
 
 ```bash
 # Securely overwrite before deletion (Linux/macOS)
-shred -vfz -n 7 .lit/objects/*/*
-shred -vfz -n 7 .lit/index
-rm -rf .lit/
+shred -vfz -n 7 .ironvcs/objects/*/*
+shred -vfz -n 7 .ironvcs/index
+rm -rf .ironvcs/
 
 # Windows (use SDelete or Cipher)
-cipher /w:.lit
+cipher /w:.ironvcs
 ```
 
 ---
@@ -597,7 +597,7 @@ PBKDF2-HMAC-SHA512 with 600,000 iterations:
 
 ### FIPS 140-3 Implementation Guidance
 
-Lit implements the following FIPS 140-3 Implementation Guidance (IG) requirements:
+IronVCS implements the following FIPS 140-3 Implementation Guidance (IG) requirements:
 
 ✅ **IG 9.6**: Power-On Self-Tests (POST)  
   - Known-Answer Tests (KAT) for all approved algorithms
@@ -686,19 +686,19 @@ Lit implements the following FIPS 140-3 Implementation Guidance (IG) requirement
 
 ```bash
 # 1. Backup repository
-tar -czf repo-backup-$(date +%Y%m%d).tar.gz .lit/
+tar -czf repo-backup-$(date +%Y%m%d).tar.gz .ironvcs/
 
 # 2. Enable encryption
-cat > .lit/encryption.toml << EOF
+cat > .ironvcs/encryption.toml << EOF
 enabled = true
 fips_mode = true
 EOF
 
 # 3. Re-write everything already on disk under the new key
-lit migrate-encryption
+ironvcs migrate-encryption
 
 # 4. Verify encryption
-file .lit/objects/*/*  # Should not show "Git pack" or readable text
+file .ironvcs/objects/*/*  # Should not show "Git pack" or readable text
 ```
 
 ### Decrypting a Repository (Emergency Recovery)
@@ -729,7 +729,7 @@ file .lit/objects/*/*  # Should not show "Git pack" or readable text
 ```bash
 # Passphrase will be prompted automatically via rpassword
 # Or set via environment variable
-export LIT_PASSPHRASE="your-passphrase"
+export IRONVCS_PASSPHRASE="your-passphrase"
 ```
 
 ### "Decryption failed (possible tampering)"
@@ -746,10 +746,10 @@ export LIT_PASSPHRASE="your-passphrase"
 ```bash
 # 1. Verify passphrase is correct
 # 2. Check file integrity
-sha3sum .lit/objects/*/*
+sha3sum .ironvcs/objects/*/*
 
 # 3. Restore from backup if corrupted
-cp -r backup/.lit/objects .lit/
+cp -r backup/.ironvcs/objects .ironvcs/
 ```
 
 ### "Invalid key file format"
@@ -819,11 +819,11 @@ See [ENCRYPTION_ENHANCEMENTS.md](ENCRYPTION_ENHANCEMENTS.md) for detailed implem
 
 ### Planned Features
 
-- [ ] **Passphrase rotation** - `lit rotate-key` command to change passphrase and re-encrypt
+- [ ] **Passphrase rotation** - `ironvcs rotate-key` command to change passphrase and re-encrypt
 - [ ] **Hardware security module (HSM)** - Store keys in tamper-resistant hardware
 - [ ] **TPM integration** - Use Trusted Platform Module for key sealing
 - [ ] **Multiple passphrases** - Multi-user repositories with different passphrases
-- [ ] **Encrypted logs** - Extend encryption to `.lit/logs/` directory
+- [ ] **Encrypted logs** - Extend encryption to `.ironvcs/logs/` directory
 - [ ] **Compression optimization** - Encrypt-then-compress vs compress-then-encrypt
 - [ ] **Metadata protection** - Encrypt file names and directory structure
 
@@ -938,7 +938,7 @@ A: Data is permanently inaccessible. There is NO recovery mechanism by design. S
 A: Not yet. Future versions will support multi-user encryption with key escrow.
 
 **Q: Is encryption enabled by default?**  
-A: No. You must explicitly enable it in `.lit/encryption.toml`.
+A: No. You must explicitly enable it in `.ironvcs/encryption.toml`.
 
 **Q: What's the performance impact?**  
 A: First operation: ~200-500ms (key derivation). Subsequent: ~1-2ms per operation.

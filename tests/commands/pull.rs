@@ -8,7 +8,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -23,25 +23,25 @@ fn test_pull_from_local_remote() {
     {
         let _cwd = super::test_helpers::CwdGuard::new(remote.path());
         create_file(remote.path(), "shared.txt", "shared content");
-        lit::commands::add::execute(vec!["shared.txt".to_string()]).unwrap();
-        lit::commands::commit::execute("remote commit".to_string(), None).unwrap();
+        ironvcs::commands::add::execute(vec!["shared.txt".to_string()]).unwrap();
+        ironvcs::commands::commit::execute("remote commit".to_string(), None).unwrap();
     }
 
     // Create local repo with its own commit, then add remote
     let local = init_test_repo();
     let _cwd = super::test_helpers::CwdGuard::new(local.path());
     create_file(local.path(), "local.txt", "local only");
-    lit::commands::add::execute(vec!["local.txt".to_string()]).unwrap();
-    lit::commands::commit::execute("local commit".to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec!["local.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("local commit".to_string(), None).unwrap();
 
     let remote_url = remote.path().to_str().unwrap().to_string();
-    lit::commands::remote::execute(Some(lit::RemoteCommands::Add {
+    ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Add {
         name: "origin".to_string(),
         url: remote_url,
     }))
     .unwrap();
 
-    let result = lit::commands::pull::execute("origin".to_string(), "main".to_string());
+    let result = ironvcs::commands::pull::execute("origin".to_string(), "main".to_string());
     assert!(result.is_ok(), "Pull should succeed: {:?}", result.err());
 }
 
@@ -51,9 +51,9 @@ fn test_pull_nonexistent_remote() {
     let _cwd = super::test_helpers::CwdGuard::new(local.path());
 
     create_file(local.path(), "x.txt", "x");
-    lit::commands::add::execute(vec!["x.txt".to_string()]).unwrap();
-    lit::commands::commit::execute("c".to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec!["x.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("c".to_string(), None).unwrap();
 
-    let result = lit::commands::pull::execute("nonexistent".to_string(), "main".to_string());
+    let result = ironvcs::commands::pull::execute("nonexistent".to_string(), "main".to_string());
     assert!(result.is_err(), "Pull from nonexistent remote should fail");
 }

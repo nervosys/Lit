@@ -8,7 +8,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -22,14 +22,14 @@ fn test_reflog_after_commits() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     create_file(temp.path(), "a.txt", "aaa");
-    lit::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
-    lit::commands::commit::execute("first".to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("first".to_string(), None).unwrap();
 
     create_file(temp.path(), "b.txt", "bbb");
-    lit::commands::add::execute(vec!["b.txt".to_string()]).unwrap();
-    lit::commands::commit::execute("second".to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec!["b.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("second".to_string(), None).unwrap();
 
-    let result = lit::commands::reflog::execute(None, 10);
+    let result = ironvcs::commands::reflog::execute(None, 10);
     assert!(result.is_ok(), "Reflog should succeed: {:?}", result.err());
 }
 
@@ -44,11 +44,11 @@ fn test_reflog_with_count_limit() {
             &format!("f{}.txt", i),
             &format!("content {}", i),
         );
-        lit::commands::add::execute(vec![format!("f{}.txt", i)]).unwrap();
-        lit::commands::commit::execute(format!("commit {}", i), None).unwrap();
+        ironvcs::commands::add::execute(vec![format!("f{}.txt", i)]).unwrap();
+        ironvcs::commands::commit::execute(format!("commit {}", i), None).unwrap();
     }
 
-    let result = lit::commands::reflog::execute(None, 2);
+    let result = ironvcs::commands::reflog::execute(None, 2);
     assert!(result.is_ok(), "Reflog with count should succeed");
     let resp = result.unwrap();
     assert!(resp.entries.len() <= 2, "Should limit to 2 entries");
@@ -60,10 +60,10 @@ fn test_reflog_specific_ref() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     create_file(temp.path(), "a.txt", "aaa");
-    lit::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
-    lit::commands::commit::execute("first".to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("first".to_string(), None).unwrap();
 
-    let result = lit::commands::reflog::execute(Some("main".to_string()), 10);
+    let result = ironvcs::commands::reflog::execute(Some("main".to_string()), 10);
     assert!(result.is_ok(), "Reflog for 'main' should succeed");
 }
 
@@ -73,7 +73,7 @@ fn test_reflog_empty_repo() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // No commits — reflog should succeed with empty entries
-    let result = lit::commands::reflog::execute(None, 10);
+    let result = ironvcs::commands::reflog::execute(None, 10);
     assert!(
         result.is_ok(),
         "Reflog on empty repo should succeed: {:?}",
@@ -92,11 +92,11 @@ fn test_reflog_nonexistent_ref() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     create_file(temp.path(), "a.txt", "content");
-    lit::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
-    lit::commands::commit::execute("first".to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("first".to_string(), None).unwrap();
 
     // Request reflog for a nonexistent branch
-    let result = lit::commands::reflog::execute(Some("nonexistent-branch".to_string()), 10);
+    let result = ironvcs::commands::reflog::execute(Some("nonexistent-branch".to_string()), 10);
     assert!(result.is_ok(), "Reflog for nonexistent ref should succeed");
     let resp = result.unwrap();
     assert!(
@@ -114,7 +114,7 @@ fn test_reflog_entry_ordering() {
     let hash_a = "a".repeat(192);
     let hash_b = "b".repeat(192);
     let hash_c = "c".repeat(192);
-    lit::commands::reflog::append_reflog(
+    ironvcs::commands::reflog::append_reflog(
         temp.path(),
         "main",
         &hash_a,
@@ -123,7 +123,7 @@ fn test_reflog_entry_ordering() {
         "first commit",
     )
     .unwrap();
-    lit::commands::reflog::append_reflog(
+    ironvcs::commands::reflog::append_reflog(
         temp.path(),
         "main",
         &hash_b,
@@ -133,7 +133,7 @@ fn test_reflog_entry_ordering() {
     )
     .unwrap();
 
-    let result = lit::commands::reflog::execute(Some("main".to_string()), 10).unwrap();
+    let result = ironvcs::commands::reflog::execute(Some("main".to_string()), 10).unwrap();
     assert_eq!(result.entries.len(), 2, "Should have 2 reflog entries");
 
     // Entries should be in reverse chronological order (most recent first)

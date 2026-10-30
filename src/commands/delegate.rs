@@ -94,7 +94,7 @@ pub struct TaskHistoryEntry {
 }
 
 fn tasks_dir(repo_root: &Path) -> std::path::PathBuf {
-    repo_root.join(".lit").join("delegations")
+    crate::core::layout::metadata_dir(repo_root).join("delegations")
 }
 
 /// Create a new delegated task

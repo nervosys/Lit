@@ -23,7 +23,7 @@ struct AgentRecord {
 }
 
 fn swarm_dir(repo_root: &Path) -> PathBuf {
-    repo_root.join(".lit").join("swarm")
+    crate::core::layout::metadata_dir(repo_root).join("swarm")
 }
 
 fn leases_dir(repo_root: &Path) -> PathBuf {
@@ -43,8 +43,7 @@ pub fn execute_register(agent_id: String) -> Result<SwarmResponse, crate::errors
         .map_err(|e| format!("Failed to create leases dir: {}", e))?;
 
     // Create agent namespace directory for refs
-    let agent_refs = repo_root
-        .join(".lit")
+    let agent_refs = crate::core::layout::metadata_dir(&repo_root)
         .join("refs")
         .join("agents")
         .join(&agent_id);

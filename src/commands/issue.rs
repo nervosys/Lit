@@ -1,6 +1,6 @@
 //! Issues stored as git refs inside the repository
 //!
-//! Issues are stored at .lit/refs/issues/<id>.json and tracked inside
+//! Issues are stored at <metadata dir>/refs/issues/<id>.json and tracked inside
 //! the repository itself, not in an external database.
 
 use crate::errors::LitError;
@@ -44,7 +44,9 @@ pub struct Issue {
 }
 
 fn issues_dir(repo_root: &Path) -> std::path::PathBuf {
-    repo_root.join(".lit").join("refs").join("issues")
+    crate::core::layout::metadata_dir(repo_root)
+        .join("refs")
+        .join("issues")
 }
 
 fn next_id(repo_root: &Path) -> Result<u64, LitError> {

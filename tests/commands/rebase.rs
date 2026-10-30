@@ -8,7 +8,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -18,8 +18,8 @@ fn create_file(dir: &std::path::Path, name: &str, content: &str) {
 
 fn add_and_commit(temp: &TempDir, filename: &str, content: &str, msg: &str) -> String {
     create_file(temp.path(), filename, content);
-    lit::commands::add::execute(vec![filename.to_string()]).unwrap();
-    let resp = lit::commands::commit::execute(msg.to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec![filename.to_string()]).unwrap();
+    let resp = ironvcs::commands::commit::execute(msg.to_string(), None).unwrap();
     resp.hash
 }
 
@@ -30,17 +30,17 @@ fn test_rebase_non_interactive() {
 
     // Create base commit, then branch
     let _base_hash = add_and_commit(&temp, "base.txt", "base", "base commit");
-    lit::commands::branch::execute(Some("feature".to_string()), false, false).unwrap();
+    ironvcs::commands::branch::execute(Some("feature".to_string()), false, false).unwrap();
 
     // Add commit on main
     add_and_commit(&temp, "main-update.txt", "main work", "main commit");
 
     // Switch to feature and add commit
-    lit::commands::checkout::execute("feature".to_string(), false).unwrap();
+    ironvcs::commands::checkout::execute("feature".to_string(), false).unwrap();
     add_and_commit(&temp, "feat.txt", "feature work", "feature commit");
 
     // Rebase feature onto main (non-interactive)
-    let result = lit::commands::rebase::execute(
+    let result = ironvcs::commands::rebase::execute(
         "main".to_string(),
         false, // not interactive
         None,  // no --onto
@@ -57,7 +57,7 @@ fn test_rebase_abort_no_session() {
 
     add_and_commit(&temp, "f.txt", "x", "first");
 
-    let result = lit::commands::rebase::execute(
+    let result = ironvcs::commands::rebase::execute(
         "main".to_string(),
         false,
         None,
@@ -74,7 +74,7 @@ fn test_rebase_continue_no_session() {
 
     add_and_commit(&temp, "f.txt", "x", "first");
 
-    let result = lit::commands::rebase::execute(
+    let result = ironvcs::commands::rebase::execute(
         "main".to_string(),
         false,
         None,

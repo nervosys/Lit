@@ -42,7 +42,7 @@ impl Index {
         repo_path: &Path,
         passphrase: Option<&str>,
     ) -> Result<Self, String> {
-        let index_path = repo_path.join(".lit").join("index");
+        let index_path = crate::core::layout::metadata_dir(repo_path).join("index");
 
         if !index_path.exists() {
             return Ok(Index::new());
@@ -57,7 +57,7 @@ impl Index {
             // An explicit passphrase wins; otherwise fall back to the
             // non-interactive sources, the same way the object store does.
             // Without this the index stayed locked even when the caller had
-            // LIT_PASSPHRASE set, so every command that loads it failed.
+            // IRONVCS_PASSPHRASE set, so every command that loads it failed.
             let encryption_manager = match passphrase {
                 Some(pass) => {
                     let mut manager = EncryptionManager::new(encryption_config);
@@ -84,7 +84,7 @@ impl Index {
         repo_path: &Path,
         passphrase: Option<&str>,
     ) -> Result<(), String> {
-        let index_path = repo_path.join(".lit").join("index");
+        let index_path = crate::core::layout::metadata_dir(repo_path).join("index");
 
         let data = serde_json::to_vec_pretty(self)
             .map_err(|e| format!("Failed to serialize index: {}", e))?;
@@ -141,7 +141,7 @@ mod tests {
         let temp_dir = TempDir::new().unwrap();
         let repo_path = temp_dir.path();
 
-        fs::create_dir_all(repo_path.join(".lit")).unwrap();
+        fs::create_dir_all(crate::core::layout::metadata_dir(repo_path)).unwrap();
 
         let mut index = Index::new();
         index.add(

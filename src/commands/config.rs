@@ -124,7 +124,7 @@ fn set_config(key: &str, value: &str) -> Result<ConfigResponse, crate::errors::L
         _ => Err(format!(
             "Setting '{}' is not supported via command line.\n\
                  Supported keys: airgap.enabled, airgap.strict_mode\n\
-                 For other settings, edit ~/.lit/airgap.toml or ~/.litconfig directly.",
+                 For other settings, edit ~/.ironvcs/airgap.toml or ~/.ironvcsconfig.toml directly.",
             key
         )
         .into()),

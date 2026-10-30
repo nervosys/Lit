@@ -72,7 +72,7 @@ pub fn execute() -> Result<MigrateEncryptionResponse, crate::errors::LitError> {
     if !config.enabled {
         return Err(
             "Encryption is not enabled for this repository. Set enabled = true in \
-                    .lit/encryption.toml first."
+                    .ironvcs/encryption.toml first."
                 .into(),
         );
     }
@@ -81,7 +81,7 @@ pub fn execute() -> Result<MigrateEncryptionResponse, crate::errors::LitError> {
     let encryption = EncryptionManager::new_auto(config.clone(), &repo);
     encryption.encrypt(b"probe")?;
 
-    let lit = repo.join(".lit");
+    let lit = crate::core::layout::metadata_dir(&repo);
     let mut objects_encrypted = 0usize;
     let mut already = 0usize;
 

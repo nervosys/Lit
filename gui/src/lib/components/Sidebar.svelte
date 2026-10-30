@@ -22,7 +22,7 @@
 
 <nav class="sidebar">
   <div class="nav-top">
-    <div class="sidebar-logo" title="Lit VCS">
+    <div class="sidebar-logo" title="IronVCS">
       <svg width="24" height="24" viewBox="0 0 32 32" fill="none">
         <rect width="32" height="32" rx="6" fill="var(--accent)"/>
         <path d="M10 8v16M10 8l6 4-6 4M18 16h4M18 20h4M18 24h4" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>

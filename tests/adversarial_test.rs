@@ -7,8 +7,8 @@ use std::time::Instant;
 #[cfg(test)]
 mod adversarial_tests {
     use super::*;
-    use lit::crypto::encryption::{EncryptionEngine, EncryptionKey};
-    use lit::errors::LitError;
+    use ironvcs::crypto::encryption::{EncryptionEngine, EncryptionKey};
+    use ironvcs::errors::LitError;
 
     /// ATTACK 1: Brute-force against the two gates that guard `load`.
     ///

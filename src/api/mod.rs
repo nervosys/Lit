@@ -1,12 +1,18 @@
 //! Self-Describing API (JSON-LD / Hydra)
 //!
-//! Adds hypermedia links and JSON-LD context to lit's API responses,
+//! Adds hypermedia links and JSON-LD context to IronVCS's API responses,
 //! making the API discoverable and self-documenting for agents.
 
 use serde::{Deserialize, Serialize};
 
-/// JSON-LD context for lit API responses
-pub const LIT_CONTEXT: &str = "https://lit.nervosys.com/api/v1/context.jsonld";
+/// JSON-LD context URL for API responses.
+///
+/// Renamed with the project. This host and `ironvcs.dev` (the ontology
+/// namespace) have to actually serve these documents for a strict JSON-LD
+/// consumer to resolve them; the old `lit.nervosys.com` and `lit-vcs.dev`
+/// URLs should keep resolving, or redirect here, for as long as responses
+/// written by 2.x are still being read.
+pub const IRONVCS_CONTEXT: &str = "https://ironvcs.nervosys.com/api/v1/context.jsonld";
 
 /// A hypermedia link (Hydra-style)
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,7 +49,7 @@ impl<T: Serialize> ApiEnvelope<T> {
     /// Wrap a response with JSON-LD context and links
     pub fn wrap(resource_type: &str, data: T, links: Vec<ApiLink>) -> Self {
         ApiEnvelope {
-            context: LIT_CONTEXT.to_string(),
+            context: IRONVCS_CONTEXT.to_string(),
             resource_type: resource_type.to_string(),
             links,
             data,

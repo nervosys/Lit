@@ -83,7 +83,7 @@ pub fn execute_at(
     let server = Server::http(&bind_addr)
         .map_err(|e| format!("Failed to start server on {}: {}", bind_addr, e))?;
 
-    eprintln!("Lit API server listening on http://{}", bind_addr);
+    eprintln!("IronVCS API server listening on http://{}", bind_addr);
     eprintln!("Repository: {}", repo_root.display());
     if token.is_some() {
         eprintln!("Authentication: Bearer token required");
@@ -243,7 +243,7 @@ pub fn execute_daemon(port: u16) -> Result<ServeResponse, crate::errors::LitErro
     let listener = TcpListener::bind(&bind_addr)
         .map_err(|e| format!("Failed to bind lit:// daemon on {}: {}", bind_addr, e))?;
 
-    eprintln!("Lit daemon listening on lit://127.0.0.1:{}", port);
+    eprintln!("IronVCS daemon listening on lit://127.0.0.1:{}", port);
     eprintln!("Repository: {}", repo_root.display());
     eprintln!("Press Ctrl+C to stop");
 
@@ -619,7 +619,7 @@ pub(crate) fn route_request(
 
         // Read HEAD
         (Method::Get, "/api/v1/transport/head") => {
-            let head = std::fs::read_to_string(repo_root.join(".lit").join("HEAD"))
+            let head = std::fs::read_to_string(crate::core::layout::metadata_dir(repo_root).join("HEAD"))
                 .map_err(|e| format!("Failed to read HEAD: {}", e))?;
             Ok((200, serde_json::json!({"head": head.trim()}).to_string()))
         }

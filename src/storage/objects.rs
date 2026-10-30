@@ -21,7 +21,7 @@ pub struct ObjectStore {
 impl ObjectStore {
     /// Create a new object store
     pub fn new(repo_path: &Path) -> Self {
-        let objects_dir = repo_path.join(".lit").join("objects");
+        let objects_dir = crate::core::layout::metadata_dir(repo_path).join("objects");
 
         // Load encryption configuration
         let encryption_config = EncryptionConfig::load(repo_path).unwrap_or_default();
@@ -39,7 +39,7 @@ impl ObjectStore {
 
     /// Create object store with encryption passphrase
     pub fn new_with_encryption(repo_path: &Path, passphrase: Option<&str>) -> Result<Self, String> {
-        let objects_dir = repo_path.join(".lit").join("objects");
+        let objects_dir = crate::core::layout::metadata_dir(repo_path).join("objects");
 
         // Load encryption configuration
         let encryption_config = EncryptionConfig::load(repo_path)?;
@@ -66,7 +66,7 @@ impl ObjectStore {
     /// express.
     pub fn with_encryption_manager(repo_path: &Path, manager: EncryptionManager) -> Self {
         ObjectStore {
-            objects_dir: repo_path.join(".lit").join("objects"),
+            objects_dir: crate::core::layout::metadata_dir(repo_path).join("objects"),
             packs_dir: crate::storage::pack::packs_dir(repo_path),
             encryption: Arc::new(Mutex::new(manager)),
         }
@@ -236,7 +236,7 @@ mod tests {
         let repo_path = temp_dir.path();
 
         // Create .lit/objects directory
-        fs::create_dir_all(repo_path.join(".lit").join("objects")).unwrap();
+        fs::create_dir_all(crate::core::layout::metadata_dir(repo_path).join("objects")).unwrap();
 
         let store = ObjectStore::new(repo_path);
 

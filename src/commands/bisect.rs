@@ -140,7 +140,7 @@ fn bisect_mark(
 }
 
 fn bisect_reset(repo_root: &std::path::Path) -> Result<BisectResponse, crate::errors::LitError> {
-    let bisect_path = repo_root.join(".lit").join("bisect.json");
+    let bisect_path = crate::core::layout::metadata_dir(repo_root).join("bisect.json");
     if bisect_path.exists() {
         fs::remove_file(&bisect_path)
             .map_err(|e| format!("Failed to remove bisect state: {}", e))?;
@@ -186,7 +186,7 @@ fn collect_commits_between(
 }
 
 fn load_bisect_state(repo_root: &std::path::Path) -> Result<BisectState, crate::errors::LitError> {
-    let path = repo_root.join(".lit").join("bisect.json");
+    let path = crate::core::layout::metadata_dir(repo_root).join("bisect.json");
     if !path.exists() {
         return Err("No bisect in progress. Run `lit bisect start` first.".into());
     }
@@ -199,7 +199,7 @@ fn save_bisect_state(
     repo_root: &std::path::Path,
     state: &BisectState,
 ) -> Result<(), crate::errors::LitError> {
-    let path = repo_root.join(".lit").join("bisect.json");
+    let path = crate::core::layout::metadata_dir(repo_root).join("bisect.json");
     let data = serde_json::to_string_pretty(state)
         .map_err(|e| format!("Failed to serialize bisect state: {}", e))?;
     fs::write(&path, data).map_err(|e| format!("Failed to write bisect state: {}", e).into())

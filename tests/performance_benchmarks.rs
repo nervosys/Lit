@@ -88,7 +88,7 @@ fn assert_within(elapsed: std::time::Duration, release_ms: u64, what: &str) {
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -102,8 +102,8 @@ fn create_file_with_size(dir: &std::path::Path, name: &str, size_bytes: usize) {
 fn create_commit(repo_path: &std::path::Path, files: Vec<String>, message: &str) {
     let _cwd = cwd_guard::CwdGuard::new(repo_path);
 
-    lit::commands::add::execute(files).unwrap();
-    lit::commands::commit::execute(message.to_string(), None).unwrap();
+    ironvcs::commands::add::execute(files).unwrap();
+    ironvcs::commands::commit::execute(message.to_string(), None).unwrap();
 }
 
 #[test]
@@ -118,7 +118,7 @@ fn bench_large_file_add() {
     let _cwd = cwd_guard::CwdGuard::new(temp.path());
 
     let start = Instant::now();
-    lit::commands::add::execute(vec!["large_file.bin".to_string()]).unwrap();
+    ironvcs::commands::add::execute(vec!["large_file.bin".to_string()]).unwrap();
     let duration = start.elapsed();
 
     println!("✓ Add {}MB file: {:?}", size_mb, duration);
@@ -142,7 +142,7 @@ fn bench_many_small_files() {
     let _cwd = cwd_guard::CwdGuard::new(temp.path());
 
     let start = Instant::now();
-    lit::commands::add::execute(files).unwrap();
+    ironvcs::commands::add::execute(files).unwrap();
     let duration = start.elapsed();
 
     println!("✓ Add {} small files: {:?}", num_files, duration);
@@ -183,7 +183,7 @@ fn bench_many_commits() {
 
     // Benchmark log performance
     let log_start = Instant::now();
-    lit::commands::log::execute(num_commits, false).unwrap();
+    ironvcs::commands::log::execute(num_commits, false).unwrap();
     let log_duration = log_start.elapsed();
 
     println!("✓ Log {} commits: {:?}", num_commits, log_duration);
@@ -205,10 +205,10 @@ fn bench_commit_large_file() {
 
     let _cwd = cwd_guard::CwdGuard::new(temp.path());
 
-    lit::commands::add::execute(vec!["large.bin".to_string()]).unwrap();
+    ironvcs::commands::add::execute(vec!["large.bin".to_string()]).unwrap();
 
     let start = Instant::now();
-    lit::commands::commit::execute("Large file commit".to_string(), None).unwrap();
+    ironvcs::commands::commit::execute("Large file commit".to_string(), None).unwrap();
     let duration = start.elapsed();
 
     println!("✓ Commit {}MB file: {:?}", size_mb, duration);
@@ -223,7 +223,7 @@ fn bench_index_operations() {
 
     // Add many files to index
     let start = Instant::now();
-    let mut index = lit::storage::Index::new();
+    let mut index = ironvcs::storage::Index::new();
     for i in 0..num_entries {
         index.add(
             format!("file_{}.txt", i),
@@ -238,7 +238,7 @@ fn bench_index_operations() {
 
     // Benchmark index load
     let load_start = Instant::now();
-    let loaded_index = lit::storage::Index::load(temp.path()).unwrap();
+    let loaded_index = ironvcs::storage::Index::load(temp.path()).unwrap();
     let load_duration = load_start.elapsed();
 
     println!(
@@ -268,7 +268,7 @@ fn bench_branch_operations() {
     // Benchmark branch creation
     let start = Instant::now();
     for i in 0..num_branches {
-        lit::commands::branch::execute(Some(format!("branch_{}", i)), false, false).unwrap();
+        ironvcs::commands::branch::execute(Some(format!("branch_{}", i)), false, false).unwrap();
     }
     let create_duration = start.elapsed();
 
@@ -276,7 +276,7 @@ fn bench_branch_operations() {
 
     // Benchmark branch listing
     let list_start = Instant::now();
-    lit::commands::branch::execute(None, false, false).unwrap();
+    ironvcs::commands::branch::execute(None, false, false).unwrap();
     let list_duration = list_start.elapsed();
 
     println!("✓ List {} branches: {:?}", num_branches, list_duration);
@@ -305,7 +305,7 @@ fn bench_status_with_many_files() {
     let _cwd = cwd_guard::CwdGuard::new(temp.path());
 
     let start = Instant::now();
-    lit::commands::status::execute().unwrap();
+    ironvcs::commands::status::execute().unwrap();
     let duration = start.elapsed();
 
     println!(
@@ -335,12 +335,12 @@ fn bench_checkout_performance() {
     let _cwd = cwd_guard::CwdGuard::new(temp.path());
 
     let files: Vec<String> = (0..20).map(|i| format!("file_{}.txt", i)).collect();
-    lit::commands::add::execute(files).unwrap();
-    lit::commands::commit::execute("Initial commit".to_string(), None).unwrap();
+    ironvcs::commands::add::execute(files).unwrap();
+    ironvcs::commands::commit::execute("Initial commit".to_string(), None).unwrap();
 
     // Create and checkout a branch
     let start = Instant::now();
-    lit::commands::checkout::execute("new-branch".to_string(), true).unwrap();
+    ironvcs::commands::checkout::execute("new-branch".to_string(), true).unwrap();
     let duration = start.elapsed();
 
     println!("✓ Checkout branch with 20 files: {:?}", duration);
@@ -351,7 +351,7 @@ fn bench_checkout_performance() {
 fn bench_object_store_performance() {
     let temp = init_test_repo();
 
-    let store = lit::storage::ObjectStore::new(temp.path());
+    let store = ironvcs::storage::ObjectStore::new(temp.path());
     let num_objects = 100;
 
     // Benchmark object writes
@@ -359,8 +359,8 @@ fn bench_object_store_performance() {
     let mut hashes = Vec::new();
     for i in 0..num_objects {
         let content = format!("Object content {}", i).into_bytes();
-        let blob = lit::core::Blob::new(content);
-        let object = lit::core::Object::Blob(blob);
+        let blob = ironvcs::core::Blob::new(content);
+        let object = ironvcs::core::Object::Blob(blob);
         let hash = store.write(&object).unwrap();
         hashes.push(hash);
     }

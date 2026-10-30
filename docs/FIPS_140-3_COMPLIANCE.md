@@ -2,7 +2,7 @@
 
 ## Executive Summary
 
-Lit version control system implements **FIPS 140-3 Level 1** cryptographic security requirements for software-based cryptographic modules. This document provides evidence of compliance with Federal Information Processing Standard Publication 140-3 and associated NIST Special Publications.
+IronVCS version control system implements **FIPS 140-3 Level 1** cryptographic security requirements for software-based cryptographic modules. This document provides evidence of compliance with Federal Information Processing Standard Publication 140-3 and associated NIST Special Publications.
 
 **Compliance Status**: ✅ FIPS 140-3 Level 1 Implementation Complete  
 **Last Updated**: October 24, 2025  
@@ -28,14 +28,14 @@ Lit version control system implements **FIPS 140-3 Level 1** cryptographic secur
 
 FIPS 140-3 defines four security levels (1-4), with increasing security requirements:
 
-| Level       | Description                            | Lit Implementation  |
+| Level       | Description                            | IronVCS Implementation  |
 | ----------- | -------------------------------------- | ------------------- |
 | **Level 1** | Basic security, software crypto        | ✅ **Implemented**   |
 | Level 2     | Tamper-evidence, role-based auth       | ❌ Requires hardware |
 | Level 3     | Tamper-resistance, identity-based auth | ❌ Requires hardware |
 | Level 4     | Complete envelope protection           | ❌ Requires hardware |
 
-**Lit targets Level 1**: Software-based cryptographic module appropriate for general-purpose applications requiring strong encryption without specialized hardware.
+**IronVCS targets Level 1**: Software-based cryptographic module appropriate for general-purpose applications requiring strong encryption without specialized hardware.
 
 ---
 
@@ -43,7 +43,7 @@ FIPS 140-3 defines four security levels (1-4), with increasing security requirem
 
 ### Module Identification
 
-- **Module Name**: Lit Cryptographic Module
+- **Module Name**: IronVCS Cryptographic Module
 - **Module Type**: Software
 - **Module Version**: 1.0.0
 - **Security Level**: FIPS 140-3 Level 1
@@ -51,8 +51,8 @@ FIPS 140-3 defines four security levels (1-4), with increasing security requirem
 
 ### Cryptographic Boundary
 
-**Physical Boundary**: The computing device on which Lit executes  
-**Logical Boundary**: Lit cryptographic module components:
+**Physical Boundary**: The computing device on which IronVCS executes  
+**Logical Boundary**: IronVCS cryptographic module components:
 - `src/crypto/encryption.rs` - AES-256-GCM encryption engine
 - `src/crypto/fips.rs` - FIPS 140-3 self-tests and validation
 - `src/crypto/mod.rs` - Cryptographic configuration
@@ -113,7 +113,7 @@ When `fips_mode = true`, only approved algorithms are permitted.
 
 ✅ **Data input**: Repository data, passphrases (via secure prompts)  
 ✅ **Data output**: Encrypted/decrypted repository data  
-✅ **Control input**: Configuration (`.lit/encryption.toml`)  
+✅ **Control input**: Configuration (`.ironvcs/encryption.toml`)  
 ✅ **Status output**: Error messages, self-test results
 
 ### 3. Roles, Services, and Authentication (IG 3.X)
@@ -251,7 +251,7 @@ When `fips_mode = true`, only approved algorithms are permitted.
 **Iteration Count Justification**:
 - NIST SP 800-132 (2010): Minimum 10,000 iterations
 - NIST SP 800-63B (2024): Minimum 210,000 iterations
-- Lit implementation: 600,000 iterations (2.85x current recommendation)
+- IronVCS implementation: 600,000 iterations (2.85x current recommendation)
 - Provides protection against GPU-accelerated attacks (billions of hashes/second)
 
 ### Random Number Generation (NIST SP 800-90A Rev. 1)
@@ -305,7 +305,7 @@ When `fips_mode = true`, only approved algorithms are permitted.
    - Cache cleared on timeout or process exit
 
 5. **Key Rotation** (Planned)
-   - `lit rotate-key` command
+   - `ironvcs rotate-key` command
    - Decrypt all data with old key
    - Derive new key from new passphrase
    - Re-encrypt all data with new key
@@ -394,7 +394,7 @@ test result: ok. 8 passed; 0 failed
 
 ### FIPS Mode (fips_mode = true)
 
-When FIPS mode is enabled in `.lit/encryption.toml`:
+When FIPS mode is enabled in `.ironvcs/encryption.toml`:
 
 ✅ **Approved algorithms only**:
   - AES-256-GCM for encryption
@@ -443,10 +443,10 @@ Allows use of additional algorithms for research/development:
 ### Data Output
 
 **Policy**: All repository data encrypted before writing to disk
-- Objects encrypted individually (`.lit/objects/`)
-- Index encrypted (`.lit/index`)
-- Refs encrypted (`.lit/refs/*`)
-- HEAD encrypted (`.lit/HEAD`)
+- Objects encrypted individually (`.ironvcs/objects/`)
+- Index encrypted (`.ironvcs/index`)
+- Refs encrypted (`.ironvcs/refs/*`)
+- HEAD encrypted (`.ironvcs/HEAD`)
 - Only ciphertext written to filesystem
 
 ### Roles and Services
@@ -470,7 +470,7 @@ Allows use of additional algorithms for research/development:
 
 ### Validation Testing
 
-Lit's cryptographic implementation can be validated through:
+IronVCS's cryptographic implementation can be validated through:
 
 1. **Self-Tests**: Run `cargo test --release fips` to execute all KATs
 2. **Algorithm Validation**: Underlying crates use CAVP-validated implementations
@@ -479,7 +479,7 @@ Lit's cryptographic implementation can be validated through:
 
 ### Vector-checked libraries, not validated ones
 
-Lit's cryptography is IronCrypto (the IronSecurity stack):
+IronVCS's cryptography is IronCrypto (the IronSecurity stack):
 
 - **`ic-cipher`**: AES, AES-GCM, AES-GCM-SIV
 - **`ic-hash`**: SHA-2, SHA-3, SHAKE, BLAKE2
@@ -517,7 +517,7 @@ To maintain FIPS 140-3 compliance:
 
 ### Level 1 Software Module
 
-Lit implements **FIPS 140-3 Level 1** requirements suitable for software cryptographic modules. This provides:
+IronVCS implements **FIPS 140-3 Level 1** requirements suitable for software cryptographic modules. This provides:
 
 ✅ Approved algorithms  
 ✅ Self-tests  
@@ -587,7 +587,7 @@ For formal FIPS 140-3 validation:
 
 ## Contact Information
 
-**Project**: Lit Version Control System  
+**Project**: IronVCS Version Control System  
 **Repository**: https://github.com/nervosys/lit  
 **Documentation**: See `ENCRYPTION.md`, `ENCRYPTION_ENHANCEMENTS.md`  
 **Security Contact**: security@nervosys.ai  

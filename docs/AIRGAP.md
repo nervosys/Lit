@@ -2,7 +2,7 @@
 
 ## Overview
 
-Lit's **Airgap Mode** is a security feature designed for environments that require complete network isolation. It blocks all network protocols (HTTP, HTTPS, SSH, FTP, and even the custom `lit://` protocol) and restricts operations to **physical transports only**:
+IronVCS's **Airgap Mode** is a security feature designed for environments that require complete network isolation. It blocks all network protocols (HTTP, HTTPS, SSH, FTP, and even the custom `ironvcs://` protocol) and restricts operations to **physical transports only**:
 
 - **USB drives and removable media**
 - **Network file shares (SMB/CIFS)** - when not in strict mode
@@ -23,13 +23,13 @@ This is ideal for:
 
 ```bash
 # Enable for a single command
-lit --airgapped clone file:///mnt/usb/repo.lit
+ironvcs --airgapped clone file:///mnt/usb/repo.lit
 
 # Enable for all operations
-lit config set airgap.enabled true
+ironvcs config set airgap.enabled true
 
 # Enable strict mode (USB/removable media only, blocks network shares)
-lit config set airgap.strict_mode true
+ironvcs config set airgap.strict_mode true
 ```
 
 ### Enable Airgap Mode (Configuration File)
@@ -73,8 +73,8 @@ allowed_transports = [
 Direct paths on the local machine (always allowed).
 
 ```bash
-lit clone /path/to/repo
-lit remote add origin /opt/repos/project.lit
+ironvcs clone /path/to/repo
+ironvcs remote add origin /opt/repos/project.lit
 ```
 
 #### 2. **Removable Media (USB, External Drives)**
@@ -84,15 +84,15 @@ Automatically detected on:
 
 ```bash
 # Linux/macOS
-lit clone /media/usb/repo.lit
-lit clone /mnt/external/project.lit
+ironvcs clone /media/usb/repo.lit
+ironvcs clone /mnt/external/project.lit
 
 # macOS
-lit clone /Volumes/USB_DRIVE/repo.lit
+ironvcs clone /Volumes/USB_DRIVE/repo.lit
 
 # Windows
-lit clone E:\repos\project.lit
-lit clone F:\backup\repo.lit
+ironvcs clone E:\repos\project.lit
+ironvcs clone F:\backup\repo.lit
 ```
 
 #### 3. **Network File Shares**
@@ -100,22 +100,22 @@ SMB/CIFS network shares (blocked in strict mode).
 
 ```bash
 # Windows UNC paths
-lit clone \\server\share\repo.lit
-lit remote add backup \\10.0.0.5\lit-repos\project.lit
+ironvcs clone \\server\share\repo.lit
+ironvcs remote add backup \\10.0.0.5\lit-repos\project.lit
 
 # Unix-style
-lit clone //server/share/repo.lit
+ironvcs clone //server/share/repo.lit
 ```
 
 #### 4. **File Protocol**
 Standard `file://` URLs.
 
 ```bash
-lit clone file:///path/to/repo
-lit remote add origin file:///opt/repos/project.lit
+ironvcs clone file:///path/to/repo
+ironvcs remote add origin file:///opt/repos/project.lit
 
 # Windows
-lit clone file:///E:/repos/project.lit
+ironvcs clone file:///E:/repos/project.lit
 ```
 
 ---
@@ -128,14 +128,14 @@ All network protocols are automatically blocked:
 | ------------------- | ------------------------------ | ------- |
 | HTTP/HTTPS          | `https://github.com/user/repo` | ✅ Yes   |
 | SSH/SCP             | `ssh://server/repo`            | ✅ Yes   |
-| Custom Lit Protocol | `lit://192.168.1.100/repo`     | ✅ Yes   |
+| Custom IronVCS Protocol | `ironvcs://192.168.1.100/repo`     | ✅ Yes   |
 | FTP/FTPS            | `ftp://server/repo`            | ✅ Yes   |
 | Any other network   | `git://`, `rsync://`, etc.     | ✅ Yes   |
 
 When you attempt a blocked operation:
 
 ```bash
-$ lit --airgapped clone https://github.com/user/repo
+$ ironvcs --airgapped clone https://github.com/user/repo
 Error: 🚫 AIRGAP MODE: Transport type Http is blocked.
 Only physical transports allowed (USB, network shares, local filesystem).
 Use --airgapped=false to disable airgap mode.
@@ -150,8 +150,8 @@ Use --airgapped=false to disable airgap mode.
 Allows USB drives, local filesystem, network shares, and `file://` protocol.
 
 ```bash
-lit config set airgap.enabled true
-lit config set airgap.strict_mode false
+ironvcs config set airgap.enabled true
+ironvcs config set airgap.strict_mode false
 ```
 
 **Use case**: Organizations with isolated networks but internal file servers.
@@ -161,8 +161,8 @@ lit config set airgap.strict_mode false
 Allows **only** USB drives and local filesystem. Blocks network shares.
 
 ```bash
-lit config set airgap.enabled true
-lit config set airgap.strict_mode true
+ironvcs config set airgap.enabled true
+ironvcs config set airgap.strict_mode true
 ```
 
 **Use case**: Completely air-gapped facilities with no network connectivity.
@@ -176,7 +176,7 @@ lit config set airgap.strict_mode true
 Every `clone`, `push`, `pull`, and `remote add` operation validates the transport:
 
 ```bash
-$ lit --airgapped clone file:///mnt/usb/repo.lit
+$ ironvcs --airgapped clone file:///mnt/usb/repo.lit
 🔒 AIRGAP MODE ENABLED - Network protocols blocked
 🔍 Transport: FileProtocol
 📍 Path: /mnt/usb/repo.lit
@@ -222,7 +222,7 @@ allowed_shares = [
 Attempts to access non-whitelisted paths will be blocked:
 
 ```bash
-$ lit clone /media/unknown_usb/repo
+$ ironvcs clone /media/unknown_usb/repo
 Error: 🚫 AIRGAP MODE: Removable media path '/media/unknown_usb/repo' 
 is not in the allowed list. Configure allowed media in ~/.lit/airgap.toml
 ```
@@ -238,17 +238,17 @@ is not in the allowed list. Configure allowed media in ~/.lit/airgap.toml
 ```bash
 # Machine A (source)
 cd /home/user/project
-lit commit -m "Feature complete"
+ironvcs commit -m "Feature complete"
 
 # Create a bundle on USB
-lit push usb master --force  # After configuring remote
+ironvcs push usb master --force  # After configuring remote
 
 # Machine B (destination)
 cd /opt/projects/project
-lit pull usb master
+ironvcs pull usb master
 
 # Configure the USB remote (one-time setup)
-lit remote add usb file:///media/usb/project.lit
+ironvcs remote add usb file:///media/usb/project.lit
 ```
 
 ### Scenario 2: Network Share Repository
@@ -258,14 +258,14 @@ lit remote add usb file:///media/usb/project.lit
 ```bash
 # Create bare repository on network share
 mkdir \\server\lit-repos\project.lit
-lit init --bare \\server\lit-repos\project.lit
+ironvcs init --bare \\server\lit-repos\project.lit
 
 # Developers configure the remote
-lit remote add origin \\server\lit-repos\project.lit
+ironvcs remote add origin \\server\lit-repos\project.lit
 
 # Normal workflow (all in airgap mode)
-lit --airgapped push origin master
-lit --airgapped pull origin master
+ironvcs --airgapped push origin master
+ironvcs --airgapped pull origin master
 ```
 
 ### Scenario 3: Strict Airgap (USB Only)
@@ -274,11 +274,11 @@ lit --airgapped pull origin master
 
 ```bash
 # Enable strict mode
-lit config set airgap.strict_mode true
+ironvcs config set airgap.strict_mode true
 
 # Only USB and local paths work
-lit clone /media/classified_usb/project.lit  # ✅ Works
-lit clone \\server\share\repo.lit            # ❌ Blocked
+ironvcs clone /media/classified_usb/project.lit  # ✅ Works
+ironvcs clone \\server\share\repo.lit            # ❌ Blocked
 
 Error: 🚫 AIRGAP STRICT MODE: Network shares are blocked in strict mode.
 Use USB/removable media only.
@@ -323,12 +323,12 @@ audit_log_path = "~/.lit/airgap_audit.log"
 ### View Current Configuration
 
 ```bash
-lit config show
+ironvcs config show
 ```
 
 Output:
 ```
-Lit Configuration
+IronVCS Configuration
 ==================
 
 [airgap]
@@ -361,32 +361,32 @@ Airgap Audit Log Path: ~/.lit/airgap_audit.log
 
 ```bash
 # Enable airgap mode for a single command
-lit --airgapped <command>
+ironvcs --airgapped <command>
 
 # Examples
-lit --airgapped clone file:///mnt/usb/repo.lit
-lit --airgapped push origin master
-lit --airgapped remote add backup \\server\share\repo.lit
+ironvcs --airgapped clone file:///mnt/usb/repo.lit
+ironvcs --airgapped push origin master
+ironvcs --airgapped remote add backup \\server\share\repo.lit
 ```
 
 ### Configuration Commands
 
 ```bash
 # Show all configuration
-lit config show
+ironvcs config show
 
 # Get airgap settings
-lit config get airgap.enabled
-lit config get airgap.strict_mode
+ironvcs config get airgap.enabled
+ironvcs config get airgap.strict_mode
 
 # Enable airgap mode persistently
-lit config set airgap.enabled true
+ironvcs config set airgap.enabled true
 
 # Enable strict mode
-lit config set airgap.strict_mode true
+ironvcs config set airgap.strict_mode true
 
 # Disable airgap mode
-lit config set airgap.enabled false
+ironvcs config set airgap.enabled false
 ```
 
 ---
@@ -405,7 +405,7 @@ Keep `audit_log = true` in your configuration. Logs provide:
 If your environment prohibits any network connectivity:
 
 ```bash
-lit config set airgap.strict_mode true
+ironvcs config set airgap.strict_mode true
 ```
 
 This blocks even internal network shares, allowing only USB/removable media.
@@ -425,11 +425,11 @@ For federal/military compliance:
 
 ```bash
 # Enable both airgap and FIPS cryptography
-lit config set airgap.enabled true
-lit config set fips.enabled true  # (when FIPS CLI is implemented)
+ironvcs config set airgap.enabled true
+ironvcs config set fips.enabled true  # (when FIPS CLI is implemented)
 
 # Use quantum-resistant signatures for commits
-lit commit -m "Classified feature" --sign
+ironvcs commit -m "Classified feature" --sign
 ```
 
 ### 5. **Physical Security**
@@ -442,7 +442,7 @@ lit commit -m "Classified feature" --sign
 
 ```bash
 # Periodically review settings
-lit config show
+ironvcs config show
 
 # Check audit logs
 tail -f ~/.lit/airgap_audit.log
@@ -463,10 +463,10 @@ Error: 🚫 AIRGAP MODE: Transport type Http is blocked.
 **Solution**: Use a physical transport:
 ```bash
 # Change from HTTP to file://
-lit clone file:///mnt/usb/repo.lit
+ironvcs clone file:///mnt/usb/repo.lit
 
 # Or disable airgap mode temporarily
-lit clone <url>  # (without --airgapped flag)
+ironvcs clone <url>  # (without --airgapped flag)
 ```
 
 ### "Not in the allowed list"
@@ -493,7 +493,7 @@ Error: 🚫 AIRGAP STRICT MODE: Network shares are blocked.
 
 **Solution**: Either disable strict mode or use USB only:
 ```bash
-lit config set airgap.strict_mode false
+ironvcs config set airgap.strict_mode false
 ```
 
 ---
@@ -504,7 +504,7 @@ lit config set airgap.strict_mode false
 | --------------------- | ------------------ | ------------------------------- |
 | HTTP/HTTPS            | ❌ Blocked          | ✅ Allowed (with LAN validation) |
 | SSH/SCP               | ❌ Blocked          | ✅ Allowed (with LAN validation) |
-| Custom `lit://`       | ❌ Blocked          | ✅ Allowed (LAN only)            |
+| Custom `ironvcs://`       | ❌ Blocked          | ✅ Allowed (LAN only)            |
 | USB/Removable         | ✅ Allowed          | ✅ Allowed                       |
 | Network Shares        | ✅ Allowed*         | ✅ Allowed                       |
 | Local Filesystem      | ✅ Allowed          | ✅ Allowed                       |
@@ -589,7 +589,7 @@ For controlled technical data:
 For issues or questions about airgap mode:
 
 1. Check audit logs: `~/.lit/airgap_audit.log`
-2. Review configuration: `lit config show`
-3. Test transport detection: `lit --airgapped clone <test-path>`
+2. Review configuration: `ironvcs config show`
+3. Test transport detection: `ironvcs --airgapped clone <test-path>`
 
 **Security Note**: Never disable airgap mode in environments that require physical isolation. This is a critical security control.

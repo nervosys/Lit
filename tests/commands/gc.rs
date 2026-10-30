@@ -7,10 +7,10 @@ fn test_gc_empty_repo() {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
 
-    lit::commands::init::execute(false, Some(repo_path.clone())).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path.clone())).unwrap();
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::gc::execute();
+    let result = ironvcs::commands::gc::execute();
 
     assert!(
         result.is_ok(),
@@ -29,7 +29,7 @@ fn test_gc_packs_loose_objects() {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
 
-    lit::commands::init::execute(false, Some(repo_path.clone())).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path.clone())).unwrap();
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Create several files
@@ -39,17 +39,17 @@ fn test_gc_packs_loose_objects() {
         fs::write(temp.path().join(&name), format!("content {}\n", i)).unwrap();
         file_names.push(name);
     }
-    let add_result = lit::commands::add::execute(file_names);
+    let add_result = ironvcs::commands::add::execute(file_names);
     assert!(add_result.is_ok(), "Add should succeed: {:?}", add_result);
 
-    let commit_result = lit::commands::commit::execute("add files".to_string(), None);
+    let commit_result = ironvcs::commands::commit::execute("add files".to_string(), None);
     assert!(
         commit_result.is_ok(),
         "Commit should succeed: {:?}",
         commit_result
     );
 
-    let result = lit::commands::gc::execute();
+    let result = ironvcs::commands::gc::execute();
 
     assert!(result.is_ok(), "GC should succeed: {:?}", result);
     let response = result.unwrap();
@@ -66,16 +66,18 @@ fn test_gc_packs_loose_objects() {
 #[test]
 fn test_gc_leaves_objects_readable() {
     let temp = TempDir::new().unwrap();
-    lit::commands::init::execute(false, Some(temp.path().to_str().unwrap().to_string())).unwrap();
+    ironvcs::commands::init::execute(false, Some(temp.path().to_str().unwrap().to_string()))
+        .unwrap();
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     fs::create_dir_all(temp.path().join("src")).unwrap();
     fs::write(temp.path().join("src").join("main.rs"), "fn main() {}\n").unwrap();
     fs::write(temp.path().join("README.md"), "# readme\n").unwrap();
-    lit::commands::add::execute(vec!["src/main.rs".to_string(), "README.md".to_string()]).unwrap();
-    lit::commands::commit::execute("packed".to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec!["src/main.rs".to_string(), "README.md".to_string()])
+        .unwrap();
+    ironvcs::commands::commit::execute("packed".to_string(), None).unwrap();
 
-    let store = lit::storage::ObjectStore::new(temp.path());
+    let store = ironvcs::storage::ObjectStore::new(temp.path());
     let before: Vec<String> = store
         .list()
         .unwrap()
@@ -84,7 +86,7 @@ fn test_gc_leaves_objects_readable() {
         .collect();
     assert!(!before.is_empty(), "there should be objects to pack");
 
-    let response = lit::commands::gc::execute().unwrap();
+    let response = ironvcs::commands::gc::execute().unwrap();
     assert!(response.objects_packed > 0, "gc should pack something");
     assert!(
         response.loose_removed > 0,
@@ -107,7 +109,7 @@ fn test_gc_leaves_objects_readable() {
     assert_eq!(after, expected, "packed objects should still be listed");
 
     for hash in &expected {
-        let hash = lit::core::ObjectHash::from_hex(hash.clone());
+        let hash = ironvcs::core::ObjectHash::from_hex(hash.clone());
         assert!(store.exists(&hash), "{} should still exist", hash.short());
         assert!(
             store.read(&hash).is_ok(),

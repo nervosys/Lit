@@ -1,8 +1,8 @@
-# Lit Cryptography Documentation
+# IronVCS Cryptography Documentation
 
 ## Overview
 
-Lit implements **quantum-resistant cryptography** following NIST post-quantum cryptographic standards. This ensures long-term security of version-controlled data even in the presence of large-scale quantum computers.
+IronVCS implements **quantum-resistant cryptography** following NIST post-quantum cryptographic standards. This ensures long-term security of version-controlled data even in the presence of large-scale quantum computers.
 
 ## NIST Standards Compliance
 
@@ -10,19 +10,19 @@ Lit implements **quantum-resistant cryptography** following NIST post-quantum cr
 - **Approved**: August 2015
 - **Algorithm**: Keccak-based SHA3-512
 - **Security Level**: 512-bit output, 256-bit security against quantum attacks
-- **Use in Lit**: Primary hash function for content-addressable storage
+- **Use in IronVCS**: Primary hash function for content-addressable storage
 
 ### NIST FIPS 204 - Module-Lattice-Based Digital Signature Standard
 - **Approved**: August 2024
 - **Algorithm**: ML-DSA (formerly CRYSTALS-Dilithium)
 - **Security Level**: Level 5 (highest) using ML-DSA-87 parameter set
-- **Use in Lit**: Optional commit signing for authenticity verification
+- **Use in IronVCS**: Optional commit signing for authenticity verification
 
 ## Hash Function Architecture
 
 ### Composite Hash Design
 
-Lit uses a **defense-in-depth** approach with dual hash functions:
+IronVCS uses a **defense-in-depth** approach with dual hash functions:
 
 ```
 ObjectHash = SHA3-512(data) || BLAKE3(data)
@@ -52,13 +52,13 @@ ObjectHash = SHA3-512(data) || BLAKE3(data)
 | SHA-256           | 256 bits     | 128-bit (quantum) | Approved         | Fast      |
 | SHA3-512          | 512 bits     | 256-bit (quantum) | FIPS 202         | Moderate  |
 | BLAKE3            | 256 bits     | 128-bit (quantum) | Not standardized | Very Fast |
-| **Lit Composite** | **768 bits** | **256-bit**       | **FIPS 202**     | **Fast**  |
+| **IronVCS Composite** | **768 bits** | **256-bit**       | **FIPS 202**     | **Fast**  |
 
 ## Post-Quantum Digital Signatures
 
 ### ML-DSA (Dilithium5)
 
-Lit optionally supports **quantum-resistant digital signatures** for commit verification.
+IronVCS optionally supports **quantum-resistant digital signatures** for commit verification.
 
 #### Algorithm Details
 - **Scheme**: ML-DSA-87 (Dilithium5)
@@ -84,7 +84,7 @@ While NIST levels 1-3 are considered sufficient for most applications:
 - **Level 1**: Equivalent to AES-128 (quantum: 64-bit)
 - **Level 2**: Reserved
 - **Level 3**: Equivalent to AES-192 (quantum: 96-bit)  
-- **Level 5**: Equivalent to AES-256 (quantum: 128-bit) ← **Lit uses this**
+- **Level 5**: Equivalent to AES-256 (quantum: 128-bit) ← **IronVCS uses this**
 
 **Rationale for Level 5**:
 1. **Long-term security**: Version control data may need protection for decades
@@ -118,7 +118,7 @@ While NIST levels 1-3 are considered sufficient for most applications:
 - **2040s**: Medium quantum computers (potential threat to 128-bit security)
 - **2050s**: Large quantum computers (potential threat to 256-bit security)
 
-**Lit's Design**: Provides 256-bit quantum security, safe through 2050s and beyond.
+**IronVCS's Design**: Provides 256-bit quantum security, safe through 2050s and beyond.
 
 ## Implementation Details
 
@@ -149,7 +149,7 @@ pub fn hash_object(data: &[u8]) -> String {
 ### Commit Signing
 
 ```rust
-use lit::crypto::signatures::PQKeyPair;
+use ironvcs::crypto::signatures::PQKeyPair;
 
 // Generate keypair. Fallible: the seed comes from the module's DRBG, and a
 // keypair derived from a seed it could not produce would sign without meaning
@@ -173,7 +173,7 @@ before the change still verify.
 Object hash storage uses the first 4 hex characters for directory sharding:
 
 ```
-.lit/objects/
+.ironvcs/objects/
 ├── abcd/
 │   └── ef0123...xyz   (remaining 188 chars) - compressed object
 └── 1234/
@@ -196,9 +196,9 @@ This provides:
 | SHA-1             | 160-bit     | 2^80 (broken)        | 2^40               |
 | SHA-256           | 256-bit     | 2^128                | 2^64               |
 | SHA3-512          | 512-bit     | 2^256                | 2^128              |
-| **Lit Composite** | **768-bit** | **2^256**            | **2^128**          |
+| **IronVCS Composite** | **768-bit** | **2^256**            | **2^128**          |
 
-**Lit Guarantee**: Collision resistance of 2^256 classical, 2^128 quantum.
+**IronVCS Guarantee**: Collision resistance of 2^256 classical, 2^128 quantum.
 
 For reference:
 - 2^128 operations ≈ 10^38 operations (more than atoms in human body)
@@ -208,33 +208,33 @@ For reference:
 
 Finding input for a given hash:
 - **SHA3-512**: 2^512 classical, 2^256 quantum
-- **Lit Composite**: min(2^512, 2^256) = 2^256 quantum security
+- **IronVCS Composite**: min(2^512, 2^256) = 2^256 quantum security
 
 ### Second Preimage Resistance
 
 Finding different input with same hash as given input:
 - **SHA3-512**: 2^512 classical, 2^256 quantum  
-- **Lit Composite**: 2^256 quantum security
+- **IronVCS Composite**: 2^256 quantum security
 
 ## Migration and Compatibility
 
 ### From Git Repositories
 
-Git uses SHA-1 (40 hex chars), Lit uses SHA3-512+BLAKE3 (192 hex chars).
+Git uses SHA-1 (40 hex chars), IronVCS uses SHA3-512+BLAKE3 (192 hex chars).
 
 **Not Compatible**: Direct migration not supported due to:
 1. Different hash algorithms
 2. Different hash lengths
 3. Different object formats
 
-**Recommendation**: Keep Git and Lit repositories separate.
+**Recommendation**: Keep Git and IronVCS repositories separate.
 
 ### Hash Algorithm Versioning
 
 Future-proofing for algorithm updates:
 
 ```toml
-# .lit/crypto_config (future)
+# .ironvcs/crypto_config (future)
 [hash]
 version = "v1"
 algorithm = "sha3-512-blake3"
@@ -253,7 +253,7 @@ This allows:
 
 ### Hash Performance (Benchmark on modern CPU)
 
-| Operation   | SHA-256 | SHA3-512 | BLAKE3 | Lit Composite |
+| Operation   | SHA-256 | SHA3-512 | BLAKE3 | IronVCS Composite |
 | ----------- | ------- | -------- | ------ | ------------- |
 | 1 KB file   | 0.5 μs  | 1.2 μs   | 0.3 μs | 1.5 μs        |
 | 1 MB file   | 500 μs  | 1,200 μs | 300 μs | 1,500 μs      |
@@ -276,7 +276,7 @@ This allows:
 
 **Hash Length**:
 - Git: 40 hex chars = 20 bytes binary
-- Lit: 192 hex chars = 96 bytes binary
+- IronVCS: 192 hex chars = 96 bytes binary
 - **Overhead**: 4.8x storage for hashes
 
 **Signatures** (optional):

@@ -8,7 +8,7 @@
 
 ## Overview
 
-This guide provides best practices for securely distributing the Lit encryption key file (`~/.lit/encryption.key`) between systems. The key file contains cryptographic material that **must be protected** during transfer.
+This guide provides best practices for securely distributing the IronVCS encryption key file (`~/.lit/encryption.key`) between systems. The key file contains cryptographic material that **must be protected** during transfer.
 
 ⚠️ **WARNING**: Improper key distribution can compromise the security of all encrypted repositories.
 
@@ -305,13 +305,13 @@ gpg --decrypt encryption_key_backup_YYYYMMDD.tar.gz.gpg | \
 1. **Immediately**:
    ```bash
    # Rotate to new passphrase
-   lit rotate-key
+   ironvcs rotate-key
    ```
 
 2. **Verify**:
    ```bash
    # Check for unauthorized decryption attempts
-   lit log --encrypted
+   ironvcs log --encrypted
    ```
 
 3. **Distribute New Key**:

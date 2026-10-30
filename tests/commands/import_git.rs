@@ -75,11 +75,12 @@ fn test_import_git_creates_lit_repo() {
 
     let lit_temp = TempDir::new().unwrap();
     // Init a lit repo at the explicit path
-    lit::commands::init::execute(false, Some(lit_temp.path().to_str().unwrap().to_string()))
+    ironvcs::commands::init::execute(false, Some(lit_temp.path().to_str().unwrap().to_string()))
         .unwrap();
 
     let _cwd = super::test_helpers::CwdGuard::new(lit_temp.path());
-    let result = lit::commands::import_git::execute(git_temp.path().to_str().unwrap().to_string());
+    let result =
+        ironvcs::commands::import_git::execute(git_temp.path().to_str().unwrap().to_string());
 
     assert!(result.is_ok(), "import-git should succeed: {:?}", result);
     let response = result.unwrap();
@@ -128,22 +129,23 @@ fn test_import_git_resolves_nested_references() {
     .unwrap();
 
     let lit_temp = TempDir::new().unwrap();
-    lit::commands::init::execute(false, Some(lit_temp.path().to_str().unwrap().to_string()))
+    ironvcs::commands::init::execute(false, Some(lit_temp.path().to_str().unwrap().to_string()))
         .unwrap();
     let _cwd = super::test_helpers::CwdGuard::new(lit_temp.path());
 
     let response =
-        lit::commands::import_git::execute(git_temp.path().to_str().unwrap().to_string()).unwrap();
+        ironvcs::commands::import_git::execute(git_temp.path().to_str().unwrap().to_string())
+            .unwrap();
     assert_eq!(
         response.objects_imported, 4,
         "blob, subtree, root tree and commit should all be imported"
     );
 
     // Every Lit hash the imported graph names must resolve in the store.
-    let store = lit::storage::ObjectStore::new(lit_temp.path());
-    let head = lit::core::read_ref(lit_temp.path(), "heads/main").unwrap();
+    let store = ironvcs::storage::ObjectStore::new(lit_temp.path());
+    let head = ironvcs::core::read_ref(lit_temp.path(), "heads/main").unwrap();
 
-    let mut stack = vec![lit::core::ObjectHash::from_hex(head)];
+    let mut stack = vec![ironvcs::core::ObjectHash::from_hex(head)];
     let mut visited = 0;
     while let Some(hash) = stack.pop() {
         assert!(
@@ -153,11 +155,11 @@ fn test_import_git_resolves_nested_references() {
         );
         visited += 1;
         match store.read(&hash).unwrap() {
-            lit::core::Object::Commit(commit) => {
+            ironvcs::core::Object::Commit(commit) => {
                 stack.push(commit.tree.clone());
                 stack.extend(commit.parents.iter().cloned());
             }
-            lit::core::Object::Tree(tree) => {
+            ironvcs::core::Object::Tree(tree) => {
                 stack.extend(tree.entries.iter().map(|e| e.hash.clone()));
             }
             _ => {}
@@ -169,10 +171,11 @@ fn test_import_git_resolves_nested_references() {
 #[test]
 fn test_import_git_invalid_source() {
     let temp = TempDir::new().unwrap();
-    lit::commands::init::execute(false, Some(temp.path().to_str().unwrap().to_string())).unwrap();
+    ironvcs::commands::init::execute(false, Some(temp.path().to_str().unwrap().to_string()))
+        .unwrap();
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
-    let result = lit::commands::import_git::execute("/nonexistent/path".to_string());
+    let result = ironvcs::commands::import_git::execute("/nonexistent/path".to_string());
 
     assert!(result.is_err(), "Should fail with invalid source path");
 }
@@ -296,12 +299,13 @@ fn test_import_git_resolves_pack_deltas_end_to_end() {
 
     // Import into Lit, then export straight back out to Git.
     let lit_repo = TempDir::new().unwrap();
-    lit::commands::init::execute(false, Some(lit_repo.path().to_str().unwrap().to_string()))
+    ironvcs::commands::init::execute(false, Some(lit_repo.path().to_str().unwrap().to_string()))
         .unwrap();
     let _cwd = super::test_helpers::CwdGuard::new(lit_repo.path());
 
     let imported =
-        lit::commands::import_git::execute(source.path().to_str().unwrap().to_string()).unwrap();
+        ironvcs::commands::import_git::execute(source.path().to_str().unwrap().to_string())
+            .unwrap();
     assert_eq!(
         imported.objects_imported as usize,
         expected.len(),
@@ -309,7 +313,7 @@ fn test_import_git_resolves_pack_deltas_end_to_end() {
     );
 
     let round_tripped = lit_repo.path().join("round-trip.git");
-    lit::commands::export_git::execute(round_tripped.to_str().unwrap().to_string()).unwrap();
+    ironvcs::commands::export_git::execute(round_tripped.to_str().unwrap().to_string()).unwrap();
 
     // Content-addressed storage makes this an exact-content assertion: the
     // hashes only match if every delta was reconstructed byte for byte.
@@ -382,12 +386,13 @@ fn test_import_git_round_trips_annotated_tags() {
     let expected = git_object_hashes(source.path());
 
     let lit_repo = TempDir::new().unwrap();
-    lit::commands::init::execute(false, Some(lit_repo.path().to_str().unwrap().to_string()))
+    ironvcs::commands::init::execute(false, Some(lit_repo.path().to_str().unwrap().to_string()))
         .unwrap();
     let _cwd = super::test_helpers::CwdGuard::new(lit_repo.path());
 
     let imported =
-        lit::commands::import_git::execute(source.path().to_str().unwrap().to_string()).unwrap();
+        ironvcs::commands::import_git::execute(source.path().to_str().unwrap().to_string())
+            .unwrap();
     assert_eq!(
         imported.objects_imported as usize,
         expected.len(),
@@ -400,7 +405,7 @@ fn test_import_git_round_trips_annotated_tags() {
     );
 
     let round_tripped = lit_repo.path().join("round-trip.git");
-    lit::commands::export_git::execute(round_tripped.to_str().unwrap().to_string()).unwrap();
+    ironvcs::commands::export_git::execute(round_tripped.to_str().unwrap().to_string()).unwrap();
 
     assert_eq!(
         exported_object_hashes(&round_tripped),

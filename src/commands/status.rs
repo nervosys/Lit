@@ -26,10 +26,41 @@ pub fn execute_at(
     let branch = get_current_branch(&repo_root).ok();
     let ignore_dirs = load_ignore_dirs(&repo_root);
 
-    // Phase 1: Check index entries for modifications (no filesystem walk needed)
-    let staged_set: HashSet<String> = index.entries.keys().cloned().collect();
+    // Phase 1: index entries, which answer two different questions.
+    //
+    // `tracked` is "is this path in the index at all", which is what the
+    // untracked walk below needs. It is NOT the same as "staged", and
+    // conflating the two was a bug worth describing, because it made `status`
+    // useless rather than slightly wrong: every index entry was reported as
+    // staged, and `commit` does not clear the index, so a repository that had
+    // just been committed and not touched since reported every one of its
+    // files as staged and `clean: false`. There was no sequence of commands
+    // that produced a clean status.
+    //
+    // A path is staged when the index disagrees with HEAD about it: a
+    // different blob hash, or no entry in HEAD at all. That is the question
+    // "what would the next commit change", which is what a caller deciding
+    // whether to commit is asking.
+    //
+    // Staged deletions are deliberately not reported: nothing in IronVCS
+    // removes a path from the index (there is no `rm`), so the case cannot
+    // arise, and inventing a representation for it here would be asserting a
+    // workflow that does not exist.
+    let tracked: HashSet<String> = index.entries.keys().cloned().collect();
+
+    let head_files = head_tree_files(&repo_root)?;
+    let mut staged: Vec<String> = index
+        .entries
+        .iter()
+        .filter(|(path, entry)| match head_files.get(path.as_str()) {
+            Some(head_hash) => head_hash != &entry.hash,
+            None => true,
+        })
+        .map(|(path, _)| path.clone())
+        .collect();
+
     let mut modified = Vec::new();
-    for file in &staged_set {
+    for file in &tracked {
         if is_modified(&repo_root, file, &index)? {
             modified.push(file.clone());
         }
@@ -63,7 +94,7 @@ pub fn execute_at(
             }
             if let Ok(rel_path) = entry.path().strip_prefix(&repo_root) {
                 let path_str = rel_path.to_string_lossy().replace('\\', "/");
-                if !staged_set.contains(&path_str) {
+                if !tracked.contains(&path_str) {
                     untracked.push(path_str);
                 }
             }
@@ -72,7 +103,6 @@ pub fn execute_at(
 
     modified.sort();
     untracked.sort();
-    let mut staged: Vec<String> = staged_set.into_iter().collect();
     staged.sort();
 
     let clean = staged.is_empty() && modified.is_empty() && untracked.is_empty();
@@ -89,7 +119,8 @@ pub fn execute_at(
     })
 }
 
-/// Load directory names to ignore from built-in defaults + .litignore file.
+/// Load directory names to ignore from built-in defaults plus the
+/// repository's ignore file (`.ironvcsignore`, or `.litignore`).
 fn load_ignore_dirs(repo_root: &Path) -> HashSet<String> {
     let mut dirs: HashSet<String> = [
         // VCS / build
@@ -139,9 +170,12 @@ fn load_ignore_dirs(repo_root: &Path) -> HashSet<String> {
     .map(|s| s.to_string())
     .collect();
 
-    // Read .litignore (one directory name per line, # for comments)
-    let ignore_path = repo_root.join(".litignore");
-    if let Ok(content) = fs::read_to_string(&ignore_path) {
+    // One directory name per line, # for comments. `.ironvcsignore` wins
+    // over `.litignore` when a repository somehow has both.
+    if let Some(content) =
+        crate::core::layout::first_existing(repo_root, &crate::core::layout::IGNORE_FILES)
+            .and_then(|path| fs::read_to_string(path).ok())
+    {
         for line in content.lines() {
             let line = line.trim().trim_end_matches('/');
             if !line.is_empty() && !line.starts_with('#') {
@@ -155,6 +189,21 @@ fn load_ignore_dirs(repo_root: &Path) -> HashSet<String> {
 
 /// Decide whether a walkdir entry should be pruned.
 fn should_skip_entry(entry: &walkdir::DirEntry, ignore_dirs: &HashSet<String>) -> bool {
+    // `filter_entry` is applied to the walk root as well as to what is under
+    // it, and rejecting the root yields nothing at all. So the root is never
+    // skipped, whatever it is called.
+    //
+    // Without this, a repository inside a dot-prefixed directory -- a
+    // checkout under `~/.config`, or anything in a temporary directory, since
+    // `tempfile` names them `.tmpXXXXXX` -- reported zero untracked files,
+    // always. That second case is why no test caught it: every test in this
+    // repository that exercises `status` runs inside a `.tmp` directory, so
+    // the walk returned nothing and the assertions, which only checked that
+    // the call succeeded, passed anyway.
+    if entry.depth() == 0 {
+        return false;
+    }
+
     let name = entry.file_name().to_string_lossy();
 
     // Always skip hidden (dot-prefixed)
@@ -164,6 +213,46 @@ fn should_skip_entry(entry: &walkdir::DirEntry, ignore_dirs: &HashSet<String>) -
 
     // Skip directories by name
     entry.file_type().is_dir() && ignore_dirs.contains(name.as_ref())
+}
+
+/// The blob hash of every path in HEAD's tree.
+///
+/// An empty map when there is no HEAD — an unborn branch in a fresh
+/// repository — which makes every index entry count as a staged addition.
+/// That is the right answer: before the first commit, everything added is
+/// about to be created.
+///
+/// A HEAD that points at something unreadable is also reported as an empty
+/// map rather than an error, so `status` still describes the working tree in a
+/// damaged repository instead of refusing to say anything. `verify` is the
+/// command for finding out that the object store is broken.
+fn head_tree_files(
+    repo_root: &Path,
+) -> Result<std::collections::HashMap<String, String>, crate::errors::LitError> {
+    use crate::core::{Object, ObjectHash};
+    use crate::storage::ObjectStore;
+
+    let Ok(head_hash) = crate::core::read_head(repo_root) else {
+        return Ok(std::collections::HashMap::new());
+    };
+
+    let store = ObjectStore::new(repo_root);
+    let commit = match store.read(&ObjectHash::from_hex(head_hash)) {
+        Ok(Object::Commit(c)) => c,
+        _ => return Ok(std::collections::HashMap::new()),
+    };
+    let tree = match store.read(&commit.tree) {
+        Ok(Object::Tree(t)) => t,
+        _ => return Ok(std::collections::HashMap::new()),
+    };
+
+    let files = crate::core::diff::collect_tree_files(&tree, &store, "")
+        .map_err(|e: String| -> crate::errors::LitError { e.into() })?;
+
+    Ok(files
+        .into_iter()
+        .map(|(path, hash)| (path, hash.to_string()))
+        .collect())
 }
 
 fn is_modified(

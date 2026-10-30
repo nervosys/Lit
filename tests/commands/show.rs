@@ -9,7 +9,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -29,11 +29,11 @@ fn create_commit(
 
     let _cwd = super::test_helpers::CwdGuard::new(repo_path);
 
-    lit::commands::add::execute(vec![filename.to_string()]).unwrap();
-    lit::commands::commit::execute(message.to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec![filename.to_string()]).unwrap();
+    ironvcs::commands::commit::execute(message.to_string(), None).unwrap();
 
     // Get commit hash
-    let commit_hash = fs::read_to_string(repo_path.join(".lit/refs/heads/main"))
+    let commit_hash = fs::read_to_string(repo_path.join(".ironvcs/refs/heads/main"))
         .unwrap()
         .trim()
         .to_string();
@@ -48,7 +48,7 @@ fn test_show_commit_by_hash() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::show::execute(commit_hash);
+    let result = ironvcs::commands::show::execute(commit_hash);
     assert!(result.is_ok(), "Show commit by hash should succeed");
 }
 
@@ -60,7 +60,7 @@ fn test_show_commit_by_branch_name() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::show::execute("main".to_string());
+    let result = ironvcs::commands::show::execute("main".to_string());
     assert!(result.is_ok(), "Show commit by branch name should succeed");
 }
 
@@ -73,7 +73,7 @@ fn test_show_displays_commit_message() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::show::execute(commit_hash);
+    let result = ironvcs::commands::show::execute(commit_hash);
     assert!(result.is_ok(), "Show should display commit message");
 }
 
@@ -85,7 +85,7 @@ fn test_show_displays_author() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::show::execute(commit_hash);
+    let result = ironvcs::commands::show::execute(commit_hash);
     assert!(result.is_ok(), "Show should display author information");
 }
 
@@ -98,13 +98,13 @@ fn test_show_blob_object() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    lit::commands::add::execute(vec!["test.txt".to_string()]).unwrap();
+    ironvcs::commands::add::execute(vec!["test.txt".to_string()]).unwrap();
 
     // Get the blob hash from index
-    let index = lit::storage::Index::load(temp.path()).unwrap();
+    let index = ironvcs::storage::Index::load(temp.path()).unwrap();
     let blob_hash = index.entries.get("test.txt").unwrap().hash.clone();
 
-    let result = lit::commands::show::execute(blob_hash);
+    let result = ironvcs::commands::show::execute(blob_hash);
     assert!(result.is_ok(), "Show blob object should succeed");
 }
 
@@ -117,7 +117,7 @@ fn test_show_with_multiline_message() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::show::execute(commit_hash);
+    let result = ironvcs::commands::show::execute(commit_hash);
     assert!(result.is_ok(), "Show with multiline message should succeed");
 }
 
@@ -130,7 +130,7 @@ fn test_show_invalid_object_fails() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     let fake_hash = "0".repeat(64);
-    let result = lit::commands::show::execute(fake_hash);
+    let result = ironvcs::commands::show::execute(fake_hash);
     assert!(result.is_err(), "Show with invalid object should fail");
 }
 
@@ -143,7 +143,7 @@ fn test_show_short_hash() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Try with full hash (should work)
-    let result = lit::commands::show::execute(commit_hash);
+    let result = ironvcs::commands::show::execute(commit_hash);
     assert!(result.is_ok(), "Show with full hash should succeed");
 }
 
@@ -153,33 +153,33 @@ fn test_show_resolves_head_branch_and_tag() {
     create_file(temp.path(), "f.txt", "hi\n");
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
-    lit::commands::add::execute(vec!["f.txt".to_string()]).unwrap();
-    lit::commands::commit::execute("c1".to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec!["f.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("c1".to_string(), None).unwrap();
 
     // `HEAD` previously resolved to itself — it matched no branch or tag, and
     // the fallback treated the literal string as a hash — so `lit show HEAD`
     // always reported the object as missing.
     assert!(
-        lit::commands::show::execute("HEAD".to_string()).is_ok(),
+        ironvcs::commands::show::execute("HEAD".to_string()).is_ok(),
         "show should resolve HEAD"
     );
     assert!(
-        lit::commands::show::execute("main".to_string()).is_ok(),
+        ironvcs::commands::show::execute("main".to_string()).is_ok(),
         "show should resolve a branch name"
     );
 
     // A literal hash must keep working; it reaches the object through the same
     // fallback that a name misses on.
-    let head = lit::core::read_ref(temp.path(), "heads/main").unwrap();
+    let head = ironvcs::core::read_ref(temp.path(), "heads/main").unwrap();
     assert!(
-        lit::commands::show::execute(head).is_ok(),
+        ironvcs::commands::show::execute(head).is_ok(),
         "show should resolve a literal hash"
     );
 
     // And all of it must still hold once gc has packed the objects away.
-    lit::commands::gc::execute().unwrap();
+    ironvcs::commands::gc::execute().unwrap();
     assert!(
-        lit::commands::show::execute("HEAD".to_string()).is_ok(),
+        ironvcs::commands::show::execute("HEAD".to_string()).is_ok(),
         "show should resolve HEAD after the objects are packed"
     );
 }

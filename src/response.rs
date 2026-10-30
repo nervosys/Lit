@@ -2,14 +2,14 @@
 //!
 //! ## Why every struct here is `#[non_exhaustive]`
 //!
-//! These are output types: Lit constructs them, callers read them. Adding a
+//! These are output types: IronVCS constructs them, callers read them. Adding a
 //! field is the ordinary way this file changes, and for a struct whose fields
 //! are all public that breaks struct-literal construction in any other crate —
 //! which strictly makes every new field a major version. 1.8.0 shipped exactly
 //! that break, disclosed in the changelog, and the changelog said marking these
 //! was the fix and belonged in a major. 2.0.0 is that major.
 //!
-//! `#[non_exhaustive]` does not restrict this crate, so nothing inside Lit
+//! `#[non_exhaustive]` does not restrict this crate, so nothing inside IronVCS
 //! changes. What it does is make the restriction explicit at the boundary: an
 //! external crate cannot build one of these with a literal, and so cannot be
 //! broken by a field arriving later. Reading every field, matching with `..`,
@@ -34,7 +34,7 @@ impl OutputFormat {
             return OutputFormat::Json;
         }
         // Check environment variable
-        match std::env::var("LIT_OUTPUT").as_deref() {
+        match std::env::var("IRONVCS_OUTPUT").as_deref() {
             Ok("human") => OutputFormat::Human,
             _ => OutputFormat::Json, // Default: JSON (agent-first)
         }
@@ -143,9 +143,9 @@ impl CommandResponse for InitResponse {
     }
     fn human_readable(&self) -> String {
         if self.bare {
-            format!("Initialized empty bare Lit repository in {}", self.path)
+            format!("Initialized empty bare IronVCS repository in {}", self.path)
         } else {
-            format!("Initialized empty Lit repository in {}", self.path)
+            format!("Initialized empty IronVCS repository in {}", self.path)
         }
     }
 }
@@ -513,7 +513,7 @@ impl CommandResponse for ConfigResponse {
     fn human_readable(&self) -> String {
         match self {
             ConfigResponse::Show { entries } => {
-                let mut out = String::from("Lit Configuration\n==================\n\n");
+                let mut out = String::from("IronVCS Configuration\n==================\n\n");
                 for e in entries {
                     out.push_str(&format!("{} = {}\n", e.key, e.value));
                 }
@@ -846,6 +846,35 @@ impl CommandResponse for TagResponse {
             TagResponse::Delete { message, .. } => format!("{}\n", message),
             TagResponse::Verify { message, .. } => format!("{}\n", message),
         }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct MigrateLayoutResponse {
+    /// The repository root, or the home directory for `--user`.
+    pub path: String,
+    /// The metadata directory name before this ran.
+    pub from: String,
+    /// The metadata directory name after.
+    pub to: String,
+    /// Whether anything was actually renamed. False for a dry run and for a
+    /// repository that already uses the current layout.
+    pub migrated: bool,
+    pub dry_run: bool,
+    pub message: String,
+}
+
+impl CommandResponse for MigrateLayoutResponse {
+    fn command_name(&self) -> &'static str {
+        "migrate-layout"
+    }
+    fn human_readable(&self) -> String {
+        format!(
+            "{}
+",
+            self.message
+        )
     }
 }
 

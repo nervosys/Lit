@@ -1,4 +1,4 @@
-//! HTTPS transport for remote Lit repositories
+//! HTTPS transport for remote IronVCS repositories
 //!
 //! Communicates with a remote `lit serve` instance over HTTP/HTTPS.
 //! Uses the transport API endpoints for object and ref transfer.

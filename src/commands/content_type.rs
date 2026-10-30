@@ -1,9 +1,9 @@
-//! Content type system — extends Lit from SWE-only VCS to a universal
+//! Content type system — extends IronVCS from SWE-only VCS to a universal
 //! versioning system for CAD, EDA, manuscripts, databases, scientific data,
 //! media assets, and arbitrary domain content.
 //!
 //! Each content type carries diff/merge strategy hints, metadata schemas,
-//! and size/storage policies so that Lit can handle domain-specific files
+//! and size/storage policies so that IronVCS can handle domain-specific files
 //! without requiring external plugins.
 
 use crate::core::find_repo_root;
@@ -2024,7 +2024,7 @@ fn builtin_types() -> Vec<ContentType> {
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 fn types_dir(repo_root: &Path) -> std::path::PathBuf {
-    repo_root.join(".lit").join("content-types")
+    crate::core::layout::metadata_dir(repo_root).join("content-types")
 }
 
 fn save_type(repo_root: &Path, ct: &ContentType) -> Result<(), LitError> {

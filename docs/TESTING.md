@@ -1,10 +1,10 @@
-# lit Testing Guide
+# IronVCS Testing Guide
 
 ## Automated Test Suite
 
-Lit has a comprehensive automated test suite with **382 tests** covering all features:
+IronVCS has a comprehensive automated test suite with **382 tests** covering all features:
 
-- **239 CLI command tests** (coverage across 50 command modules incl. HTTPS, SSH, and lit:// transport)
+- **239 CLI command tests** (coverage across 50 command modules incl. HTTPS, SSH, and ironvcs:// transport)
 - **68 unit tests** (core objects, crypto, network, storage, identity, issues, federation)
 - **38 integration tests** (core functionality, network transport, decentralized features)
 - **9 performance benchmarks** (baseline metrics)
@@ -42,53 +42,53 @@ cargo test --test performance_benchmarks --release -- --nocapture
    ```bash
    mkdir test-repo
    cd test-repo
-   lit init
+   ironvcs init
    ```
 
-   Expected output: `Initialized empty lit repository in .lit`
+   Expected output: `Initialized empty IronVCS repository in .ironvcs`
 
 2. **Create and add files:**
    ```bash
-   echo "Hello, Lit!" > README.txt
+   echo "Hello, IronVCS!" > README.txt
    echo "print('test')" > test.py
-   lit add README.txt test.py
+   ironvcs add README.txt test.py
    ```
 
    Expected output: `Added 2 file(s) to staging area`
 
 3. **Check status:**
    ```bash
-   lit status
+   ironvcs status
    ```
 
    Expected output: Shows files in "Changes to be committed"
 
 4. **Commit changes:**
    ```bash
-   lit commit -m "Initial commit"
+   ironvcs commit -m "Initial commit"
    ```
 
    Expected output: `[main xxxxxxxx] Initial commit`
 
 5. **View history:**
    ```bash
-   lit log
+   ironvcs log
    ```
 
    Expected output: Shows commit with message "Initial commit"
 
 6. **Create a branch:**
    ```bash
-   lit branch feature-test
-   lit branch
+   ironvcs branch feature-test
+   ironvcs branch
    ```
 
    Expected output: Lists both `main` (with *) and `feature-test`
 
 7. **Switch branches:**
    ```bash
-   lit checkout feature-test
-   lit branch
+   ironvcs checkout feature-test
+   ironvcs branch
    ```
 
    Expected output: Now `feature-test` is marked with *
@@ -96,13 +96,13 @@ cargo test --test performance_benchmarks --release -- --nocapture
 8. **Make changes on branch:**
    ```bash
    echo "Feature work" > feature.txt
-   lit add feature.txt
-   lit commit -m "Add feature"
+   ironvcs add feature.txt
+   ironvcs commit -m "Add feature"
    ```
 
 9. **Switch back to main:**
    ```bash
-   lit checkout main
+   ironvcs checkout main
    ls
    ```
 
@@ -110,31 +110,31 @@ cargo test --test performance_benchmarks --release -- --nocapture
 
 10. **View log on different branches:**
     ```bash
-    lit log
-    lit checkout feature-test
-    lit log
+    ironvcs log
+    ironvcs checkout feature-test
+    ironvcs log
     ```
 
 ### Network Security Test
 
 1. **View configuration:**
    ```bash
-   lit config show
+   ironvcs config show
    ```
 
    Expected: Shows network and security configuration
 
 2. **Try to add invalid remote:**
    ```bash
-   lit remote add bad http://github.com/repo.git
+   ironvcs remote add bad http://github.com/repo.git
    ```
 
-   Expected: Error - only `lit://` protocol allowed
+   Expected: Error - only `ironvcs://` (or legacy `lit://`) protocol allowed
 
 3. **Add valid intranet remote:**
    ```bash
-   lit remote add origin lit://192.168.1.100/repo.lit
-   lit remote -v
+   ironvcs remote add origin ironvcs://192.168.1.100/repo.lit
+   ironvcs remote -v
    ```
 
    Expected: Shows the configured remote
@@ -150,9 +150,9 @@ cargo test --test performance_benchmarks --release -- --nocapture
 
 1. **Show commit:**
    ```bash
-   lit log --oneline
+   ironvcs log --oneline
    # Copy a commit hash
-   lit show <hash>
+   ironvcs show <hash>
    ```
 
    Expected: Shows commit details
@@ -187,7 +187,7 @@ The current test suite covers:
 # Create a test project
 mkdir my-test-project
 cd my-test-project
-lit init
+ironvcs init
 
 # Create multiple files
 echo "# Project" > README.md
@@ -196,21 +196,21 @@ mkdir src
 echo "fn main() {}" > src/main.rs
 
 # Add and commit
-lit add .
-lit commit -m "Initial project structure"
+ironvcs add .
+ironvcs commit -m "Initial project structure"
 
 # Create branches
-lit checkout -b dev
+ironvcs checkout -b dev
 echo "Development work" > dev.txt
-lit add dev.txt
-lit commit -m "Dev work"
+ironvcs add dev.txt
+ironvcs commit -m "Dev work"
 
 # Switch back and verify isolation
-lit checkout main
+ironvcs checkout main
 # dev.txt should not exist here
 
 # View history
-lit log --count 20
+ironvcs log --count 20
 ```
 
 ## Performance Testing
@@ -224,13 +224,13 @@ for i in {1..100}; do
 done
 
 # Add all
-lit add .
+ironvcs add .
 
 # Commit
-lit commit -m "100 files"
+ironvcs commit -m "100 files"
 
 # Check status
-lit status
+ironvcs status
 ```
 
 ## Error Handling Tests
@@ -238,19 +238,19 @@ lit status
 1. **Not in a repository:**
    ```bash
    cd /tmp
-   lit status
+   ironvcs status
    ```
    Expected: Error - "Not in a lit repository"
 
 2. **Empty commit:**
    ```bash
-   lit commit -m "Empty"
+   ironvcs commit -m "Empty"
    ```
    Expected: Error - "Nothing to commit"
 
 3. **Delete current branch:**
    ```bash
-   lit branch -d main
+   ironvcs branch -d main
    ```
    Expected: Error - "Cannot delete the currently checked out branch"
 
@@ -278,7 +278,7 @@ The following features are not yet implemented:
 ## Reporting Issues
 
 When reporting issues, include:
-1. lit version: `lit --version`
+1. IronVCS version: `ironvcs --version`
 2. Steps to reproduce
 3. Expected behavior
 4. Actual behavior

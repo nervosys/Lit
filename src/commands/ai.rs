@@ -39,7 +39,7 @@ impl Default for AiConfig {
         AiConfig {
             provider: "openai".to_string(),
             model: "gpt-4o-mini".to_string(),
-            api_key_env: "LIT_AI_API_KEY".to_string(),
+            api_key_env: "IRONVCS_AI_API_KEY".to_string(),
             endpoint: None,
         }
     }
@@ -173,7 +173,7 @@ pub fn execute_pr_description(
 }
 
 fn load_ai_config(repo_root: &std::path::Path) -> AiConfig {
-    let config_path = repo_root.join(".lit").join("ai.json");
+    let config_path = crate::core::layout::metadata_dir(repo_root).join("ai.json");
     if config_path.exists() {
         match std::fs::read_to_string(&config_path) {
             Ok(data) => serde_json::from_str(&data).unwrap_or_default(),

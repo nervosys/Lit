@@ -36,8 +36,7 @@ pub fn execute() -> Result<GcResponse, crate::errors::LitError> {
     for hash in &all_hashes {
         let obj = store.read(hash)?;
         // Track size of loose file
-        let loose_path = repo_root
-            .join(".lit")
+        let loose_path = crate::core::layout::metadata_dir(&repo_root)
             .join("objects")
             .join(&hash.as_str()[..4])
             .join(&hash.as_str()[4..]);
@@ -48,7 +47,7 @@ pub fn execute() -> Result<GcResponse, crate::errors::LitError> {
     }
 
     // Create packs directory
-    let packs_dir = repo_root.join(".lit").join("packs");
+    let packs_dir = crate::core::layout::metadata_dir(&repo_root).join("packs");
     fs::create_dir_all(&packs_dir)
         .map_err(|e| format!("Failed to create packs directory: {}", e))?;
 
@@ -77,8 +76,7 @@ pub fn execute() -> Result<GcResponse, crate::errors::LitError> {
     for hash in &all_hashes {
         let dir = hash.as_str()[..4].to_string();
         let file = hash.as_str()[4..].to_string();
-        let loose_path = repo_root
-            .join(".lit")
+        let loose_path = crate::core::layout::metadata_dir(&repo_root)
             .join("objects")
             .join(&dir)
             .join(&file);
@@ -87,7 +85,9 @@ pub fn execute() -> Result<GcResponse, crate::errors::LitError> {
                 loose_removed += 1;
             }
             // Clean up empty shard dirs
-            let shard_dir = repo_root.join(".lit").join("objects").join(&dir);
+            let shard_dir = crate::core::layout::metadata_dir(&repo_root)
+                .join("objects")
+                .join(&dir);
             if let Ok(mut entries) = fs::read_dir(&shard_dir) {
                 if entries.next().is_none() {
                     let _ = fs::remove_dir(&shard_dir);

@@ -118,7 +118,7 @@ fn verify_objects(
     repo_root: &std::path::Path,
     store: &ObjectStore,
 ) -> Result<(usize, Vec<VerifyResult>), String> {
-    let objects_dir = repo_root.join(".lit").join("objects");
+    let objects_dir = crate::core::layout::metadata_dir(repo_root).join("objects");
     let mut results = Vec::new();
     let mut count = 0usize;
     let mut corrupt = 0usize;

@@ -1,10 +1,10 @@
 [package]
-name = "litvc"
-version = "2.0.0"
+name = "ironvcs"
+version = "3.0.0"
 edition = "2021"
 rust-version = "1.87"
 authors = ["Nervosys"]
-description = "Lit - The agentic-first distributed version control system. A complete Git replacement designed for AI agents first and humans second."
+description = "IronVCS - The agentic-first distributed version control system. A complete Git replacement designed for AI agents first and humans second. Formerly Lit; the `lit` command remains as an alias."
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/nervosys/Lit"
 homepage = "https://github.com/nervosys/Lit"
@@ -30,11 +30,21 @@ exclude = [
 ]
 
 [lib]
-name = "lit"
+name = "ironvcs"
+
+# The primary command is `ironvcs`. `lit` is the same binary under its former
+# name, built from the same source rather than shipped as a shim: a shell
+# alias would not survive a non-interactive shell or an `execvp` from another
+# program, and both are how agents and tools invoke this. Two [[bin]] targets
+# cost one extra link and keep every existing script, CI job and integration
+# working unchanged.
+[[bin]]
+name = "ironvcs"
+path = "src/bin/ironvcs.rs"
 
 [[bin]]
 name = "lit"
-path = "src/main.rs"
+path = "src/bin/lit.rs"
 
 [dependencies]
 clap = { version = "4.5", features = ["derive", "env"] }

@@ -11,7 +11,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -31,11 +31,11 @@ fn test_add_single_file() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Add the file
-    let result = lit::commands::add::execute(vec!["test.txt".to_string()]);
+    let result = ironvcs::commands::add::execute(vec!["test.txt".to_string()]);
     assert!(result.is_ok(), "Add should succeed: {:?}", result.err());
 
     // Verify file is in index
-    let index = lit::storage::Index::load(temp.path()).unwrap();
+    let index = ironvcs::storage::Index::load(temp.path()).unwrap();
     assert!(
         index.entries.contains_key("test.txt"),
         "File should be in index"
@@ -52,14 +52,14 @@ fn test_add_multiple_files() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::add::execute(vec![
+    let result = ironvcs::commands::add::execute(vec![
         "file1.txt".to_string(),
         "file2.txt".to_string(),
         "file3.txt".to_string(),
     ]);
     assert!(result.is_ok(), "Add multiple files should succeed");
 
-    let index = lit::storage::Index::load(temp.path()).unwrap();
+    let index = ironvcs::storage::Index::load(temp.path()).unwrap();
     assert_eq!(index.entries.len(), 3, "Index should contain 3 files");
     assert!(index.entries.contains_key("file1.txt"));
     assert!(index.entries.contains_key("file2.txt"));
@@ -75,16 +75,16 @@ fn test_add_updates_existing_file() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Add first version
-    lit::commands::add::execute(vec!["update.txt".to_string()]).unwrap();
-    let index1 = lit::storage::Index::load(temp.path()).unwrap();
+    ironvcs::commands::add::execute(vec!["update.txt".to_string()]).unwrap();
+    let index1 = ironvcs::storage::Index::load(temp.path()).unwrap();
     let hash1 = index1.entries.get("update.txt").unwrap().hash.clone();
 
     // Modify file
     create_file(temp.path(), "update.txt", "Modified content");
 
     // Add modified version
-    lit::commands::add::execute(vec!["update.txt".to_string()]).unwrap();
-    let index2 = lit::storage::Index::load(temp.path()).unwrap();
+    ironvcs::commands::add::execute(vec!["update.txt".to_string()]).unwrap();
+    let index2 = ironvcs::storage::Index::load(temp.path()).unwrap();
     let hash2 = index2.entries.get("update.txt").unwrap().hash.clone();
 
     assert_ne!(hash1, hash2, "Hash should change after modification");
@@ -101,10 +101,10 @@ fn test_add_directory() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::add::execute(vec!["subdir".to_string()]);
+    let result = ironvcs::commands::add::execute(vec!["subdir".to_string()]);
     assert!(result.is_ok(), "Add directory should succeed");
 
-    let index = lit::storage::Index::load(temp.path()).unwrap();
+    let index = ironvcs::storage::Index::load(temp.path()).unwrap();
     assert!(
         index.entries.contains_key("subdir/file1.txt"),
         "subdir/file1.txt should be in index"
@@ -133,16 +133,16 @@ fn test_add_all_files_with_dot() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Instead of adding ".", add files individually and directory
-    let result1 = lit::commands::add::execute(vec!["file1.txt".to_string()]);
+    let result1 = ironvcs::commands::add::execute(vec!["file1.txt".to_string()]);
     assert!(result1.is_ok(), "Add file1.txt should succeed");
 
-    let result2 = lit::commands::add::execute(vec!["file2.txt".to_string()]);
+    let result2 = ironvcs::commands::add::execute(vec!["file2.txt".to_string()]);
     assert!(result2.is_ok(), "Add file2.txt should succeed");
 
-    let result3 = lit::commands::add::execute(vec!["subdir".to_string()]);
+    let result3 = ironvcs::commands::add::execute(vec!["subdir".to_string()]);
     assert!(result3.is_ok(), "Add subdir should succeed");
 
-    let index = lit::storage::Index::load(temp.path()).unwrap();
+    let index = ironvcs::storage::Index::load(temp.path()).unwrap();
     println!(
         "Index has {} entries: {:?}",
         index.entries.len(),
@@ -164,7 +164,7 @@ fn test_add_nonexistent_file_fails() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::add::execute(vec!["nonexistent.txt".to_string()]);
+    let result = ironvcs::commands::add::execute(vec!["nonexistent.txt".to_string()]);
     assert!(result.is_err(), "Add nonexistent file should fail");
     assert!(
         result.unwrap_err().internal_message().contains("not found"),
@@ -176,8 +176,19 @@ fn test_add_nonexistent_file_fails() {
 fn test_add_skips_lit_directory() {
     let temp = init_test_repo();
 
-    // Create file inside .lit directory (shouldn't be added)
-    create_file(&temp.path().join(".lit"), "internal.txt", "Internal file");
+    // Create files inside both metadata directory names (shouldn't be added).
+    // `.ironvcs` is what init creates; `.lit` is a legacy name that is still skipped.
+    create_file(
+        &temp.path().join(".ironvcs"),
+        "internal.txt",
+        "Internal file",
+    );
+    fs::create_dir_all(temp.path().join(".lit")).unwrap();
+    create_file(
+        &temp.path().join(".lit"),
+        "internal.txt",
+        "Legacy internal file",
+    );
 
     // Create normal file
     create_file(temp.path(), "normal.txt", "Normal file");
@@ -185,23 +196,29 @@ fn test_add_skips_lit_directory() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Add normal.txt explicitly (adding "." has issues with the current implementation)
-    lit::commands::add::execute(vec!["normal.txt".to_string()]).unwrap();
+    ironvcs::commands::add::execute(vec!["normal.txt".to_string()]).unwrap();
 
-    let index = lit::storage::Index::load(temp.path()).unwrap();
+    let index = ironvcs::storage::Index::load(temp.path()).unwrap();
     assert!(
         index.entries.contains_key("normal.txt"),
         "Normal file should be added"
     );
 
-    // Verify that adding .lit directory explicitly would skip files inside it
-    let result = lit::commands::add::execute(vec![".lit".to_string()]);
-    // This should either fail or skip the directory
-    assert!(
-        result.is_ok() || result.is_err(),
-        "Adding .lit should be handled"
-    );
+    // Verify that adding each metadata directory explicitly would skip files inside it
+    for dir in [".ironvcs", ".lit"] {
+        let result = ironvcs::commands::add::execute(vec![dir.to_string()]);
+        // This should either fail or skip the directory
+        assert!(
+            result.is_ok() || result.is_err(),
+            "Adding {dir} should be handled"
+        );
+    }
 
-    let index_after = lit::storage::Index::load(temp.path()).unwrap();
+    let index_after = ironvcs::storage::Index::load(temp.path()).unwrap();
+    assert!(
+        !index_after.entries.contains_key(".ironvcs/internal.txt"),
+        ".ironvcs files should not be added"
+    );
     assert!(
         !index_after.entries.contains_key(".lit/internal.txt"),
         ".lit files should not be added"
@@ -216,19 +233,19 @@ fn test_add_creates_blob_objects() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    lit::commands::add::execute(vec!["test.txt".to_string()]).unwrap();
+    ironvcs::commands::add::execute(vec!["test.txt".to_string()]).unwrap();
 
-    let index = lit::storage::Index::load(temp.path()).unwrap();
+    let index = ironvcs::storage::Index::load(temp.path()).unwrap();
     let entry = index.entries.get("test.txt").unwrap();
 
     // Verify object exists in object store
-    let store = lit::storage::ObjectStore::new(temp.path());
-    let hash = lit::core::ObjectHash::from_hex(entry.hash.clone());
+    let store = ironvcs::storage::ObjectStore::new(temp.path());
+    let hash = ironvcs::core::ObjectHash::from_hex(entry.hash.clone());
 
     // Read the object back
     let obj = store.read(&hash).unwrap();
     match obj {
-        lit::core::Object::Blob(blob) => {
+        ironvcs::core::Object::Blob(blob) => {
             assert_eq!(blob.content, b"Test content");
         }
         _ => panic!("Expected Blob object"),
@@ -243,9 +260,9 @@ fn test_add_preserves_file_mode() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    lit::commands::add::execute(vec!["file.txt".to_string()]).unwrap();
+    ironvcs::commands::add::execute(vec!["file.txt".to_string()]).unwrap();
 
-    let index = lit::storage::Index::load(temp.path()).unwrap();
+    let index = ironvcs::storage::Index::load(temp.path()).unwrap();
     let entry = index.entries.get("file.txt").unwrap();
 
     // Default file mode should be 100644

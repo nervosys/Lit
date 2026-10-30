@@ -12,7 +12,7 @@ fn init_test_repo() -> TempDir {
         .tempdir()
         .unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -30,7 +30,7 @@ fn test_snapshot_creates_commit() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::snapshot::execute("Test snapshot".to_string(), None, None);
+    let result = ironvcs::commands::snapshot::execute("Test snapshot".to_string(), None, None);
     assert!(
         result.is_ok(),
         "Snapshot should succeed: {:?}",
@@ -55,7 +55,7 @@ fn test_snapshot_with_author() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::snapshot::execute(
+    let result = ironvcs::commands::snapshot::execute(
         "Authored snapshot".to_string(),
         Some("Test Author".to_string()),
         None,
@@ -80,7 +80,7 @@ fn test_snapshot_with_metadata() {
     });
 
     let result =
-        lit::commands::snapshot::execute("Metadata snapshot".to_string(), None, Some(metadata));
+        ironvcs::commands::snapshot::execute("Metadata snapshot".to_string(), None, Some(metadata));
     assert!(result.is_ok(), "Snapshot with metadata should succeed");
 }
 
@@ -90,7 +90,7 @@ fn test_snapshot_empty_directory_fails() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::snapshot::execute("Empty snapshot".to_string(), None, None);
+    let result = ironvcs::commands::snapshot::execute("Empty snapshot".to_string(), None, None);
     assert!(result.is_err(), "Snapshot on empty directory should fail");
 }
 
@@ -102,10 +102,10 @@ fn test_snapshot_creates_valid_commit_ref() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    lit::commands::snapshot::execute("Ref test snapshot".to_string(), None, None).unwrap();
+    ironvcs::commands::snapshot::execute("Ref test snapshot".to_string(), None, None).unwrap();
 
     // HEAD should now point to the branch which has the commit
-    let head_ref = fs::read_to_string(temp.path().join(".lit/refs/heads/main"));
+    let head_ref = fs::read_to_string(temp.path().join(".ironvcs/refs/heads/main"));
     assert!(
         head_ref.is_ok(),
         "Should have a main branch ref after snapshot"

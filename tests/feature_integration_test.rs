@@ -29,7 +29,7 @@ fn create_test_repo() -> TempDir {
 #[cfg(test)]
 mod core_objects_tests {
 
-    use lit::core::{Blob, Commit, Object, ObjectHash, Tree};
+    use ironvcs::core::{Blob, Commit, Object, ObjectHash, Tree};
 
     #[test]
     fn test_blob_creation() {
@@ -150,7 +150,7 @@ mod core_objects_tests {
 #[cfg(test)]
 mod core_refs_tests {
     use super::*;
-    use lit::core::refs::*;
+    use ironvcs::core::refs::*;
 
     #[test]
     fn test_write_and_read_ref() {
@@ -262,9 +262,9 @@ mod core_refs_tests {
 #[cfg(test)]
 mod storage_tests {
     use super::*;
-    use lit::core::{Blob, Object};
-    use lit::storage::index::Index;
-    use lit::storage::objects::ObjectStore;
+    use ironvcs::core::{Blob, Object};
+    use ironvcs::storage::index::Index;
+    use ironvcs::storage::objects::ObjectStore;
 
     #[test]
     fn test_index_creation() {
@@ -388,16 +388,16 @@ mod command_integration_tests {
     #[test]
     fn test_is_lit_repo() {
         let temp = create_test_repo();
-        assert!(lit::core::refs::is_lit_repo(temp.path()));
+        assert!(ironvcs::core::refs::is_lit_repo(temp.path()));
 
         let non_repo = TempDir::new().unwrap();
-        assert!(!lit::core::refs::is_lit_repo(non_repo.path()));
+        assert!(!ironvcs::core::refs::is_lit_repo(non_repo.path()));
     }
 
     #[test]
     fn test_get_lit_dir() {
         let temp = create_test_repo();
-        let lit_dir = lit::core::refs::get_lit_dir(temp.path());
+        let lit_dir = ironvcs::core::refs::get_lit_dir(temp.path());
 
         assert_eq!(lit_dir, temp.path().join(".lit"));
         assert!(lit_dir.exists());
@@ -407,7 +407,7 @@ mod command_integration_tests {
 #[cfg(test)]
 mod error_handling_tests {
     use super::*;
-    use lit::core::refs::*;
+    use ironvcs::core::refs::*;
 
     #[test]
     fn test_read_nonexistent_ref() {
@@ -443,7 +443,7 @@ mod error_handling_tests {
 
 #[cfg(test)]
 mod schema_tests {
-    use lit::ontology;
+    use ironvcs::ontology;
 
     #[test]
     fn test_generate_schemas_has_required_fields() {
@@ -452,7 +452,7 @@ mod schema_tests {
             schema["$schema"],
             "https://json-schema.org/draft/2020-12/schema"
         );
-        assert_eq!(schema["$id"], "https://lit-vcs.dev/schema/v1");
+        assert_eq!(schema["$id"], "https://ironvcs.dev/schema/v1");
         assert_eq!(schema["title"], "Lit VCS Schema");
         assert!(schema["$defs"].is_object(), "$defs must be an object");
         assert!(schema["commands"].is_object(), "commands must be an object");
@@ -499,7 +499,7 @@ mod schema_tests {
         );
         assert_eq!(
             schema["$id"],
-            "https://lit-vcs.dev/schema/v1/commands/commit"
+            "https://ironvcs.dev/schema/v1/commands/commit"
         );
         assert!(schema["input"]["properties"].is_object());
         let props = schema["input"]["properties"].as_object().unwrap();

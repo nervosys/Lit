@@ -10,7 +10,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -19,7 +19,7 @@ fn test_mcp_serve_http_starts() {
     let temp = init_test_repo();
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let handle = std::thread::spawn(|| lit::commands::mcp_serve::execute_http(19384));
+    let handle = std::thread::spawn(|| ironvcs::commands::mcp_serve::execute_http(19384));
 
     std::thread::sleep(std::time::Duration::from_millis(200));
 

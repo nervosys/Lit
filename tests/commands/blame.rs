@@ -8,7 +8,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -22,10 +22,10 @@ fn test_blame_single_commit() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     create_file(temp.path(), "hello.txt", "line1\nline2\nline3\n");
-    lit::commands::add::execute(vec!["hello.txt".to_string()]).unwrap();
-    lit::commands::commit::execute("initial".to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec!["hello.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("initial".to_string(), None).unwrap();
 
-    let result = lit::commands::blame::execute("hello.txt".to_string());
+    let result = ironvcs::commands::blame::execute("hello.txt".to_string());
     assert!(result.is_ok(), "Blame should succeed: {:?}", result.err());
 }
 
@@ -35,10 +35,10 @@ fn test_blame_nonexistent_file() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     create_file(temp.path(), "dummy.txt", "x");
-    lit::commands::add::execute(vec!["dummy.txt".to_string()]).unwrap();
-    lit::commands::commit::execute("first".to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec!["dummy.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("first".to_string(), None).unwrap();
 
-    let result = lit::commands::blame::execute("nonexistent.txt".to_string());
+    let result = ironvcs::commands::blame::execute("nonexistent.txt".to_string());
     assert!(result.is_err(), "Blame on missing file should fail");
 }
 
@@ -48,13 +48,13 @@ fn test_blame_multiple_commits() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     create_file(temp.path(), "file.txt", "line1\n");
-    lit::commands::add::execute(vec!["file.txt".to_string()]).unwrap();
-    lit::commands::commit::execute("first commit".to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec!["file.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("first commit".to_string(), None).unwrap();
 
     create_file(temp.path(), "file.txt", "line1\nline2\n");
-    lit::commands::add::execute(vec!["file.txt".to_string()]).unwrap();
-    lit::commands::commit::execute("second commit".to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec!["file.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("second commit".to_string(), None).unwrap();
 
-    let result = lit::commands::blame::execute("file.txt".to_string());
+    let result = ironvcs::commands::blame::execute("file.txt".to_string());
     assert!(result.is_ok(), "Blame should succeed with history");
 }

@@ -104,7 +104,7 @@ fn add_all_files(
         let entry = entry.map_err(|e| format!("Failed to read directory: {}", e))?;
         if entry.file_type().is_file() {
             let path = entry.path();
-            if path.starts_with(repo_root.join(".lit")) {
+            if path.starts_with(crate::core::layout::metadata_dir(repo_root)) {
                 continue;
             }
             let content =

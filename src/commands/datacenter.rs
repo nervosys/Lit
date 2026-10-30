@@ -197,7 +197,7 @@ pub struct Metric {
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 fn datacenter_dir(repo_root: &Path) -> std::path::PathBuf {
-    repo_root.join(".lit").join("datacenter")
+    crate::core::layout::metadata_dir(repo_root).join("datacenter")
 }
 
 fn nodes_dir(repo_root: &Path) -> std::path::PathBuf {
@@ -287,7 +287,7 @@ fn compute_shard_ranges(node_id: &str, all_nodes: &[ClusterNode], shard_count: u
 
 /// Collect Prometheus-style metrics for the local node
 fn collect_metrics(repo_root: &Path) -> Vec<Metric> {
-    let objects_dir = repo_root.join(".lit").join("objects");
+    let objects_dir = crate::core::layout::metadata_dir(repo_root).join("objects");
     let mut object_count: u64 = 0;
     let mut total_size: u64 = 0;
 
@@ -318,21 +318,21 @@ fn collect_metrics(repo_root: &Path) -> Vec<Metric> {
 
     vec![
         Metric {
-            name: "lit_objects_total".into(),
+            name: "ironvcs_objects_total".into(),
             help: "Total number of objects in the local store".into(),
             metric_type: "gauge".into(),
             value: object_count as f64,
             labels: HashMap::new(),
         },
         Metric {
-            name: "lit_objects_size_bytes".into(),
+            name: "ironvcs_objects_size_bytes".into(),
             help: "Total size of all objects in bytes".into(),
             metric_type: "gauge".into(),
             value: total_size as f64,
             labels: HashMap::new(),
         },
         Metric {
-            name: "lit_refs_total".into(),
+            name: "ironvcs_refs_total".into(),
             help: "Total number of refs".into(),
             metric_type: "gauge".into(),
             value: refs_count as f64,
@@ -556,7 +556,7 @@ pub fn execute_metrics() -> Result<DatacenterResponse, LitError> {
     let mut all_metrics = metrics;
 
     all_metrics.push(Metric {
-        name: "lit_cluster_nodes_total".into(),
+        name: "ironvcs_cluster_nodes_total".into(),
         help: "Total nodes in cluster".into(),
         metric_type: "gauge".into(),
         value: nodes.len() as f64,
@@ -568,7 +568,7 @@ pub fn execute_metrics() -> Result<DatacenterResponse, LitError> {
         .filter(|n| n.health == HealthStatus::Healthy)
         .count();
     all_metrics.push(Metric {
-        name: "lit_cluster_nodes_healthy".into(),
+        name: "ironvcs_cluster_nodes_healthy".into(),
         help: "Healthy nodes in cluster".into(),
         metric_type: "gauge".into(),
         value: healthy as f64,

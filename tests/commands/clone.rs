@@ -16,7 +16,7 @@ fn test_clone_nonexistent_repo() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     let result =
-        lit::commands::clone::execute("file:///nonexistent/path/to/repo".to_string(), None);
+        ironvcs::commands::clone::execute("file:///nonexistent/path/to/repo".to_string(), None);
     assert!(result.is_err(), "Clone should fail for nonexistent path");
     let error = result.unwrap_err();
     let error = error.internal_message();
@@ -35,7 +35,7 @@ fn test_clone_with_file_url() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::clone::execute("file:///path/to/repo".to_string(), None);
+    let result = ironvcs::commands::clone::execute("file:///path/to/repo".to_string(), None);
     // Should validate transport but fail on implementation
     assert!(result.is_err(), "Clone should return error");
 }
@@ -46,7 +46,7 @@ fn test_clone_with_network_share() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::clone::execute("//server/share/repo".to_string(), None);
+    let result = ironvcs::commands::clone::execute("//server/share/repo".to_string(), None);
     // Should validate transport but fail on implementation
     assert!(result.is_err(), "Clone should return error");
 }
@@ -57,7 +57,7 @@ fn test_clone_with_directory() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::clone::execute(
+    let result = ironvcs::commands::clone::execute(
         "file:///path/to/repo".to_string(),
         Some("target-dir".to_string()),
     );
@@ -71,7 +71,7 @@ fn test_clone_validates_airgap_transport() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Clone should validate transport before failing on implementation
-    let result = lit::commands::clone::execute("file:///path/to/repo".to_string(), None);
+    let result = ironvcs::commands::clone::execute("file:///path/to/repo".to_string(), None);
 
     // Should get to validation stage (may pass or fail depending on airgap config)
     assert!(
@@ -100,12 +100,13 @@ fn an_absolute_target_clones_outside_the_working_directory() {
     let elsewhere = setup_test_env();
 
     // A source repository with one commit on its default branch.
-    lit::commands::init::execute(false, Some(source.path().to_str().unwrap().to_string())).unwrap();
+    ironvcs::commands::init::execute(false, Some(source.path().to_str().unwrap().to_string()))
+        .unwrap();
     let source_head = {
         let _cwd = super::test_helpers::CwdGuard::new(source.path());
         fs::write(source.path().join("tracked.txt"), "contents").unwrap();
-        lit::commands::add::execute(vec!["tracked.txt".to_string()]).unwrap();
-        lit::commands::commit::execute("initial".to_string(), None)
+        ironvcs::commands::add::execute(vec!["tracked.txt".to_string()]).unwrap();
+        ironvcs::commands::commit::execute("initial".to_string(), None)
             .unwrap()
             .hash
     };
@@ -115,14 +116,17 @@ fn an_absolute_target_clones_outside_the_working_directory() {
     let _cwd = super::test_helpers::CwdGuard::new(cwd.path());
     let target = elsewhere.path().join("cloned");
 
-    let response = lit::commands::clone::execute(
+    let response = ironvcs::commands::clone::execute(
         source.path().to_str().unwrap().to_string(),
         Some(target.to_str().unwrap().to_string()),
     )
     .expect("clone from a local path should succeed");
 
     // The target is where it was asked for, not under the working directory.
-    assert!(target.join(".lit").is_dir(), "no repository at the target");
+    assert!(
+        target.join(".ironvcs").is_dir(),
+        "no repository at the target"
+    );
     assert!(
         !cwd.path().join("cloned").exists(),
         "the clone was resolved against the working directory"
@@ -143,14 +147,14 @@ fn an_absolute_target_clones_outside_the_working_directory() {
     );
 
     // HEAD points at a branch, and that branch is the commit the source made.
-    let head = fs::read_to_string(target.join(".lit").join("HEAD")).unwrap();
+    let head = fs::read_to_string(target.join(".ironvcs").join("HEAD")).unwrap();
     let branch = head
         .trim()
         .strip_prefix("ref: refs/heads/")
         .expect("HEAD should be a symbolic ref")
         .to_string();
     assert_eq!(
-        lit::core::refs::read_ref(&target, &format!("heads/{}", branch)).unwrap(),
+        ironvcs::core::refs::read_ref(&target, &format!("heads/{}", branch)).unwrap(),
         source_head,
         "the cloned branch is not at the source's commit"
     );
@@ -161,7 +165,7 @@ fn an_absolute_target_clones_outside_the_working_directory() {
 /// `RemoteRepo::open` on an HTTP URL does not connect -- it just records the
 /// base URL and the token -- so the failure lands after the target directory
 /// has been created and `init` has run inside it. What that used to leave was
-/// a `.lit/` with no objects: not usable, but enough of one that the next
+/// a `.ironvcs/` with no objects: not usable, but enough of one that the next
 /// attempt refused the target as already existing, which is how a transient
 /// network failure turned into a permanent one.
 #[test]
@@ -171,7 +175,7 @@ fn a_failed_clone_leaves_nothing_behind() {
 
     // Port 1 on loopback: nothing listens, and the connection is refused
     // rather than timing out.
-    let result = lit::commands::clone::execute(
+    let result = ironvcs::commands::clone::execute(
         "http://127.0.0.1:1".to_string(),
         Some("half-made".to_string()),
     );

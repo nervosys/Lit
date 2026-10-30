@@ -3,20 +3,41 @@ use std::fs;
 use std::path::PathBuf;
 
 pub fn execute(bare: bool, path: Option<String>) -> Result<InitResponse, crate::errors::LitError> {
+    execute_with_layout(bare, path, crate::core::layout::Layout::default_for_new())
+}
+
+/// Initialize a repository, choosing which metadata directory it gets.
+///
+/// `init` normally creates `.ironvcs`. Passing [`Layout::Legacy`] creates
+/// `.lit` instead, which is what an IronVCS 2.x or Lit binary can read: an
+/// older binary does not know `.ironvcs` exists and reports "not a
+/// repository", so a tool that creates a repository for an older consumer
+/// needs to be able to say so up front. The alternative — create, then rename
+/// the directory afterwards — is the same operation with a window in which the
+/// repository is the wrong shape.
+///
+/// [`Layout::Legacy`]: crate::core::layout::Layout::Legacy
+pub fn execute_with_layout(
+    bare: bool,
+    path: Option<String>,
+    layout: crate::core::layout::Layout,
+) -> Result<InitResponse, crate::errors::LitError> {
     let repo_path = if let Some(p) = path {
         PathBuf::from(p)
     } else {
         std::env::current_dir().map_err(|e| format!("Failed to get current directory: {}", e))?
     };
 
-    // Check if already a repository
-    if repo_path.join(".lit").exists() {
+    // Already a repository in either layout.
+    if crate::core::layout::is_repo(&repo_path) {
         return Err(format!("Repository already exists at {}", repo_path.display()).into());
     }
 
-    // Create .lit directory
-    let lit_dir = repo_path.join(".lit");
-    fs::create_dir_all(&lit_dir).map_err(|e| format!("Failed to create .lit directory: {}", e))?;
+    // The metadata directory, in the layout asked for rather than whichever
+    // one happens to exist -- nothing exists yet.
+    let lit_dir = repo_path.join(layout.dir_name());
+    fs::create_dir_all(&lit_dir)
+        .map_err(|e| format!("Failed to create {} directory: {}", layout.dir_name(), e))?;
 
     // Create subdirectories
     fs::create_dir_all(lit_dir.join("objects"))
@@ -48,7 +69,7 @@ pub fn execute(bare: bool, path: Option<String>) -> Result<InitResponse, crate::
         .map_err(|e| format!("Failed to create config: {}", e))?;
 
     // Create description
-    fs::write(lit_dir.join("description"), "Unnamed Lit repository.\n")
+    fs::write(lit_dir.join("description"), "Unnamed IronVCS repository.\n")
         .map_err(|e| format!("Failed to create description: {}", e))?;
 
     // Create empty index

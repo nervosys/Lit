@@ -30,7 +30,7 @@ fn start_server(repo_path: &std::path::Path, token: Option<String>) -> (u16, Arc
     let tok = token.clone();
 
     thread::spawn(move || {
-        let _ = lit::commands::serve::execute_at(port, tok, repo);
+        let _ = ironvcs::commands::serve::execute_at(port, tok, repo);
     });
 
     // Give the server time to start
@@ -43,12 +43,12 @@ fn start_server(repo_path: &std::path::Path, token: Option<String>) -> (u16, Arc
 fn init_repo_with_commit(dir: &std::path::Path) -> String {
     let _cwd = super::test_helpers::CwdGuard::new(dir);
 
-    lit::commands::init::execute(false, None).unwrap();
+    ironvcs::commands::init::execute(false, None).unwrap();
 
     // Create a file and commit
     fs::write(dir.join("hello.txt"), "Hello, world!\n").unwrap();
-    lit::commands::add::execute(vec!["hello.txt".to_string()]).unwrap();
-    let commit_resp = lit::commands::commit::execute(
+    ironvcs::commands::add::execute(vec!["hello.txt".to_string()]).unwrap();
+    let commit_resp = ironvcs::commands::commit::execute(
         "Initial commit".to_string(),
         Some("Test <test@test.com>".to_string()),
     )
@@ -60,7 +60,7 @@ fn init_repo_with_commit(dir: &std::path::Path) -> String {
 /// Helper: init a bare-ish repo (just init, no commits)
 fn init_bare_repo(dir: &std::path::Path) {
     let _cwd = super::test_helpers::CwdGuard::new(dir);
-    lit::commands::init::execute(false, None).unwrap();
+    ironvcs::commands::init::execute(false, None).unwrap();
 }
 
 // ---------------------------------------------------------------------------
@@ -75,7 +75,7 @@ fn test_http_list_refs_empty() {
     let (port, _flag) = start_server(server_dir.path(), None);
     let base_url = format!("http://127.0.0.1:{}", port);
 
-    let refs = lit::network::https::list_refs_http(&base_url, "heads", None).unwrap();
+    let refs = ironvcs::network::https::list_refs_http(&base_url, "heads", None).unwrap();
     assert!(refs.is_empty(), "Bare repo should have no refs");
 }
 
@@ -87,7 +87,7 @@ fn test_http_list_refs_with_branches() {
     let (port, _flag) = start_server(server_dir.path(), None);
     let base_url = format!("http://127.0.0.1:{}", port);
 
-    let refs = lit::network::https::list_refs_http(&base_url, "heads", None).unwrap();
+    let refs = ironvcs::network::https::list_refs_http(&base_url, "heads", None).unwrap();
     assert!(!refs.is_empty(), "Should have at least one branch");
     assert!(
         refs.iter().any(|r| r.name == "main"),
@@ -103,7 +103,7 @@ fn test_http_read_head() {
     let (port, _flag) = start_server(server_dir.path(), None);
     let base_url = format!("http://127.0.0.1:{}", port);
 
-    let head = lit::network::https::read_head_http(&base_url, None).unwrap();
+    let head = ironvcs::network::https::read_head_http(&base_url, None).unwrap();
     assert!(
         head.contains("main"),
         "HEAD should reference main, got: {}",
@@ -119,7 +119,7 @@ fn test_http_read_ref() {
     let (port, _flag) = start_server(server_dir.path(), None);
     let base_url = format!("http://127.0.0.1:{}", port);
 
-    let hash = lit::network::https::read_ref_http(&base_url, "main", None).unwrap();
+    let hash = ironvcs::network::https::read_ref_http(&base_url, "main", None).unwrap();
     assert_eq!(hash, commit_hash, "Branch ref should match commit hash");
 }
 
@@ -135,7 +135,7 @@ fn test_http_auth_required_rejected_without_token() {
     let (port, _flag) = start_server(server_dir.path(), Some("secret-token".to_string()));
     let base_url = format!("http://127.0.0.1:{}", port);
 
-    let result = lit::network::https::list_refs_http(&base_url, "heads", None);
+    let result = ironvcs::network::https::list_refs_http(&base_url, "heads", None);
     assert!(result.is_err(), "Should fail without token");
     let err = result.unwrap_err();
     assert!(
@@ -154,7 +154,7 @@ fn test_http_auth_accepted_with_correct_token() {
     let base_url = format!("http://127.0.0.1:{}", port);
 
     let refs =
-        lit::network::https::list_refs_http(&base_url, "heads", Some("secret-token")).unwrap();
+        ironvcs::network::https::list_refs_http(&base_url, "heads", Some("secret-token")).unwrap();
     assert!(!refs.is_empty(), "Should succeed with correct token");
 }
 
@@ -166,7 +166,7 @@ fn test_http_auth_rejected_with_wrong_token() {
     let (port, _flag) = start_server(server_dir.path(), Some("secret-token".to_string()));
     let base_url = format!("http://127.0.0.1:{}", port);
 
-    let result = lit::network::https::list_refs_http(&base_url, "heads", Some("wrong-token"));
+    let result = ironvcs::network::https::list_refs_http(&base_url, "heads", Some("wrong-token"));
     assert!(result.is_err(), "Should fail with wrong token");
 }
 
@@ -183,7 +183,7 @@ fn test_http_negotiate_and_download_objects() {
     let base_url = format!("http://127.0.0.1:{}", port);
 
     // Negotiate: we want the commit, we have nothing
-    let needed = lit::network::https::negotiate_http(
+    let needed = ironvcs::network::https::negotiate_http(
         &base_url,
         std::slice::from_ref(&commit_hash),
         &[],
@@ -198,10 +198,10 @@ fn test_http_negotiate_and_download_objects() {
     // Download into a fresh repo
     let client_dir = TempDir::new().unwrap();
     init_bare_repo(client_dir.path());
-    let client_store = lit::storage::ObjectStore::new(client_dir.path());
+    let client_store = ironvcs::storage::ObjectStore::new(client_dir.path());
 
     let downloaded =
-        lit::network::https::download_objects_http(&base_url, &client_store, &needed, None)
+        ironvcs::network::https::download_objects_http(&base_url, &client_store, &needed, None)
             .unwrap();
     assert_eq!(
         downloaded,
@@ -230,25 +230,26 @@ fn test_http_upload_objects() {
     // Create a client with content
     let client_dir = TempDir::new().unwrap();
     let commit_hash = init_repo_with_commit(client_dir.path());
-    let client_store = lit::storage::ObjectStore::new(client_dir.path());
+    let client_store = ironvcs::storage::ObjectStore::new(client_dir.path());
 
     // Walk commit graph to collect all objects
-    let needed = lit::network::transport::walk_commit_graph(
+    let needed = ironvcs::network::transport::walk_commit_graph(
         &client_store,
-        &lit::core::ObjectHash::from_hex(commit_hash.clone()),
+        &ironvcs::core::ObjectHash::from_hex(commit_hash.clone()),
         &std::collections::HashSet::new(),
     )
     .unwrap();
 
     let uploaded =
-        lit::network::https::upload_objects_http(&base_url, &client_store, &needed, None).unwrap();
+        ironvcs::network::https::upload_objects_http(&base_url, &client_store, &needed, None)
+            .unwrap();
     assert_eq!(uploaded, needed.len(), "Should upload all objects");
 
     // Update the branch ref on the server
-    lit::network::https::update_ref_http(&base_url, "main", &commit_hash, false, None).unwrap();
+    ironvcs::network::https::update_ref_http(&base_url, "main", &commit_hash, false, None).unwrap();
 
     // Verify the server has the ref
-    let server_hash = lit::network::https::read_ref_http(&base_url, "main", None).unwrap();
+    let server_hash = ironvcs::network::https::read_ref_http(&base_url, "main", None).unwrap();
     assert_eq!(server_hash, commit_hash);
 }
 
@@ -258,9 +259,9 @@ fn test_http_upload_objects() {
 
 #[test]
 fn test_remote_repo_open_http() {
-    let remote = lit::network::transport::RemoteRepo::open("http://127.0.0.1:9999").unwrap();
+    let remote = ironvcs::network::transport::RemoteRepo::open("http://127.0.0.1:9999").unwrap();
     match remote {
-        lit::network::transport::RemoteRepo::Http { base_url, .. } => {
+        ironvcs::network::transport::RemoteRepo::Http { base_url, .. } => {
             assert_eq!(base_url, "http://127.0.0.1:9999");
         }
         _ => panic!("Should be Http variant"),
@@ -275,7 +276,7 @@ fn test_remote_repo_http_list_branches() {
     let (port, _flag) = start_server(server_dir.path(), None);
     let base_url = format!("http://127.0.0.1:{}", port);
 
-    let remote = lit::network::transport::RemoteRepo::open(&base_url).unwrap();
+    let remote = ironvcs::network::transport::RemoteRepo::open(&base_url).unwrap();
     let branches = remote.list_branches().unwrap();
     assert!(
         branches.iter().any(|(name, _)| name == "main"),
@@ -301,17 +302,17 @@ fn test_push_over_http() {
     let _cwd = super::test_helpers::CwdGuard::new(client_dir.path());
 
     // Add HTTP remote
-    lit::commands::remote::execute(Some(lit::RemoteCommands::Add {
+    ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Add {
         name: "origin".to_string(),
         url: format!("http://127.0.0.1:{}", port),
     }))
     .unwrap();
 
     // Disable airgap for this test
-    lit::network::AirgapConfig::disable_airgap_mode();
+    ironvcs::network::AirgapConfig::disable_airgap_mode();
 
     // Push to HTTP remote
-    let result = lit::commands::push::execute("origin".to_string(), "main".to_string(), false);
+    let result = ironvcs::commands::push::execute("origin".to_string(), "main".to_string(), false);
 
     let resp = result.unwrap();
     assert!(resp.updated, "Push should report as updated");
@@ -336,22 +337,22 @@ fn test_fetch_over_http() {
     let _cwd = super::test_helpers::CwdGuard::new(client_dir.path());
 
     // Add HTTP remote
-    lit::commands::remote::execute(Some(lit::RemoteCommands::Add {
+    ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Add {
         name: "origin".to_string(),
         url: format!("http://127.0.0.1:{}", port),
     }))
     .unwrap();
 
-    lit::network::AirgapConfig::disable_airgap_mode();
+    ironvcs::network::AirgapConfig::disable_airgap_mode();
 
-    let result = lit::commands::fetch::execute("origin".to_string(), Some("main".to_string()));
+    let result = ironvcs::commands::fetch::execute("origin".to_string(), Some("main".to_string()));
 
     let resp = result.unwrap();
     assert!(resp.objects_transferred > 0, "Should transfer objects");
 
     // Verify remote-tracking ref was updated
     let tracking_hash =
-        lit::core::refs::read_ref(client_dir.path(), "remotes/origin/main").unwrap();
+        ironvcs::core::refs::read_ref(client_dir.path(), "remotes/origin/main").unwrap();
     assert_eq!(tracking_hash, commit_hash);
 }
 
@@ -369,9 +370,9 @@ fn test_clone_over_http() {
     let workspace = TempDir::new().unwrap();
     let _cwd = super::test_helpers::CwdGuard::new(workspace.path());
 
-    lit::network::AirgapConfig::disable_airgap_mode();
+    ironvcs::network::AirgapConfig::disable_airgap_mode();
 
-    let result = lit::commands::clone::execute(
+    let result = ironvcs::commands::clone::execute(
         format!("http://127.0.0.1:{}", port),
         Some("cloned-repo".to_string()),
     );
@@ -413,14 +414,14 @@ fn test_push_fetch_roundtrip_over_http() {
     {
         let _cwd = super::test_helpers::CwdGuard::new(client_a.path());
 
-        lit::commands::remote::execute(Some(lit::RemoteCommands::Add {
+        ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Add {
             name: "origin".to_string(),
             url: http_url.clone(),
         }))
         .unwrap();
 
-        lit::network::AirgapConfig::disable_airgap_mode();
-        lit::commands::push::execute("origin".to_string(), "main".to_string(), false).unwrap();
+        ironvcs::network::AirgapConfig::disable_airgap_mode();
+        ironvcs::commands::push::execute("origin".to_string(), "main".to_string(), false).unwrap();
     }
 
     // Client B: fetch from same server
@@ -430,20 +431,21 @@ fn test_push_fetch_roundtrip_over_http() {
     {
         let _cwd = super::test_helpers::CwdGuard::new(client_b.path());
 
-        lit::commands::remote::execute(Some(lit::RemoteCommands::Add {
+        ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Add {
             name: "origin".to_string(),
             url: http_url,
         }))
         .unwrap();
 
         let fetch_resp =
-            lit::commands::fetch::execute("origin".to_string(), Some("main".to_string())).unwrap();
+            ironvcs::commands::fetch::execute("origin".to_string(), Some("main".to_string()))
+                .unwrap();
 
         assert!(fetch_resp.objects_transferred > 0);
     }
 
     // Verify client B has the same commit
-    let tracking = lit::core::refs::read_ref(client_b.path(), "remotes/origin/main").unwrap();
+    let tracking = ironvcs::core::refs::read_ref(client_b.path(), "remotes/origin/main").unwrap();
     assert_eq!(tracking, commit_hash);
 }
 
@@ -462,13 +464,14 @@ fn test_http_update_ref_fast_forward_check() {
     // Attempt to update main to a hash that is not a descendant
     // This should fail with a non-fast-forward error
     let fake_hash = "a".repeat(192);
-    let result = lit::network::https::update_ref_http(&base_url, "main", &fake_hash, false, None);
+    let result =
+        ironvcs::network::https::update_ref_http(&base_url, "main", &fake_hash, false, None);
     // The server should reject this since the fake hash doesn't exist as an object
     // (either an error reading the object, or the ff check fails)
     assert!(result.is_err(), "Non-ff update should fail");
 
     // Force update should work
     let force_result =
-        lit::network::https::update_ref_http(&base_url, "main", &first_hash, true, None);
+        ironvcs::network::https::update_ref_http(&base_url, "main", &first_hash, true, None);
     assert!(force_result.is_ok(), "Force update should succeed");
 }

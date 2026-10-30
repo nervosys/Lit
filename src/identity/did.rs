@@ -1,9 +1,13 @@
-//! DID (Decentralized Identifier) identity system for Lit
+//! DID (Decentralized Identifier) identity system for IronVCS.
 //!
-//! Provides `did:lit:` method identifiers for agents and humans.
+//! Provides `did:ironvcs:` method identifiers for agents and humans.
 //! Identity is a keypair — no accounts, no passwords, no OAuth.
 //!
-//! Format: did:lit:<base58-encoded-public-key>
+//! Format: `did:ironvcs:<base58-encoded-public-key>`
+//!
+//! Identities issued through 2.0.0 read `did:lit:<same-key>`. Both spellings
+//! name the same key and compare equal through [`same_did`]; nothing rewrites
+//! a stored DID, because the stored string is what a peer signed over.
 
 use crate::errors::LitError;
 use ic_core::traits::Digest;
@@ -12,8 +16,48 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// DID method identifier
-const DID_METHOD: &str = "lit";
+/// DID method identifier for newly generated identities.
+pub const DID_METHOD: &str = "ironvcs";
+
+/// The method identifier used through 2.0.0.
+///
+/// A DID is a name for a key, and this one is written into commits, tags,
+/// UCAN tokens, delegation records, trust scores and peer documents that are
+/// already on disk and already exchanged with other people. The method
+/// segment changed with the project's name; the key did not. So the two
+/// spellings of one key are the same identity, and anything comparing DIDs has
+/// to say so -- see [`same_did`]. Treating them as different identities would
+/// silently revoke every delegation and reset every trust score.
+pub const DID_METHOD_LEGACY: &str = "lit";
+
+/// The key-identifying part of a DID this project issued, if it issued it.
+///
+/// Returns `None` for a DID of any other method, which is the right answer:
+/// `did:key:z6Mk...` and `did:ironvcs:z6Mk...` are not interchangeable just
+/// because the suffix matches.
+pub fn did_suffix(did: &str) -> Option<&str> {
+    did.strip_prefix("did:ironvcs:")
+        .or_else(|| did.strip_prefix("did:lit:"))
+}
+
+/// Whether two DID strings name the same identity, across the method rename.
+///
+/// `did:ironvcs:X` and `did:lit:X` are one identity under two spellings.
+/// Anything else compares by exact string.
+pub fn same_did(a: &str, b: &str) -> bool {
+    match (did_suffix(a), did_suffix(b)) {
+        (Some(x), Some(y)) => x == y,
+        _ => a == b,
+    }
+}
+
+/// Rewrite a DID into the current method, leaving other methods alone.
+pub fn canonical_did(did: &str) -> String {
+    match did_suffix(did) {
+        Some(suffix) => format!("did:{}:{}", DID_METHOD, suffix),
+        None => did.to_string(),
+    }
+}
 
 /// Supported key types for DID verification methods
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -36,7 +80,7 @@ impl std::fmt::Display for DidMethod {
 /// A DID keypair used for identity
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DidKeyPair {
-    /// The DID string (e.g., did:lit:z6Mk...)
+    /// The DID string (e.g., `did:ironvcs:z6Mk...`)
     pub did: String,
     /// The key type
     pub method: DidMethod,
@@ -210,7 +254,7 @@ impl DidDocument {
 
 /// Store path for DID identity files
 pub fn identity_dir(repo_root: &Path) -> PathBuf {
-    repo_root.join(".lit").join("identity")
+    crate::core::layout::metadata_dir(repo_root).join("identity")
 }
 
 /// Save a DID keypair to the repo's identity store
@@ -239,7 +283,7 @@ pub fn load_identity(repo_root: &Path) -> Result<DidKeyPair, LitError> {
 pub fn resolve_did(repo_root: &Path, did: &str) -> Result<DidDocument, LitError> {
     // Check local identity first
     let local = load_identity(repo_root)?;
-    if local.did == did {
+    if same_did(&local.did, did) {
         return Ok(DidDocument::from_keypair(&local));
     }
 
@@ -252,7 +296,7 @@ pub fn resolve_did(repo_root: &Path, did: &str) -> Result<DidDocument, LitError>
             let entry = entry.map_err(|e| LitError::io(format!("IO error: {}", e)))?;
             if let Ok(json) = fs::read_to_string(entry.path()) {
                 if let Ok(doc) = serde_json::from_str::<DidDocument>(&json) {
-                    if doc.id == did {
+                    if same_did(&doc.id, did) {
                         return Ok(doc);
                     }
                 }
@@ -316,7 +360,7 @@ mod tests {
     #[test]
     fn test_did_generation() {
         let keypair = DidKeyPair::generate(DidMethod::Ed25519).unwrap();
-        assert!(keypair.did.starts_with("did:lit:"));
+        assert!(keypair.did.starts_with("did:ironvcs:"));
         assert!(!keypair.public_key.is_empty());
         assert!(keypair.private_key.is_some());
     }
@@ -344,5 +388,63 @@ mod tests {
         let data = [0x00, 0x01, 0x02, 0x03];
         let encoded = base58_encode(&data);
         assert!(!encoded.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod rename_compat_tests {
+    use super::*;
+
+    /// A DID names a key. The method segment was renamed with the project; the
+    /// key was not. If these compared unequal, every delegation granted to a
+    /// `did:lit:` identity would stop matching its holder, and every trust
+    /// score recorded against one would start from zero.
+    #[test]
+    fn the_two_spellings_of_one_key_are_one_identity() {
+        let key = "z6MkExampleKeyMaterial";
+        let new = format!("did:ironvcs:{}", key);
+        let old = format!("did:lit:{}", key);
+
+        assert!(same_did(&new, &old));
+        assert!(same_did(&old, &new));
+        assert_eq!(did_suffix(&new), Some(key));
+        assert_eq!(did_suffix(&old), Some(key));
+        assert_eq!(canonical_did(&old), new);
+        assert_eq!(canonical_did(&new), new);
+    }
+
+    /// Different keys stay different, in either spelling. Without this the
+    /// previous test could pass by always answering true.
+    #[test]
+    fn different_keys_are_not_merged_by_the_rename() {
+        assert!(!same_did("did:ironvcs:aaa", "did:lit:bbb"));
+        assert!(!same_did("did:ironvcs:aaa", "did:ironvcs:bbb"));
+        assert!(!same_did("did:lit:aaa", "did:lit:bbb"));
+    }
+
+    /// A matching suffix under someone else's method is not this identity.
+    /// `did:key:` and `did:web:` are real methods with their own key
+    /// derivations, and treating a suffix collision as a match would accept a
+    /// foreign identifier as a local one.
+    #[test]
+    fn another_methods_did_is_not_ours_even_when_the_suffix_matches() {
+        assert_eq!(did_suffix("did:key:z6MkSame"), None);
+        assert!(!same_did("did:ironvcs:z6MkSame", "did:key:z6MkSame"));
+        assert!(!same_did("did:lit:z6MkSame", "did:key:z6MkSame"));
+        // Two foreign DIDs still compare by exact string.
+        assert!(same_did("did:key:z6MkSame", "did:key:z6MkSame"));
+        assert!(!same_did("did:key:a", "did:web:a"));
+        // And a foreign DID is left untouched by canonicalization.
+        assert_eq!(canonical_did("did:key:z6MkSame"), "did:key:z6MkSame");
+    }
+
+    /// Newly generated identities carry the new method.
+    #[test]
+    fn new_identities_use_the_new_method() {
+        assert_eq!(DID_METHOD, "ironvcs");
+        assert_eq!(DID_METHOD_LEGACY, "lit");
+        let keypair = DidKeyPair::generate(DidMethod::Ed25519).unwrap();
+        assert!(keypair.did.starts_with("did:ironvcs:"));
+        assert!(did_suffix(&keypair.did).is_some());
     }
 }

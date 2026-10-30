@@ -8,7 +8,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -18,8 +18,8 @@ fn create_file(dir: &std::path::Path, name: &str, content: &str) {
 
 fn add_and_commit(temp: &TempDir, filename: &str, content: &str, msg: &str) -> String {
     create_file(temp.path(), filename, content);
-    lit::commands::add::execute(vec![filename.to_string()]).unwrap();
-    let resp = lit::commands::commit::execute(msg.to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec![filename.to_string()]).unwrap();
+    let resp = ironvcs::commands::commit::execute(msg.to_string(), None).unwrap();
     resp.hash
 }
 
@@ -31,7 +31,7 @@ fn test_reset_soft() {
     let hash1 = add_and_commit(&temp, "f1.txt", "v1", "commit 1");
     add_and_commit(&temp, "f2.txt", "v2", "commit 2");
 
-    let result = lit::commands::reset::execute(hash1.clone(), true, false);
+    let result = ironvcs::commands::reset::execute(hash1.clone(), true, false);
     assert!(
         result.is_ok(),
         "Soft reset should succeed: {:?}",
@@ -57,7 +57,7 @@ fn test_reset_hard() {
     add_and_commit(&temp, "first.txt", "modified", "commit 2");
 
     // After hard reset to commit 1, first.txt should have original content
-    let result = lit::commands::reset::execute(hash1.clone(), false, true);
+    let result = ironvcs::commands::reset::execute(hash1.clone(), false, true);
     assert!(
         result.is_ok(),
         "Hard reset should succeed: {:?}",
@@ -80,7 +80,7 @@ fn test_reset_head_tilde() {
     add_and_commit(&temp, "b.txt", "b", "commit 2");
     add_and_commit(&temp, "c.txt", "c", "commit 3");
 
-    let result = lit::commands::reset::execute("HEAD~2".to_string(), true, false);
+    let result = ironvcs::commands::reset::execute("HEAD~2".to_string(), true, false);
     assert!(
         result.is_ok(),
         "Reset HEAD~2 should succeed: {:?}",
@@ -95,6 +95,6 @@ fn test_reset_invalid_target() {
 
     add_and_commit(&temp, "f.txt", "x", "first");
 
-    let result = lit::commands::reset::execute("nonexistent".to_string(), false, false);
+    let result = ironvcs::commands::reset::execute("nonexistent".to_string(), false, false);
     assert!(result.is_err(), "Reset to invalid target should fail");
 }

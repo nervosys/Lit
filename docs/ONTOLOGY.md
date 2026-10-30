@@ -1,14 +1,14 @@
-# Lit Ontology — Complete Conceptual Reference
+# IronVCS Ontology — Complete Conceptual Reference
 
-This document is the authoritative human-readable ontology for the Lit version control system.
+This document is the authoritative human-readable ontology for the IronVCS version control system.
 It defines every concept, type, relationship, and classification in the system, organized as a
-formal knowledge graph. For the machine-readable (JSON) equivalent, run `lit ontology`.
+formal knowledge graph. For the machine-readable (JSON) equivalent, run `ironvcs ontology`.
 
 ## Namespace Prefixes
 
 | Prefix    | URI                                          | Purpose                    |
 | --------- | -------------------------------------------- | -------------------------- |
-| `lit:`    | `https://lit-vcs.dev/ontology/v1#`           | Lit-specific concepts      |
+| `lit:`    | `https://lit-vcs.dev/ontology/v1#`           | IronVCS-specific concepts      |
 | `vcs:`    | `https://lit-vcs.dev/ontology/vcs#`          | Version control primitives |
 | `schema:` | `https://schema.org/`                        | General-purpose types      |
 | `mcp:`    | `https://modelcontextprotocol.io/schema/v1#` | Model Context Protocol     |
@@ -19,7 +19,7 @@ formal knowledge graph. For the machine-readable (JSON) equivalent, run `lit ont
 
 | Property       | Value                                                          |
 | -------------- | -------------------------------------------------------------- |
-| **Name**       | Lit                                                            |
+| **Name**       | IronVCS                                                            |
 | **Type**       | `schema:SoftwareApplication` / `vcs:VersionControlSystem`      |
 | **Version**    | 1.0.0                                                          |
 | **Language**   | Rust (edition 2021)                                            |
@@ -55,7 +55,7 @@ Capabilities are top-level functional axes. Each maps to one or more command cat
 
 ## 3. Object Type Hierarchy
 
-All persistent data is stored as content-addressed objects in `.lit/objects/`.
+All persistent data is stored as content-addressed objects in `.ironvcs/objects/`.
 
 ### 3.1 Core Objects
 
@@ -111,9 +111,9 @@ vcs:Object (abstract)
 
 ```
 vcs:Reference (abstract)
-├── vcs:Branch      — mutable pointer to a commit (.lit/refs/heads/)
-├── vcs:RemoteRef   — remote-tracking ref (.lit/refs/remotes/)
-└── vcs:TagRef      — immutable pointer (.lit/refs/tags/)
+├── vcs:Branch      — mutable pointer to a commit (.ironvcs/refs/heads/)
+├── vcs:RemoteRef   — remote-tracking ref (.ironvcs/refs/remotes/)
+└── vcs:TagRef      — immutable pointer (.ironvcs/refs/tags/)
 ```
 
 #### `vcs:Branch`
@@ -242,7 +242,7 @@ sequencing relationships (preceded_by / follows).
 
 | Command  | Description                                         | Safe | Idempotent |
 | -------- | --------------------------------------------------- | ---- | ---------- |
-| `init`   | Create a new Lit repository                         | ✅    | ✅          |
+| `init`   | Create a new IronVCS repository                         | ✅    | ✅          |
 | `add`    | Stage files to the index                            | ❌    | ✅          |
 | `commit` | Record staged changes as a new commit               | ❌    | ❌          |
 | `status` | Show working tree status (branch, staged, modified) | ✅    | ✅          |
@@ -313,7 +313,7 @@ sequencing relationships (preceded_by / follows).
 
 | Command     | Description                                         | Safe | Idempotent |
 | ----------- | --------------------------------------------------- | ---- | ---------- |
-| `serve`     | REST API + lit:// daemon + stdio server             | ❌    | ❌          |
+| `serve`     | REST API + ironvcs:// daemon + stdio server             | ❌    | ❌          |
 | `mcp-serve` | MCP JSON-RPC 2.0 server (stdio and HTTP transports) | ❌    | ❌          |
 
 ### 4.9 Configuration (1 command)
@@ -326,8 +326,8 @@ sequencing relationships (preceded_by / follows).
 
 | Command      | Description                                          | Safe | Idempotent |
 | ------------ | ---------------------------------------------------- | ---- | ---------- |
-| `import-git` | Import Git repository → Lit (SHA-1 → composite hash) | ❌    | ❌          |
-| `export-git` | Export Lit repository → Git (composite hash → SHA-1) | ❌    | ❌          |
+| `import-git` | Import Git repository → IronVCS (SHA-1 → composite hash) | ❌    | ❌          |
+| `export-git` | Export IronVCS repository → Git (composite hash → SHA-1) | ❌    | ❌          |
 
 ### 4.11 Performance (3 commands)
 
@@ -359,36 +359,36 @@ All MCP tools are prefixed `lit_` and exposed via JSON-RPC 2.0 over stdio or HTT
 
 | MCP Tool          | CLI Equivalent    | Category      |
 | ----------------- | ----------------- | ------------- |
-| `lit_init`        | `lit init`        | Core          |
-| `lit_add`         | `lit add`         | Core          |
-| `lit_commit`      | `lit commit`      | Core          |
-| `lit_status`      | `lit status`      | Core          |
-| `lit_log`         | `lit log`         | Core          |
-| `lit_diff`        | `lit diff`        | Core          |
-| `lit_show`        | `lit show`        | Core          |
-| `lit_branch`      | `lit branch`      | Branching     |
-| `lit_checkout`    | `lit checkout`    | Branching     |
-| `lit_merge`       | `lit merge`       | Branching     |
-| `lit_resolve`     | `lit resolve`     | Branching     |
-| `lit_tag`         | `lit tag`         | Tag           |
-| `lit_stash`       | `lit stash`       | History       |
-| `lit_reset`       | `lit reset`       | History       |
-| `lit_revert`      | `lit revert`      | History       |
-| `lit_rebase`      | `lit rebase`      | History       |
-| `lit_cherry_pick` | `lit cherry-pick` | History       |
-| `lit_blame`       | `lit blame`       | Analysis      |
-| `lit_reflog`      | `lit reflog`      | History       |
-| `lit_push`        | `lit push`        | Collaboration |
-| `lit_pull`        | `lit pull`        | Collaboration |
-| `lit_fetch`       | `lit fetch`       | Collaboration |
-| `lit_clone`       | `lit clone`       | Collaboration |
-| `lit_search`      | `lit search`      | Agent         |
-| `lit_verify`      | `lit verify`      | Agent         |
-| `lit_gc`          | `lit gc`          | Performance   |
-| `lit_snapshot`    | `lit snapshot`    | Agent         |
-| `lit_config`      | `lit config`      | Configuration |
-| `lit_ontology`    | `lit ontology`    | Discovery     |
-| `lit_schema`      | `lit schema`      | Discovery     |
+| `lit_init`        | `ironvcs init`        | Core          |
+| `lit_add`         | `ironvcs add`         | Core          |
+| `lit_commit`      | `ironvcs commit`      | Core          |
+| `lit_status`      | `ironvcs status`      | Core          |
+| `lit_log`         | `ironvcs log`         | Core          |
+| `lit_diff`        | `ironvcs diff`        | Core          |
+| `lit_show`        | `ironvcs show`        | Core          |
+| `lit_branch`      | `ironvcs branch`      | Branching     |
+| `lit_checkout`    | `ironvcs checkout`    | Branching     |
+| `lit_merge`       | `ironvcs merge`       | Branching     |
+| `lit_resolve`     | `ironvcs resolve`     | Branching     |
+| `lit_tag`         | `ironvcs tag`         | Tag           |
+| `lit_stash`       | `ironvcs stash`       | History       |
+| `lit_reset`       | `ironvcs reset`       | History       |
+| `lit_revert`      | `ironvcs revert`      | History       |
+| `lit_rebase`      | `ironvcs rebase`      | History       |
+| `lit_cherry_pick` | `ironvcs cherry-pick` | History       |
+| `lit_blame`       | `ironvcs blame`       | Analysis      |
+| `lit_reflog`      | `ironvcs reflog`      | History       |
+| `lit_push`        | `ironvcs push`        | Collaboration |
+| `lit_pull`        | `ironvcs pull`        | Collaboration |
+| `lit_fetch`       | `ironvcs fetch`       | Collaboration |
+| `lit_clone`       | `ironvcs clone`       | Collaboration |
+| `lit_search`      | `ironvcs search`      | Agent         |
+| `lit_verify`      | `ironvcs verify`      | Agent         |
+| `lit_gc`          | `ironvcs gc`          | Performance   |
+| `lit_snapshot`    | `ironvcs snapshot`    | Agent         |
+| `lit_config`      | `ironvcs config`      | Configuration |
+| `lit_ontology`    | `ironvcs ontology`    | Discovery     |
+| `lit_schema`      | `ironvcs schema`      | Discovery     |
 
 ### MCP Resources
 
@@ -408,7 +408,7 @@ All MCP tools are prefixed `lit_` and exposed via JSON-RPC 2.0 over stdio or HTT
 
 | Property           | Value                                |
 | ------------------ | ------------------------------------ |
-| **Binary**         | `lit`                                |
+| **Binary**         | `ironvcs`                                |
 | **Default output** | JSON                                 |
 | **Human mode**     | `--human`                            |
 | **Encryption**     | `--passphrase` / `--passphrase-file` |
@@ -420,7 +420,7 @@ All MCP tools are prefixed `lit_` and exposed via JSON-RPC 2.0 over stdio or HTT
 | ------------------ | ------------------------------------------- |
 | **Base path**      | `/api/v1`                                   |
 | **Content type**   | `application/json`                          |
-| **Authentication** | Bearer token (`--token` or `LIT_API_TOKEN`) |
+| **Authentication** | Bearer token (`--token` or `IRONVCS_API_TOKEN`) |
 | **Rate limiting**  | 100 requests/60 seconds per IP              |
 | **Binding**        | `127.0.0.1` (localhost only)                |
 
@@ -431,8 +431,8 @@ All MCP tools are prefixed `lit_` and exposed via JSON-RPC 2.0 over stdio or HTT
 | **Protocol version** | `2024-11-05`                  |
 | **RPC format**       | JSON-RPC 2.0                  |
 | **Tool prefix**      | `lit_`                        |
-| **Stdio transport**  | `lit mcp-serve --stdio`       |
-| **HTTP transport**   | `lit mcp-serve --port <PORT>` |
+| **Stdio transport**  | `ironvcs mcp-serve --stdio`       |
+| **HTTP transport**   | `ironvcs mcp-serve --port <PORT>` |
 
 ### 6.4 Batch Protocol
 
@@ -449,7 +449,7 @@ All MCP tools are prefixed `lit_` and exposed via JSON-RPC 2.0 over stdio or HTT
 | ------------- | -------- | --------------------- | ---------------- | ----------------- |
 | HTTPS         | Network  | TLS 1.3               | Bearer token     | LAN               |
 | SSH           | Network  | SSH transport         | SSH keys         | LAN               |
-| `lit://`      | Network  | None (plain TCP)      | None (localhost) | Localhost         |
+| `ironvcs://`      | Network  | None (plain TCP)      | None (localhost) | Localhost         |
 | `file://`     | Local    | At-rest (AES-256-GCM) | FS permissions   | Local             |
 | USB/removable | Physical | At-rest (AES-256-GCM) | Physical access  | Airgap            |
 | SMB/NFS       | Physical | At-rest (AES-256-GCM) | Share auth       | Non-strict airgap |
@@ -460,7 +460,7 @@ All MCP tools are prefixed `lit_` and exposed via JSON-RPC 2.0 over stdio or HTT
 
 ### 7.1 Algorithm Classification
 
-| Category           | Algorithm          | Standard                  | Quantum-Resistant | Use in Lit                    |
+| Category           | Algorithm          | Standard                  | Quantum-Resistant | Use in IronVCS                    |
 | ------------------ | ------------------ | ------------------------- | ----------------- | ----------------------------- |
 | Primary hashing    | SHA3-512           | NIST FIPS 202             | ✅ (256-bit)       | First 128 hex of object hash  |
 | Secondary hashing  | BLAKE3             | —                         | ✅ (128-bit)       | Last 64 hex of object hash    |
@@ -572,30 +572,30 @@ All errors follow a structured JSON envelope:
 
 | Code               | Description                          | Recoverable | Suggested Action                                 |
 | ------------------ | ------------------------------------ | ----------- | ------------------------------------------------ |
-| `REPO_NOT_FOUND`   | Not a Lit repository                 | ✅           | Run `lit init`                                   |
-| `REPO_CORRUPT`     | Repository data corrupt/inconsistent | ❌           | Run `lit verify`; may require re-clone           |
-| `NO_COMMITS`       | No commits in repository             | ✅           | Create files and run `lit snapshot -m "initial"` |
-| `MERGE_CONFLICT`   | Merge conflict detected              | ✅           | Use `lit resolve --all --strategy ours`          |
-| `NOTHING_STAGED`   | No files staged for commit           | ✅           | Run `lit add <files>` or use `lit snapshot`      |
-| `REF_NOT_FOUND`    | Branch/tag/ref does not exist        | ✅           | Run `lit branch --all` or `lit tag --list`       |
+| `REPO_NOT_FOUND`   | Not an IronVCS repository                 | ✅           | Run `ironvcs init`                                   |
+| `REPO_CORRUPT`     | Repository data corrupt/inconsistent | ❌           | Run `ironvcs verify`; may require re-clone           |
+| `NO_COMMITS`       | No commits in repository             | ✅           | Create files and run `ironvcs snapshot -m "initial"` |
+| `MERGE_CONFLICT`   | Merge conflict detected              | ✅           | Use `ironvcs resolve --all --strategy ours`          |
+| `NOTHING_STAGED`   | No files staged for commit           | ✅           | Run `ironvcs add <files>` or use `ironvcs snapshot`      |
+| `REF_NOT_FOUND`    | Branch/tag/ref does not exist        | ✅           | Run `ironvcs branch --all` or `ironvcs tag --list`       |
 | `REF_CONFLICT`     | Reference already exists             | ✅           | Use a different name or delete existing ref      |
-| `OBJECT_NOT_FOUND` | Object hash not found in store       | ❌           | Run `lit verify`                                 |
-| `INDEX_LOCKED`     | Index locked by another operation    | ✅           | Wait or remove `.lit/index.lock`                 |
-| `TX_IN_PROGRESS`   | Another transaction is active        | ✅           | Run `lit tx rollback`                            |
+| `OBJECT_NOT_FOUND` | Object hash not found in store       | ❌           | Run `ironvcs verify`                                 |
+| `INDEX_LOCKED`     | Index locked by another operation    | ✅           | Wait or remove `.ironvcs/index.lock`                 |
+| `TX_IN_PROGRESS`   | Another transaction is active        | ✅           | Run `ironvcs tx rollback`                            |
 | `LEASE_HELD`       | File lease held by another agent     | ✅           | Wait for expiration or coordinate                |
 | `TRANSPORT_DENIED` | Network transport blocked            | ✅           | Disable `--airgapped` or use `file://`           |
-| `AUTH_FAILED`      | Authentication failed                | ✅           | Check `--token` or `LIT_API_TOKEN`               |
+| `AUTH_FAILED`      | Authentication failed                | ✅           | Check `--token` or `IRONVCS_API_TOKEN`               |
 | `CRYPTO_ERROR`     | Encryption/decryption failed         | ✅           | Verify passphrase                                |
-| `INVALID_INPUT`    | Invalid argument or parameter        | ✅           | Check `lit <command> --help`                     |
+| `INVALID_INPUT`    | Invalid argument or parameter        | ✅           | Check `ironvcs <command> --help`                     |
 | `IO_ERROR`         | File system read/write error         | ❌           | Check permissions and disk space                 |
-| `CONFIG_ERROR`     | Config missing or malformed          | ✅           | Run `lit config show` or `lit init`              |
+| `CONFIG_ERROR`     | Config missing or malformed          | ✅           | Run `ironvcs config show` or `ironvcs init`              |
 | `NOT_IMPLEMENTED`  | Feature not yet implemented          | ❌           | Planned for a future release                     |
 
 ---
 
 ## 10. Architecture Layers
 
-Lit follows a 7-layer architecture from CLI entry point to disk I/O:
+IronVCS follows a 7-layer architecture from CLI entry point to disk I/O:
 
 ```
 ┌──────────────────────────────────────────────────────┐
@@ -635,7 +635,7 @@ Lit follows a 7-layer architecture from CLI entry point to disk I/O:
 ## 11. Repository Layout
 
 ```
-.lit/
+.ironvcs/
 ├── HEAD                          # Current branch reference
 ├── config.toml                   # Repository configuration
 ├── encryption.toml               # Encryption settings (key file lives in ~/.lit/keys/)
@@ -682,9 +682,9 @@ CLI flags > Environment variables > Repo config > Global config > System config 
 
 | Variable              | Purpose                                  |
 | --------------------- | ---------------------------------------- |
-| `LIT_PASSPHRASE`      | Encryption passphrase                    |
-| `LIT_PASSPHRASE_FILE` | Path to file containing passphrase       |
-| `LIT_API_TOKEN`       | Bearer token for REST API authentication |
+| `IRONVCS_PASSPHRASE`      | Encryption passphrase                    |
+| `IRONVCS_PASSPHRASE_FILE` | Path to file containing passphrase       |
+| `IRONVCS_API_TOKEN`       | Bearer token for REST API authentication |
 
 ### Configuration Sections
 
@@ -788,7 +788,7 @@ HEAD    ──ref──→ Branch ──target──→ Commit
 
 ### Command → Object Side Effects
 ```
-init      → creates .lit/ structure
+init      → creates .ironvcs/ structure
 add       → modifies Index (stages files → Blob)
 commit    → creates Commit + Tree objects, updates Branch
 tag       → creates Tag object, writes TagRef
@@ -821,12 +821,12 @@ init ──→ add ──→ commit ──→ push
 | **Composite hash** | SHA3-512 + BLAKE3 concatenated (192 hex chars / 768 bits)                                                                             |
 | **DAG**            | Directed acyclic graph of commit objects (same structure as Git)                                                                      |
 | **FIPS mode**      | Restricts to NIST-approved algorithms only (no BLAKE3, no non-FIPS features)                                                          |
-| **Index**          | Staging area mapping file paths to object hashes (`.lit/index`)                                                                       |
-| **LITP**           | Lit Pack format — binary container for multiple compressed objects with CRC32                                                         |
+| **Index**          | Staging area mapping file paths to object hashes (`.ironvcs/index`)                                                                       |
+| **LITP**           | IronVCS Pack format — binary container for multiple compressed objects with CRC32                                                         |
 | **ML-DSA-87**      | Module-Lattice Digital Signature Algorithm, parameter set 87 (NIST FIPS 204, Security Level 5). Formerly known as CRYSTALS-Dilithium5 |
 | **MCP**            | Model Context Protocol — JSON-RPC 2.0 interface for LLM tool integration                                                              |
-| **Object hash**    | Content address: 192-hex-char fingerprint used to identify any Lit object                                                             |
-| **Pack file**      | Compressed collection of objects created by `lit gc` for storage efficiency                                                           |
+| **Object hash**    | Content address: 192-hex-char fingerprint used to identify any IronVCS object                                                             |
+| **Pack file**      | Compressed collection of objects created by `ironvcs gc` for storage efficiency                                                           |
 | **PQ**             | Post-quantum — cryptographic algorithm resistant to quantum computer attacks                                                          |
 | **Swarm**          | Multi-agent coordination system with registration, branch namespacing, and file leases                                                |
 | **WAL**            | Write-ahead log used by transactions for crash recovery and rollback                                                                  |

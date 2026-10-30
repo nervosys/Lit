@@ -152,7 +152,9 @@ fn rebase_interactive(
 
     // Save the todo to disk for the agent to modify and then `--continue`
     save_rebase_state(repo_root, &current_branch, &head_hash, &base_hash)?;
-    let todo_path = repo_root.join(".lit").join("rebase").join("todo.json");
+    let todo_path = crate::core::layout::metadata_dir(repo_root)
+        .join("rebase")
+        .join("todo.json");
     let todo_json = serde_json::to_string_pretty(&todo)
         .map_err(|e| format!("Failed to serialize rebase todo: {}", e))?;
     fs::write(&todo_path, &todo_json).map_err(|e| format!("Failed to write rebase todo: {}", e))?;
@@ -162,7 +164,7 @@ fn rebase_interactive(
         onto: base_hash[..16.min(base_hash.len())].to_string(),
         branch: current_branch,
         message: format!(
-            "Interactive rebase started with {} commit(s). Edit .lit/rebase/todo.json and run `lit rebase --continue`",
+            "Interactive rebase started with {} commit(s). Edit <metadata dir>/rebase/todo.json and run `ironvcs rebase --continue`",
             todo.len()
         ),
         todo: Some(serde_json::to_value(&todo).unwrap_or_default()),
@@ -170,7 +172,7 @@ fn rebase_interactive(
 }
 
 fn rebase_continue(repo_root: &std::path::Path) -> Result<RebaseResponse, crate::errors::LitError> {
-    let rebase_dir = repo_root.join(".lit").join("rebase");
+    let rebase_dir = crate::core::layout::metadata_dir(repo_root).join("rebase");
     if !rebase_dir.exists() {
         return Err("No rebase in progress".into());
     }
@@ -265,7 +267,7 @@ fn rebase_continue(repo_root: &std::path::Path) -> Result<RebaseResponse, crate:
 }
 
 fn rebase_abort(repo_root: &std::path::Path) -> Result<RebaseResponse, crate::errors::LitError> {
-    let rebase_dir = repo_root.join(".lit").join("rebase");
+    let rebase_dir = crate::core::layout::metadata_dir(repo_root).join("rebase");
     if !rebase_dir.exists() {
         return Err("No rebase in progress".into());
     }
@@ -419,7 +421,7 @@ fn save_rebase_state(
     orig_head: &str,
     onto: &str,
 ) -> Result<(), crate::errors::LitError> {
-    let rebase_dir = repo_root.join(".lit").join("rebase");
+    let rebase_dir = crate::core::layout::metadata_dir(repo_root).join("rebase");
     fs::create_dir_all(&rebase_dir)
         .map_err(|e| format!("Failed to create rebase directory: {}", e))?;
     fs::write(rebase_dir.join("branch"), branch)
@@ -432,7 +434,7 @@ fn save_rebase_state(
 }
 
 fn cleanup_rebase_state(repo_root: &std::path::Path) -> Result<(), crate::errors::LitError> {
-    let rebase_dir = repo_root.join(".lit").join("rebase");
+    let rebase_dir = crate::core::layout::metadata_dir(repo_root).join("rebase");
     if rebase_dir.exists() {
         fs::remove_dir_all(&rebase_dir)
             .map_err(|e| format!("Failed to clean up rebase state: {}", e))?;

@@ -2,10 +2,10 @@
 //!
 //! NIST SP 800-171r3 `03.01.09` requires that users be shown a system use
 //! notification before they are granted access, with the wording set by the
-//! organization. Lit cannot supply that wording — it depends on the system
+//! organization. IronVCS cannot supply that wording — it depends on the system
 //! owner and, for CUI systems, on the language their legal counsel approves.
 //!
-//! What Lit provides is the mechanism: a banner served before authentication,
+//! What IronVCS provides is the mechanism: a banner served before authentication,
 //! sourced from an operator-supplied file, with a conservative default that is
 //! explicitly marked as requiring review.
 
@@ -17,13 +17,13 @@ use std::path::Path;
 pub const DEFAULT_BANNER: &str = "\
 NOTICE TO USERS
 
-This is a Lit version control server. It is for authorized use only. By using
+This is an IronVCS version control server. It is for authorized use only. By using
 this system you consent to monitoring and recording of your activity. Evidence
 of unauthorized use may be provided to law enforcement.
 
-[This is Lit's default placeholder text. NIST SP 800-171r3 03.01.09 requires a
+[This is IronVCS's default placeholder text. NIST SP 800-171r3 03.01.09 requires a
 system use notification whose wording is set by the system owner. Replace it by
-setting server.banner_path in your Lit configuration.]";
+setting server.banner_path in your IronVCS configuration.]";
 
 /// A system use notification, and whether it is still the placeholder.
 #[derive(Debug, Clone)]

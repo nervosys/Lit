@@ -26,7 +26,7 @@ pub fn append_reflog(
     action: &str,
     message: &str,
 ) -> Result<(), crate::errors::LitError> {
-    let reflog_dir = repo_root.join(".lit").join("reflog");
+    let reflog_dir = crate::core::layout::metadata_dir(repo_root).join("reflog");
     fs::create_dir_all(&reflog_dir)
         .map_err(|e| format!("Failed to create reflog directory: {}", e))?;
 
@@ -72,7 +72,7 @@ pub fn execute(
         }
     };
 
-    let reflog_dir = repo_root.join(".lit").join("reflog");
+    let reflog_dir = crate::core::layout::metadata_dir(&repo_root).join("reflog");
     let safe_name = target_ref.replace('/', "_");
     let path = reflog_dir.join(&safe_name);
 

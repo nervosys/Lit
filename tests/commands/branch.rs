@@ -9,7 +9,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -24,8 +24,8 @@ fn create_commit(repo_path: &std::path::Path, filename: &str, message: &str) {
 
     let _cwd = super::test_helpers::CwdGuard::new(repo_path);
 
-    lit::commands::add::execute(vec![filename.to_string()]).unwrap();
-    lit::commands::commit::execute(message.to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec![filename.to_string()]).unwrap();
+    ironvcs::commands::commit::execute(message.to_string(), None).unwrap();
 }
 
 #[test]
@@ -37,11 +37,11 @@ fn test_branch_create() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::branch::execute(Some("feature".to_string()), false, false);
+    let result = ironvcs::commands::branch::execute(Some("feature".to_string()), false, false);
     assert!(result.is_ok(), "Branch creation should succeed");
 
     // Verify branch reference exists
-    let branch_ref = temp.path().join(".lit/refs/heads/feature");
+    let branch_ref = temp.path().join(".ironvcs/refs/heads/feature");
     assert!(branch_ref.exists(), "Branch reference should exist");
 }
 
@@ -52,7 +52,7 @@ fn test_branch_list_empty() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // List branches (should show none or just main without commits)
-    let result = lit::commands::branch::execute(None, false, false);
+    let result = ironvcs::commands::branch::execute(None, false, false);
     assert!(result.is_ok(), "Listing branches should succeed");
 }
 
@@ -65,16 +65,16 @@ fn test_branch_list_with_branches() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Create some branches
-    lit::commands::branch::execute(Some("feature1".to_string()), false, false).unwrap();
-    lit::commands::branch::execute(Some("feature2".to_string()), false, false).unwrap();
+    ironvcs::commands::branch::execute(Some("feature1".to_string()), false, false).unwrap();
+    ironvcs::commands::branch::execute(Some("feature2".to_string()), false, false).unwrap();
 
     // List branches
-    let result = lit::commands::branch::execute(None, false, false);
+    let result = ironvcs::commands::branch::execute(None, false, false);
     assert!(result.is_ok(), "Listing branches should succeed");
 
     // Verify branch files exist
-    assert!(temp.path().join(".lit/refs/heads/feature1").exists());
-    assert!(temp.path().join(".lit/refs/heads/feature2").exists());
+    assert!(temp.path().join(".ironvcs/refs/heads/feature1").exists());
+    assert!(temp.path().join(".ironvcs/refs/heads/feature2").exists());
 }
 
 #[test]
@@ -86,13 +86,13 @@ fn test_branch_delete() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Create a branch
-    lit::commands::branch::execute(Some("to-delete".to_string()), false, false).unwrap();
+    ironvcs::commands::branch::execute(Some("to-delete".to_string()), false, false).unwrap();
 
-    let branch_ref = temp.path().join(".lit/refs/heads/to-delete");
+    let branch_ref = temp.path().join(".ironvcs/refs/heads/to-delete");
     assert!(branch_ref.exists(), "Branch should exist before deletion");
 
     // Delete the branch
-    let result = lit::commands::branch::execute(Some("to-delete".to_string()), true, false);
+    let result = ironvcs::commands::branch::execute(Some("to-delete".to_string()), true, false);
     assert!(result.is_ok(), "Branch deletion should succeed");
 
     assert!(
@@ -110,7 +110,7 @@ fn test_branch_delete_current_fails() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Try to delete the current branch (main)
-    let result = lit::commands::branch::execute(Some("main".to_string()), true, false);
+    let result = ironvcs::commands::branch::execute(Some("main".to_string()), true, false);
     assert!(result.is_err(), "Deleting current branch should fail");
     assert!(
         result
@@ -128,7 +128,7 @@ fn test_branch_delete_requires_name() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Try to delete without specifying a branch name
-    let result = lit::commands::branch::execute(None, true, false);
+    let result = ironvcs::commands::branch::execute(None, true, false);
     assert!(result.is_err(), "Delete without name should fail");
     assert!(
         result.unwrap_err().internal_message().contains("required"),
@@ -145,14 +145,14 @@ fn test_branch_points_to_same_commit() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Get current commit hash
-    let main_hash = fs::read_to_string(temp.path().join(".lit/refs/heads/main")).unwrap();
+    let main_hash = fs::read_to_string(temp.path().join(".ironvcs/refs/heads/main")).unwrap();
 
     // Create new branch
-    lit::commands::branch::execute(Some("new-branch".to_string()), false, false).unwrap();
+    ironvcs::commands::branch::execute(Some("new-branch".to_string()), false, false).unwrap();
 
     // New branch should point to same commit
     let new_branch_hash =
-        fs::read_to_string(temp.path().join(".lit/refs/heads/new-branch")).unwrap();
+        fs::read_to_string(temp.path().join(".ironvcs/refs/heads/new-branch")).unwrap();
     assert_eq!(
         main_hash.trim(),
         new_branch_hash.trim(),
@@ -169,12 +169,12 @@ fn test_branch_create_multiple() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Create multiple branches
-    lit::commands::branch::execute(Some("branch1".to_string()), false, false).unwrap();
-    lit::commands::branch::execute(Some("branch2".to_string()), false, false).unwrap();
-    lit::commands::branch::execute(Some("branch3".to_string()), false, false).unwrap();
+    ironvcs::commands::branch::execute(Some("branch1".to_string()), false, false).unwrap();
+    ironvcs::commands::branch::execute(Some("branch2".to_string()), false, false).unwrap();
+    ironvcs::commands::branch::execute(Some("branch3".to_string()), false, false).unwrap();
 
     // All should exist
-    assert!(temp.path().join(".lit/refs/heads/branch1").exists());
-    assert!(temp.path().join(".lit/refs/heads/branch2").exists());
-    assert!(temp.path().join(".lit/refs/heads/branch3").exists());
+    assert!(temp.path().join(".ironvcs/refs/heads/branch1").exists());
+    assert!(temp.path().join(".ironvcs/refs/heads/branch2").exists());
+    assert!(temp.path().join(".ironvcs/refs/heads/branch3").exists());
 }

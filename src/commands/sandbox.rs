@@ -64,9 +64,9 @@ fn validate_sandbox_name(name: &str) -> Result<(), LitError> {
     Ok(())
 }
 
-/// Default sandbox base directory under the repo's `.lit/` folder.
+/// Default sandbox base directory under the repo's metadata folder.
 fn sandbox_base(repo_root: &Path) -> PathBuf {
-    repo_root.join(".lit").join("sandboxes")
+    crate::core::layout::metadata_dir(repo_root).join("sandboxes")
 }
 
 /// Resolve the sandbox root for a given name.
@@ -118,7 +118,7 @@ pub fn execute_init_from(
 
     // Write sandbox metadata
     let meta = format!(
-        "# Lit sandbox metadata\ncreated = \"{}\"\nsource = \"{}\"\nname = \"{}\"\n",
+        "# IronVCS sandbox metadata\ncreated = \"{}\"\nsource = \"{}\"\nname = \"{}\"\n",
         chrono::Utc::now().to_rfc3339(),
         source.display(),
         name,
@@ -348,11 +348,11 @@ pub fn execute_destroy(name: String) -> Result<SandboxResponse, LitError> {
 
 /// Copy the working tree from `src` to `dst`, skipping `.lit/` and hidden VCS dirs.
 fn copy_tree(src: &Path, dst: &Path, repo_root: &Path) -> Result<(), LitError> {
-    let skip_dirs: std::collections::HashSet<&str> =
-        [".lit", ".git", ".hg", "node_modules", "target"]
-            .iter()
-            .copied()
-            .collect();
+    let skip_dirs: std::collections::HashSet<&str> = crate::core::layout::DIR_NAMES
+        .iter()
+        .copied()
+        .chain([".git", ".hg", "node_modules", "target"])
+        .collect();
 
     for entry in WalkDir::new(src).into_iter().filter_entry(|e| {
         let name = e.file_name().to_string_lossy();
@@ -478,9 +478,9 @@ fn sandboxed_env(sandbox_root: &Path) -> HashMap<String, String> {
     env.insert("GIT_CONFIG_NOSYSTEM".into(), "1".into());
     env.insert("GIT_TERMINAL_PROMPT".into(), "0".into());
 
-    // Lit-specific: output JSON, disable network
-    env.insert("LIT_OUTPUT".into(), "json".into());
-    env.insert("LIT_AIRGAPPED".into(), "1".into());
+    // IronVCS-specific: output JSON, disable network
+    env.insert("IRONVCS_OUTPUT".into(), "json".into());
+    env.insert("IRONVCS_AIRGAPPED".into(), "1".into());
 
     // Timezone (informational)
     if let Ok(tz) = std::env::var("TZ") {

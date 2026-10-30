@@ -84,7 +84,7 @@ impl CommandResponse for WorkspaceResponse {
 
 /// Workspace metadata path
 fn workspace_path(repo_root: &std::path::Path) -> std::path::PathBuf {
-    repo_root.join(".lit").join("workspace.json")
+    crate::core::layout::metadata_dir(repo_root).join("workspace.json")
 }
 
 /// Workspace metadata

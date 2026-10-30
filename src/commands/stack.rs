@@ -98,7 +98,7 @@ impl CommandResponse for StackResponse {
 
 /// Stack metadata file path
 fn stack_meta_path(repo_root: &std::path::Path) -> std::path::PathBuf {
-    repo_root.join(".lit").join("stack.json")
+    crate::core::layout::metadata_dir(repo_root).join("stack.json")
 }
 
 /// Stack metadata: maps branch -> base branch
@@ -200,7 +200,7 @@ pub fn execute_push(name: String) -> Result<StackResponse, LitError> {
     save_stack_meta(&repo_root, &meta)?;
 
     // Checkout the new branch
-    let head_path = repo_root.join(".lit").join("HEAD");
+    let head_path = crate::core::layout::metadata_dir(&repo_root).join("HEAD");
     std::fs::write(head_path, format!("ref: refs/heads/{}", name))
         .map_err(|e| LitError::io(format!("Failed to write HEAD: {}", e)))?;
 

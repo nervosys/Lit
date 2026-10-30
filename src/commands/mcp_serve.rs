@@ -279,31 +279,31 @@ fn handle_mcp_method(req: &JsonRpcRequest) -> JsonRpcResponse {
             result: Some(serde_json::json!({
                 "resources": [
                     {
-                        "uri": "lit://status",
+                        "uri": "ironvcs://status",
                         "name": "Repository Status",
                         "description": "Current repository status including branch, staged, modified, and untracked files",
                         "mimeType": "application/json"
                     },
                     {
-                        "uri": "lit://branches",
+                        "uri": "ironvcs://branches",
                         "name": "Branches",
                         "description": "List of all branches in the repository",
                         "mimeType": "application/json"
                     },
                     {
-                        "uri": "lit://log",
+                        "uri": "ironvcs://log",
                         "name": "Commit History",
                         "description": "Recent commit history",
                         "mimeType": "application/json"
                     },
                     {
-                        "uri": "lit://ontology",
+                        "uri": "ironvcs://ontology",
                         "name": "Lit Ontology",
                         "description": "Machine-readable ontology for agent discovery",
                         "mimeType": "application/json"
                     },
                     {
-                        "uri": "lit://schema",
+                        "uri": "ironvcs://schema",
                         "name": "JSON Schema",
                         "description": "JSON Schema (draft 2020-12) generated from the Lit ontology for input validation",
                         "mimeType": "application/schema+json"
@@ -364,130 +364,138 @@ fn get_mcp_tools() -> Vec<McpTool> {
     let tool_commands: &[(&str, &str, &str)] = &[
         // Core read
         (
-            "lit_status",
+            "ironvcs_status",
             "status",
             "Show repository status: current branch, staged/modified/untracked files",
         ),
         (
-            "lit_diff",
+            "ironvcs_diff",
             "diff",
             "Show changes between working tree, index, and commits",
         ),
-        ("lit_log", "log", "Show commit history"),
+        ("ironvcs_log", "log", "Show commit history"),
         (
-            "lit_show",
+            "ironvcs_show",
             "show",
             "Show contents of a commit, tree, or blob object",
         ),
         (
-            "lit_blame",
+            "ironvcs_blame",
             "blame",
             "Show what revision and author last modified each line of a file",
         ),
         (
-            "lit_reflog",
+            "ironvcs_reflog",
             "reflog",
             "Show reference log history (HEAD updates, branch moves)",
         ),
         // Core write
-        ("lit_add", "add", "Stage files for the next commit"),
+        ("ironvcs_add", "add", "Stage files for the next commit"),
         (
-            "lit_commit",
+            "ironvcs_commit",
             "commit",
             "Record staged changes as a new commit",
         ),
         (
-            "lit_snapshot",
+            "ironvcs_snapshot",
             "snapshot",
             "Atomic add-all + commit in one step (preferred for agents)",
         ),
         // Branching
-        ("lit_branch", "branch", "List, create, or delete branches"),
         (
-            "lit_checkout",
+            "ironvcs_branch",
+            "branch",
+            "List, create, or delete branches",
+        ),
+        (
+            "ironvcs_checkout",
             "checkout",
             "Switch branches or restore working tree files",
         ),
         (
-            "lit_merge",
+            "ironvcs_merge",
             "merge",
             "Merge a branch into the current branch",
         ),
         (
-            "lit_resolve",
+            "ironvcs_resolve",
             "resolve",
             "Resolve merge conflicts using a specified strategy",
         ),
         (
-            "lit_rebase",
+            "ironvcs_rebase",
             "rebase",
             "Rebase current branch onto another base",
         ),
         (
-            "lit_cherry_pick",
+            "ironvcs_cherry_pick",
             "cherry-pick",
             "Apply a commit from another branch",
         ),
         (
-            "lit_revert",
+            "ironvcs_revert",
             "revert",
             "Revert a commit by creating a new inverse commit",
         ),
         (
-            "lit_reset",
+            "ironvcs_reset",
             "reset",
             "Reset current HEAD to a specified state",
         ),
-        ("lit_stash", "stash", "Stash changes temporarily"),
-        ("lit_tag", "tag", "Create, list, delete, or verify tags"),
+        ("ironvcs_stash", "stash", "Stash changes temporarily"),
+        ("ironvcs_tag", "tag", "Create, list, delete, or verify tags"),
         // Remote
-        ("lit_push", "push", "Push commits to a remote repository"),
         (
-            "lit_pull",
+            "ironvcs_push",
+            "push",
+            "Push commits to a remote repository",
+        ),
+        (
+            "ironvcs_pull",
             "pull",
             "Fetch from and integrate with a remote repository",
         ),
         (
-            "lit_fetch",
+            "ironvcs_fetch",
             "fetch",
             "Download objects and refs from a remote repository",
         ),
         (
-            "lit_clone",
+            "ironvcs_clone",
             "clone",
             "Clone a repository into a new directory",
         ),
         // Search & agent
         (
-            "lit_search",
+            "ironvcs_search",
             "search",
             "Search file contents, commit messages, or metadata",
         ),
         (
-            "lit_verify",
+            "ironvcs_verify",
             "verify",
             "Run full repository integrity check",
         ),
         (
-            "lit_gc",
+            "ironvcs_gc",
             "gc",
             "Garbage collection — pack loose objects into pack files",
         ),
         // Init & config
-        ("lit_init", "init", "Initialize a new Lit repository"),
+        ("ironvcs_init", "init", "Initialize a new Lit repository"),
         (
-            "lit_config",
+            "ironvcs_config",
             "config",
             "Show or modify configuration settings",
         ),
         // Discovery
         (
-            "lit_ontology",
+            "ironvcs_ontology",
             "ontology",
             "Output the complete Lit ontology for agent discovery",
         ),
         (
-            "lit_schema",
+            "ironvcs_schema",
             "schema",
             "Generate JSON Schema from the ontology",
         ),
@@ -561,12 +569,23 @@ fn call_tool(
     name: &str,
     args: &serde_json::Value,
 ) -> Result<serde_json::Value, crate::errors::LitError> {
-    match name {
-        "lit_status" => {
+    // Tools are advertised as `ironvcs_*` and answered under either prefix.
+    // An MCP client may hold the old names in a cached tool list, a saved
+    // agent config, or a prompt written months ago, and a tool that stops
+    // existing reads to a model as a capability the repository does not have
+    // rather than as a rename -- so it works around the absence instead of
+    // reporting it.
+    let name = match name.strip_prefix("lit_") {
+        Some(rest) => std::borrow::Cow::Owned(format!("ironvcs_{}", rest)),
+        None => std::borrow::Cow::Borrowed(name),
+    };
+
+    match name.as_ref() {
+        "ironvcs_status" => {
             let resp = commands::status::execute()?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_diff" => {
+        "ironvcs_diff" => {
             let staged = args
                 .get("staged")
                 .and_then(|v| v.as_bool())
@@ -575,12 +594,12 @@ fn call_tool(
             let resp = commands::diff::execute(staged, stat, false, None, None)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_log" => {
+        "ironvcs_log" => {
             let count = args.get("count").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
             let resp = commands::log::execute(count, false)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_commit" => {
+        "ironvcs_commit" => {
             let message = args
                 .get("message")
                 .and_then(|v| v.as_str())
@@ -593,7 +612,7 @@ fn call_tool(
             let resp = commands::commit::execute(message, author)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_add" => {
+        "ironvcs_add" => {
             let files: Vec<String> = args
                 .get("files")
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
@@ -604,7 +623,7 @@ fn call_tool(
             let resp = commands::add::execute(files)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_branch" => {
+        "ironvcs_branch" => {
             let name = args
                 .get("name")
                 .and_then(|v| v.as_str())
@@ -617,7 +636,7 @@ fn call_tool(
             let resp = commands::branch::execute(name, delete, list)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_checkout" => {
+        "ironvcs_checkout" => {
             let target = args
                 .get("target")
                 .and_then(|v| v.as_str())
@@ -630,7 +649,7 @@ fn call_tool(
             let resp = commands::checkout::execute(target, create)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_merge" => {
+        "ironvcs_merge" => {
             let branch = args
                 .get("branch")
                 .and_then(|v| v.as_str())
@@ -643,7 +662,7 @@ fn call_tool(
             let resp = commands::merge::execute(branch, strategy)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_search" => {
+        "ironvcs_search" => {
             let query = args
                 .get("query")
                 .and_then(|v| v.as_str())
@@ -664,7 +683,7 @@ fn call_tool(
             let resp = commands::search::execute(query, messages, metadata, max)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_snapshot" => {
+        "ironvcs_snapshot" => {
             let message = args
                 .get("message")
                 .and_then(|v| v.as_str())
@@ -678,7 +697,7 @@ fn call_tool(
             let resp = commands::snapshot::execute(message, author, metadata)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_show" => {
+        "ironvcs_show" => {
             let object = args
                 .get("object")
                 .and_then(|v| v.as_str())
@@ -687,11 +706,11 @@ fn call_tool(
             let resp = commands::show::execute(object)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_verify" => {
+        "ironvcs_verify" => {
             let resp = commands::verify::execute()?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_init" => {
+        "ironvcs_init" => {
             let bare = args.get("bare").and_then(|v| v.as_bool()).unwrap_or(false);
             let path = args
                 .get("path")
@@ -700,7 +719,7 @@ fn call_tool(
             let resp = commands::init::execute(bare, path)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_tag" => {
+        "ironvcs_tag" => {
             let name = args
                 .get("name")
                 .and_then(|v| v.as_str())
@@ -732,7 +751,7 @@ fn call_tool(
             )?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_push" => {
+        "ironvcs_push" => {
             let remote = args
                 .get("remote")
                 .and_then(|v| v.as_str())
@@ -747,7 +766,7 @@ fn call_tool(
             let resp = commands::push::execute(remote, branch, force)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_pull" => {
+        "ironvcs_pull" => {
             let remote = args
                 .get("remote")
                 .and_then(|v| v.as_str())
@@ -761,7 +780,7 @@ fn call_tool(
             let resp = commands::pull::execute(remote, branch)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_fetch" => {
+        "ironvcs_fetch" => {
             let remote = args
                 .get("remote")
                 .and_then(|v| v.as_str())
@@ -774,7 +793,7 @@ fn call_tool(
             let resp = commands::fetch::execute(remote, branch)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_clone" => {
+        "ironvcs_clone" => {
             let url = args
                 .get("url")
                 .and_then(|v| v.as_str())
@@ -787,7 +806,7 @@ fn call_tool(
             let resp = commands::clone::execute(url, directory)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_stash" => {
+        "ironvcs_stash" => {
             // Default to stash push with optional message
             let message = args
                 .get("message")
@@ -819,7 +838,7 @@ fn call_tool(
             let resp = commands::stash::execute(stash_cmd)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_reset" => {
+        "ironvcs_reset" => {
             let target = args
                 .get("target")
                 .and_then(|v| v.as_str())
@@ -830,7 +849,7 @@ fn call_tool(
             let resp = commands::reset::execute(target, soft, hard)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_revert" => {
+        "ironvcs_revert" => {
             let target = args
                 .get("target")
                 .and_then(|v| v.as_str())
@@ -839,7 +858,7 @@ fn call_tool(
             let resp = commands::revert::execute(target)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_cherry_pick" => {
+        "ironvcs_cherry_pick" => {
             let target = args
                 .get("target")
                 .and_then(|v| v.as_str())
@@ -848,7 +867,7 @@ fn call_tool(
             let resp = commands::cherry_pick::execute(target)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_rebase" => {
+        "ironvcs_rebase" => {
             let base = args
                 .get("base")
                 .and_then(|v| v.as_str())
@@ -870,7 +889,7 @@ fn call_tool(
             let resp = commands::rebase::execute(base, interactive, onto, abort, cont)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_blame" => {
+        "ironvcs_blame" => {
             let file = args
                 .get("file")
                 .and_then(|v| v.as_str())
@@ -879,7 +898,7 @@ fn call_tool(
             let resp = commands::blame::execute(file)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_reflog" => {
+        "ironvcs_reflog" => {
             let ref_name = args
                 .get("ref_name")
                 .and_then(|v| v.as_str())
@@ -888,7 +907,7 @@ fn call_tool(
             let resp = commands::reflog::execute(ref_name, count)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_resolve" => {
+        "ironvcs_resolve" => {
             let file = args
                 .get("file")
                 .and_then(|v| v.as_str())
@@ -905,11 +924,11 @@ fn call_tool(
             let resp = commands::resolve::execute(file, strategy, all, finish)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_gc" => {
+        "ironvcs_gc" => {
             let resp = commands::gc::execute()?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_config" => {
+        "ironvcs_config" => {
             let action = args
                 .get("action")
                 .and_then(|v| v.as_str())
@@ -941,11 +960,11 @@ fn call_tool(
             let resp = commands::config::execute(config_cmd)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
-        "lit_ontology" => {
+        "ironvcs_ontology" => {
             let ont = crate::ontology::get_ontology();
             serde_json::to_value(&ont).map_err(|e| e.to_string().into())
         }
-        "lit_schema" => {
+        "ironvcs_schema" => {
             let command = args.get("command").and_then(|v| v.as_str());
             let schema = if let Some(cmd_id) = command {
                 match crate::ontology::generate_command_schema(cmd_id) {
@@ -962,24 +981,34 @@ fn call_tool(
 }
 
 fn read_resource(uri: &str) -> Result<String, crate::errors::LitError> {
-    match uri {
-        "lit://status" => {
+    // Resources are advertised under `ironvcs://` and answered under either
+    // spelling. An MCP client may have cached the resource list from an
+    // earlier session, or have it written into a prompt or a config file, and
+    // a URI that stops resolving looks to the model like the repository has
+    // no status rather than like the server was renamed.
+    let uri = match uri.strip_prefix("lit://") {
+        Some(rest) => std::borrow::Cow::Owned(format!("ironvcs://{}", rest)),
+        None => std::borrow::Cow::Borrowed(uri),
+    };
+
+    match uri.as_ref() {
+        "ironvcs://status" => {
             let resp = commands::status::execute()?;
             serde_json::to_string_pretty(&resp).map_err(|e| e.to_string().into())
         }
-        "lit://branches" => {
+        "ironvcs://branches" => {
             let resp = commands::branch::execute(None, false, true)?;
             serde_json::to_string_pretty(&resp).map_err(|e| e.to_string().into())
         }
-        "lit://log" => {
+        "ironvcs://log" => {
             let resp = commands::log::execute(50, false)?;
             serde_json::to_string_pretty(&resp).map_err(|e| e.to_string().into())
         }
-        "lit://ontology" => {
+        "ironvcs://ontology" => {
             let ontology = crate::ontology::get_ontology();
             serde_json::to_string_pretty(&ontology).map_err(|e| e.to_string().into())
         }
-        "lit://schema" => {
+        "ironvcs://schema" => {
             let schema = ontology::generate_schemas();
             serde_json::to_string_pretty(&schema).map_err(|e| e.to_string().into())
         }

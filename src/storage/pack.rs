@@ -28,7 +28,7 @@ use std::fs;
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 
-/// Magic header for Lit pack files
+/// Magic header for IronVCS pack files
 pub const PACK_MAGIC: &[u8; 4] = b"LITP";
 /// Pack version
 pub const PACK_VERSION: u32 = 1;
@@ -48,7 +48,7 @@ pub struct PackIndexEntry {
 
 /// The directory holding a repository's packs.
 pub fn packs_dir(repo_root: &Path) -> PathBuf {
-    repo_root.join(".lit").join("packs")
+    crate::core::layout::metadata_dir(repo_root).join("packs")
 }
 
 /// Write a pack file from a set of objects.

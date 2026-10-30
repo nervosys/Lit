@@ -121,7 +121,7 @@ fn get_remote_url(
         remotes: HashMap<String, Remote>,
     }
 
-    let config_path = repo_root.join(".lit").join("remotes");
+    let config_path = crate::core::layout::metadata_dir(repo_root).join("remotes");
 
     if !config_path.exists() {
         return Err(format!(

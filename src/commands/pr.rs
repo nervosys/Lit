@@ -1,6 +1,6 @@
 //! Pull Requests stored as git refs inside the repository
 //!
-//! PRs are stored at .lit/refs/prs/<id>.json and tracked inside the
+//! PRs are stored at <metadata dir>/refs/prs/<id>.json and tracked inside the
 //! repository, not in an external service.
 
 use crate::errors::LitError;
@@ -53,7 +53,9 @@ pub struct PullRequest {
 }
 
 fn prs_dir(repo_root: &Path) -> std::path::PathBuf {
-    repo_root.join(".lit").join("refs").join("prs")
+    crate::core::layout::metadata_dir(repo_root)
+        .join("refs")
+        .join("prs")
 }
 
 fn next_id(repo_root: &Path) -> Result<u64, LitError> {

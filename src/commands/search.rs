@@ -63,7 +63,7 @@ fn search_file_contents(
             continue;
         }
         let path = entry.path();
-        if path.starts_with(repo_root.join(".lit")) {
+        if path.starts_with(crate::core::layout::metadata_dir(repo_root)) {
             continue;
         }
 

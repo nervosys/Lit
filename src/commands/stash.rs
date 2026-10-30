@@ -27,7 +27,7 @@ struct StashList {
 
 impl StashList {
     fn load(repo_root: &std::path::Path) -> Result<Self, crate::errors::LitError> {
-        let path = repo_root.join(".lit").join("stash");
+        let path = crate::core::layout::metadata_dir(repo_root).join("stash");
         if !path.exists() {
             return Ok(StashList {
                 entries: Vec::new(),
@@ -38,7 +38,7 @@ impl StashList {
     }
 
     fn save(&self, repo_root: &std::path::Path) -> Result<(), crate::errors::LitError> {
-        let path = repo_root.join(".lit").join("stash");
+        let path = crate::core::layout::metadata_dir(repo_root).join("stash");
         let data = serde_json::to_string_pretty(self)
             .map_err(|e| format!("Failed to serialize stash: {}", e))?;
         fs::write(&path, data).map_err(|e| format!("Failed to write stash: {}", e).into())
@@ -86,8 +86,8 @@ fn collect_files_to_tree(
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
 
-        // Skip .lit directory
-        if name == ".lit" {
+        // Skip the repository's own metadata directory, either spelling.
+        if crate::core::layout::is_metadata_dir_name(&name) {
             continue;
         }
 

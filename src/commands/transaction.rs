@@ -20,11 +20,11 @@ struct WalEntry {
 }
 
 fn tx_state_path(repo_root: &std::path::Path) -> std::path::PathBuf {
-    repo_root.join(".lit").join("transaction.json")
+    crate::core::layout::metadata_dir(repo_root).join("transaction.json")
 }
 
 fn lock_path(repo_root: &std::path::Path) -> std::path::PathBuf {
-    repo_root.join(".lit").join("transaction.lock")
+    crate::core::layout::metadata_dir(repo_root).join("transaction.lock")
 }
 
 pub fn execute_begin() -> Result<TransactionResponse, crate::errors::LitError> {

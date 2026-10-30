@@ -24,10 +24,10 @@
 //! passes a scratch repository that is deliberately *not* the working
 //! directory, so a regression to the old behaviour fails it.
 
-use lit::commands::server::{bind, BoundServer, ShutdownHandle};
-use lit::server::auth::{LockoutPolicy, Role, UserStore};
-use lit::server::session::SessionPolicy;
-use lit::server::ServerOptions;
+use ironvcs::commands::server::{bind, BoundServer, ShutdownHandle};
+use ironvcs::server::auth::{LockoutPolicy, Role, UserStore};
+use ironvcs::server::session::SessionPolicy;
+use ironvcs::server::ServerOptions;
 use std::path::PathBuf;
 use std::time::Duration;
 use tempfile::TempDir;
@@ -114,7 +114,7 @@ fn start_with_repo() -> TestServer {
     let dir = TempDir::new().unwrap();
     let repo = dir.path().join("repo");
     std::fs::create_dir_all(&repo).unwrap();
-    lit::commands::init::execute(false, Some(repo.to_string_lossy().into_owned())).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo.to_string_lossy().into_owned())).unwrap();
 
     let users_path = dir.path().join("users.json");
     {

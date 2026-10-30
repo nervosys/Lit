@@ -4,9 +4,9 @@
 //! every ML-DSA-87 key-generation and pure-signature case in NIST's ACVP
 //! vectors.
 //!
-//! ## This is wire-compatible with what Lit wrote before
+//! ## This is wire-compatible with what IronVCS wrote before
 //!
-//! Lit previously used `pqcrypto-mldsa`, a binding to PQClean's C
+//! IronVCS previously used `pqcrypto-mldsa`, a binding to PQClean's C
 //! implementation. Both are FIPS 204 with an empty context string, so the
 //! encodings are the ones the standard tabulates — 2592-byte public keys,
 //! 4896-byte secret keys, 4627-byte signatures — and a signature made by
@@ -35,7 +35,7 @@ pub struct PQSignature {
 ///
 /// The secret key is held in a [`Zeroizing`] buffer and is not reachable from
 /// outside this module. It used to be a public field holding the binding
-/// library's opaque key type; nothing in Lit read it, and a signing key that
+/// library's opaque key type; nothing in IronVCS read it, and a signing key that
 /// anything can copy is one more place for it to be left behind in memory.
 pub struct PQKeyPair {
     public_key: Box<[u8; sign87::PUBLIC_KEY_LEN]>,
@@ -150,7 +150,7 @@ mod tests {
     }
 
     /// The encodings FIPS 204 tabulates for ML-DSA-87. A key or signature of
-    /// any other length would not be readable by what Lit wrote before, so the
+    /// any other length would not be readable by what IronVCS wrote before, so the
     /// sizes are pinned here rather than taken from whatever the library
     /// happens to produce.
     #[test]

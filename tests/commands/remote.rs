@@ -8,7 +8,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -18,7 +18,7 @@ fn test_remote_list_empty() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::remote::execute(None);
+    let result = ironvcs::commands::remote::execute(None);
     assert!(result.is_ok(), "Remote list on empty config should succeed");
 }
 
@@ -28,7 +28,7 @@ fn test_remote_add() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::remote::execute(Some(lit::RemoteCommands::Add {
+    let result = ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Add {
         name: "origin".to_string(),
         url: "file:///path/to/repo".to_string(),
     }));
@@ -41,20 +41,20 @@ fn test_remote_add_multiple() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    lit::commands::remote::execute(Some(lit::RemoteCommands::Add {
+    ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Add {
         name: "origin".to_string(),
         url: "file:///path/to/repo1".to_string(),
     }))
     .unwrap();
 
-    lit::commands::remote::execute(Some(lit::RemoteCommands::Add {
+    ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Add {
         name: "upstream".to_string(),
         url: "file:///path/to/repo2".to_string(),
     }))
     .unwrap();
 
     // List should show both
-    let result = lit::commands::remote::execute(None);
+    let result = ironvcs::commands::remote::execute(None);
     assert!(result.is_ok(), "Remote list should show multiple remotes");
 }
 
@@ -65,14 +65,14 @@ fn test_remote_remove() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Add a remote first
-    lit::commands::remote::execute(Some(lit::RemoteCommands::Add {
+    ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Add {
         name: "origin".to_string(),
         url: "file:///path/to/repo".to_string(),
     }))
     .unwrap();
 
     // Remove it
-    let result = lit::commands::remote::execute(Some(lit::RemoteCommands::Remove {
+    let result = ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Remove {
         name: "origin".to_string(),
     }));
     assert!(result.is_ok(), "Remote remove should succeed");
@@ -84,7 +84,7 @@ fn test_remote_remove_nonexistent() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::remote::execute(Some(lit::RemoteCommands::Remove {
+    let result = ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Remove {
         name: "nonexistent".to_string(),
     }));
     assert!(result.is_err(), "Remote remove nonexistent should fail");
@@ -97,14 +97,15 @@ fn test_remote_list_verbose() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Add a remote
-    lit::commands::remote::execute(Some(lit::RemoteCommands::Add {
+    ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Add {
         name: "origin".to_string(),
         url: "file:///path/to/repo".to_string(),
     }))
     .unwrap();
 
     // List with verbose
-    let result = lit::commands::remote::execute(Some(lit::RemoteCommands::List { verbose: true }));
+    let result =
+        ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::List { verbose: true }));
     assert!(result.is_ok(), "Remote list verbose should succeed");
 }
 
@@ -115,14 +116,15 @@ fn test_remote_list_non_verbose() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Add a remote
-    lit::commands::remote::execute(Some(lit::RemoteCommands::Add {
+    ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Add {
         name: "origin".to_string(),
         url: "file:///path/to/repo".to_string(),
     }))
     .unwrap();
 
     // List without verbose
-    let result = lit::commands::remote::execute(Some(lit::RemoteCommands::List { verbose: false }));
+    let result =
+        ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::List { verbose: false }));
     assert!(result.is_ok(), "Remote list should succeed");
 }
 
@@ -133,14 +135,14 @@ fn test_remote_config_persistence() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Add a remote
-    lit::commands::remote::execute(Some(lit::RemoteCommands::Add {
+    ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Add {
         name: "origin".to_string(),
         url: "file:///path/to/repo".to_string(),
     }))
     .unwrap();
 
     // Verify remotes file exists
-    let remotes_file = temp.path().join(".lit/remotes");
+    let remotes_file = temp.path().join(".ironvcs/remotes");
     assert!(remotes_file.exists(), "Remotes config file should exist");
 }
 
@@ -150,7 +152,7 @@ fn test_remote_with_network_share_url() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::remote::execute(Some(lit::RemoteCommands::Add {
+    let result = ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Add {
         name: "share".to_string(),
         url: "//server/share/repo".to_string(),
     }));

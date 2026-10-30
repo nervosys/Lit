@@ -1,4 +1,4 @@
-use lit::commands;
+use ironvcs::commands;
 use serde_json;
 
 // ─── Status ──────────────────────────────────────────────
@@ -73,7 +73,7 @@ fn stage_files(paths: Vec<String>) -> Result<serde_json::Value, String> {
 
 #[tauri::command]
 fn stash_save(message: Option<String>) -> Result<serde_json::Value, String> {
-    let cmd = lit::StashCommands::Push { message };
+    let cmd = ironvcs::StashCommands::Push { message };
     let resp = commands::stash::execute(Some(cmd)).map_err(|e| e.to_string())?;
     serde_json::to_value(&resp).map_err(|e| e.to_string())
 }
@@ -81,27 +81,27 @@ fn stash_save(message: Option<String>) -> Result<serde_json::Value, String> {
 #[tauri::command]
 fn stash_list() -> Result<serde_json::Value, String> {
     let resp =
-        commands::stash::execute(Some(lit::StashCommands::List)).map_err(|e| e.to_string())?;
+        commands::stash::execute(Some(ironvcs::StashCommands::List)).map_err(|e| e.to_string())?;
     serde_json::to_value(&resp).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn stash_pop() -> Result<serde_json::Value, String> {
     let resp =
-        commands::stash::execute(Some(lit::StashCommands::Pop)).map_err(|e| e.to_string())?;
+        commands::stash::execute(Some(ironvcs::StashCommands::Pop)).map_err(|e| e.to_string())?;
     serde_json::to_value(&resp).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn stash_apply(index: Option<usize>) -> Result<serde_json::Value, String> {
-    let resp = commands::stash::execute(Some(lit::StashCommands::Apply { index }))
+    let resp = commands::stash::execute(Some(ironvcs::StashCommands::Apply { index }))
         .map_err(|e| e.to_string())?;
     serde_json::to_value(&resp).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn stash_drop(index: Option<usize>) -> Result<serde_json::Value, String> {
-    let resp = commands::stash::execute(Some(lit::StashCommands::Drop { index }))
+    let resp = commands::stash::execute(Some(ironvcs::StashCommands::Drop { index }))
         .map_err(|e| e.to_string())?;
     serde_json::to_value(&resp).map_err(|e| e.to_string())
 }
@@ -188,5 +188,5 @@ pub fn run() {
             reword_commit,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Lit GUI");
+        .expect("error while running IronVCS GUI");
 }

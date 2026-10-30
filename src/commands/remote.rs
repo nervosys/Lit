@@ -17,7 +17,7 @@ struct RemoteConfig {
 
 impl RemoteConfig {
     fn load(repo_path: &std::path::Path) -> Result<Self, crate::errors::LitError> {
-        let config_path = repo_path.join(".lit").join("remotes");
+        let config_path = crate::core::layout::metadata_dir(repo_path).join("remotes");
 
         if !config_path.exists() {
             return Ok(RemoteConfig {
@@ -33,7 +33,7 @@ impl RemoteConfig {
     }
 
     fn save(&self, repo_path: &std::path::Path) -> Result<(), crate::errors::LitError> {
-        let config_path = repo_path.join(".lit").join("remotes");
+        let config_path = crate::core::layout::metadata_dir(repo_path).join("remotes");
 
         let content = serde_json::to_string_pretty(self)
             .map_err(|e| format!("Failed to serialize remotes config: {}", e))?;
@@ -64,7 +64,7 @@ pub fn execute_at(
             if AirgapConfig::is_airgap_mode() {
                 let validator = AirgapValidator::new()?;
                 validator.validate_transport(&url)?;
-            } else if url.starts_with("lit://") {
+            } else if crate::network::lit_protocol::is_lit_url(&url) {
                 let validator = NetworkValidator::new()?;
                 validator.validate_url(&url)?;
             }

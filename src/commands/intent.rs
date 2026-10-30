@@ -82,7 +82,7 @@ pub struct Intent {
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 fn intents_dir(repo_root: &Path) -> PathBuf {
-    repo_root.join(".lit").join("intents")
+    crate::core::layout::metadata_dir(repo_root).join("intents")
 }
 
 fn save_intent(repo_root: &Path, intent: &Intent) -> Result<(), LitError> {
@@ -146,7 +146,9 @@ fn scopes_overlap(a: &[String], b: &[String]) -> Vec<String> {
 
 /// Auto-acquire swarm leases for intent scope paths
 fn auto_acquire_leases(repo_root: &Path, agent: &str, scope: &[String]) {
-    let leases_dir = repo_root.join(".lit").join("swarm").join("leases");
+    let leases_dir = crate::core::layout::metadata_dir(repo_root)
+        .join("swarm")
+        .join("leases");
     let _ = fs::create_dir_all(&leases_dir);
     let now = chrono::Utc::now().timestamp();
     let duration = 3600i64; // 1 hour default
@@ -193,7 +195,9 @@ fn auto_acquire_leases(repo_root: &Path, agent: &str, scope: &[String]) {
 
 /// Release swarm leases held by an agent for given scope paths
 fn auto_release_leases(repo_root: &Path, agent: &str, scope: &[String]) {
-    let leases_dir = repo_root.join(".lit").join("swarm").join("leases");
+    let leases_dir = crate::core::layout::metadata_dir(repo_root)
+        .join("swarm")
+        .join("leases");
     if !leases_dir.exists() {
         return;
     }

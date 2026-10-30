@@ -9,7 +9,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -24,14 +24,14 @@ fn create_commit(repo_path: &std::path::Path, filename: &str, content: &str, mes
 
     let _cwd = super::test_helpers::CwdGuard::new(repo_path);
 
-    lit::commands::add::execute(vec![filename.to_string()]).unwrap();
-    lit::commands::commit::execute(message.to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec![filename.to_string()]).unwrap();
+    ironvcs::commands::commit::execute(message.to_string(), None).unwrap();
 }
 
 // Helper to clean up any stale transaction state
 fn cleanup_transaction(repo_path: &std::path::Path) {
-    let lock = repo_path.join(".lit/transaction.lock");
-    let state = repo_path.join(".lit/transaction.json");
+    let lock = repo_path.join(".ironvcs/transaction.lock");
+    let state = repo_path.join(".ironvcs/transaction.json");
     let _ = fs::remove_file(&lock);
     let _ = fs::remove_file(&state);
 }
@@ -44,7 +44,7 @@ fn test_transaction_begin() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::transaction::execute_begin();
+    let result = ironvcs::commands::transaction::execute_begin();
     assert!(result.is_ok(), "Transaction begin should succeed");
 
     let response = result.unwrap();
@@ -53,7 +53,7 @@ fn test_transaction_begin() {
 
     // Lock file should exist
     assert!(
-        temp.path().join(".lit/transaction.lock").exists(),
+        temp.path().join(".ironvcs/transaction.lock").exists(),
         "Transaction lock should exist"
     );
 
@@ -69,11 +69,11 @@ fn test_transaction_begin_commit_lifecycle() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Begin
-    let begin_result = lit::commands::transaction::execute_begin();
+    let begin_result = ironvcs::commands::transaction::execute_begin();
     assert!(begin_result.is_ok(), "Transaction begin should succeed");
 
     // Commit
-    let commit_result = lit::commands::transaction::execute_commit_tx();
+    let commit_result = ironvcs::commands::transaction::execute_commit_tx();
     assert!(commit_result.is_ok(), "Transaction commit should succeed");
 
     let response = commit_result.unwrap();
@@ -81,7 +81,7 @@ fn test_transaction_begin_commit_lifecycle() {
 
     // Lock file should be gone
     assert!(
-        !temp.path().join(".lit/transaction.lock").exists(),
+        !temp.path().join(".ironvcs/transaction.lock").exists(),
         "Transaction lock should be removed after commit"
     );
 }
@@ -95,11 +95,11 @@ fn test_transaction_begin_rollback_lifecycle() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Begin
-    let begin_result = lit::commands::transaction::execute_begin();
+    let begin_result = ironvcs::commands::transaction::execute_begin();
     assert!(begin_result.is_ok(), "Transaction begin should succeed");
 
     // Rollback
-    let rollback_result = lit::commands::transaction::execute_rollback();
+    let rollback_result = ironvcs::commands::transaction::execute_rollback();
     assert!(
         rollback_result.is_ok(),
         "Transaction rollback should succeed"
@@ -110,7 +110,7 @@ fn test_transaction_begin_rollback_lifecycle() {
 
     // Lock file should be gone
     assert!(
-        !temp.path().join(".lit/transaction.lock").exists(),
+        !temp.path().join(".ironvcs/transaction.lock").exists(),
         "Transaction lock should be removed after rollback"
     );
 }
@@ -124,11 +124,11 @@ fn test_transaction_double_begin_fails() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // First begin succeeds
-    let result1 = lit::commands::transaction::execute_begin();
+    let result1 = ironvcs::commands::transaction::execute_begin();
     assert!(result1.is_ok(), "First begin should succeed");
 
     // Second begin should fail (lock already exists)
-    let result2 = lit::commands::transaction::execute_begin();
+    let result2 = ironvcs::commands::transaction::execute_begin();
     assert!(
         result2.is_err(),
         "Second begin should fail due to existing lock"
@@ -146,7 +146,7 @@ fn test_transaction_commit_without_begin_fails() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Commit without begin should fail
-    let result = lit::commands::transaction::execute_commit_tx();
+    let result = ironvcs::commands::transaction::execute_commit_tx();
     assert!(result.is_err(), "Commit without begin should fail");
 }
 
@@ -159,6 +159,6 @@ fn test_transaction_rollback_without_begin_fails() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Rollback without begin should fail
-    let result = lit::commands::transaction::execute_rollback();
+    let result = ironvcs::commands::transaction::execute_rollback();
     assert!(result.is_err(), "Rollback without begin should fail");
 }

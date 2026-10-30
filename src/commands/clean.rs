@@ -36,7 +36,7 @@ pub fn execute(dry_run: bool) -> Result<CleanResponse, LitError> {
     let refs = list_refs(&repo_root, "heads").unwrap_or_default();
 
     // Load stack metadata to understand branch relationships
-    let stack_meta_path = repo_root.join(".lit").join("stack.json");
+    let stack_meta_path = crate::core::layout::metadata_dir(&repo_root).join("stack.json");
     let stack_bases: std::collections::HashMap<String, String> = if stack_meta_path.exists() {
         #[derive(Deserialize)]
         struct SM {

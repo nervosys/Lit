@@ -68,9 +68,9 @@ pub fn resolve_path(url: &str) -> Result<PathBuf, String> {
         .canonicalize()
         .map_err(|e| format!("Cannot resolve remote path '{}': {}", url, e))?;
 
-    if !canonical.join(".lit").exists() {
+    if !crate::core::layout::metadata_dir(&canonical).exists() {
         return Err(format!(
-            "'{}' does not appear to be a Lit repository",
+            "'{}' does not appear to be an IronVCS repository",
             canonical.display()
         ));
     }
@@ -148,7 +148,9 @@ pub fn collect_known_hashes(repo_path: &Path) -> HashSet<String> {
     }
 
     // Collect from remotes
-    let remotes_dir = repo_path.join(".lit").join("refs").join("remotes");
+    let remotes_dir = crate::core::layout::metadata_dir(repo_path)
+        .join("refs")
+        .join("remotes");
     if remotes_dir.exists() {
         if let Ok(entries) = fs::read_dir(&remotes_dir) {
             for entry in entries.flatten() {
@@ -214,7 +216,7 @@ pub fn is_fast_forward_push(
 
 /// Read HEAD from a remote repo (for clone)
 pub fn read_remote_head(remote_path: &Path) -> Result<String, String> {
-    let head_path = remote_path.join(".lit").join("HEAD");
+    let head_path = crate::core::layout::metadata_dir(remote_path).join("HEAD");
     if !head_path.exists() {
         return Err("Remote HEAD not found".to_string());
     }
@@ -261,8 +263,8 @@ impl RemoteRepo {
             TransportKind::Https => {
                 // Strip trailing slash
                 let base = url.trim_end_matches('/').to_string();
-                // Check for token in LIT_TOKEN env var
-                let token = std::env::var("LIT_TOKEN").ok();
+                // Check for token in IRONVCS_TOKEN env var
+                let token = std::env::var("IRONVCS_TOKEN").ok();
                 Ok(RemoteRepo::Http {
                     base_url: base,
                     token,

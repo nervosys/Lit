@@ -7,7 +7,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -16,7 +16,7 @@ fn test_swarm_register_agent() {
     let temp = init_test_repo();
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::swarm::execute_register("agent-001".to_string());
+    let result = ironvcs::commands::swarm::execute_register("agent-001".to_string());
     assert!(
         result.is_ok(),
         "Register agent should succeed: {:?}",
@@ -29,10 +29,10 @@ fn test_swarm_list_agents() {
     let temp = init_test_repo();
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    lit::commands::swarm::execute_register("agent-a".to_string()).unwrap();
-    lit::commands::swarm::execute_register("agent-b".to_string()).unwrap();
+    ironvcs::commands::swarm::execute_register("agent-a".to_string()).unwrap();
+    ironvcs::commands::swarm::execute_register("agent-b".to_string()).unwrap();
 
-    let result = lit::commands::swarm::execute_list();
+    let result = ironvcs::commands::swarm::execute_list();
     assert!(result.is_ok(), "List agents should succeed");
 }
 
@@ -41,9 +41,9 @@ fn test_swarm_lease_acquire_and_release() {
     let temp = init_test_repo();
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    lit::commands::swarm::execute_register("agent-x".to_string()).unwrap();
+    ironvcs::commands::swarm::execute_register("agent-x".to_string()).unwrap();
 
-    let result = lit::commands::swarm::execute_lease_acquire(
+    let result = ironvcs::commands::swarm::execute_lease_acquire(
         "agent-x".to_string(),
         "src/main.rs".to_string(),
         60,
@@ -54,7 +54,7 @@ fn test_swarm_lease_acquire_and_release() {
         result.err()
     );
 
-    let result = lit::commands::swarm::execute_lease_release(
+    let result = ironvcs::commands::swarm::execute_lease_release(
         "agent-x".to_string(),
         "src/main.rs".to_string(),
     );
@@ -70,17 +70,17 @@ fn test_swarm_lease_conflict() {
     let temp = init_test_repo();
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    lit::commands::swarm::execute_register("agent-1".to_string()).unwrap();
-    lit::commands::swarm::execute_register("agent-2".to_string()).unwrap();
+    ironvcs::commands::swarm::execute_register("agent-1".to_string()).unwrap();
+    ironvcs::commands::swarm::execute_register("agent-2".to_string()).unwrap();
 
-    lit::commands::swarm::execute_lease_acquire(
+    ironvcs::commands::swarm::execute_lease_acquire(
         "agent-1".to_string(),
         "shared.txt".to_string(),
         3600,
     )
     .unwrap();
 
-    let result = lit::commands::swarm::execute_lease_acquire(
+    let result = ironvcs::commands::swarm::execute_lease_acquire(
         "agent-2".to_string(),
         "shared.txt".to_string(),
         3600,
@@ -96,10 +96,14 @@ fn test_swarm_lease_list() {
     let temp = init_test_repo();
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    lit::commands::swarm::execute_register("agent-z".to_string()).unwrap();
-    lit::commands::swarm::execute_lease_acquire("agent-z".to_string(), "file1.rs".to_string(), 60)
-        .unwrap();
+    ironvcs::commands::swarm::execute_register("agent-z".to_string()).unwrap();
+    ironvcs::commands::swarm::execute_lease_acquire(
+        "agent-z".to_string(),
+        "file1.rs".to_string(),
+        60,
+    )
+    .unwrap();
 
-    let result = lit::commands::swarm::execute_lease_list();
+    let result = ironvcs::commands::swarm::execute_lease_list();
     assert!(result.is_ok(), "Lease list should succeed");
 }

@@ -9,7 +9,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -24,8 +24,8 @@ fn create_commit(repo_path: &std::path::Path, filename: &str, content: &str, mes
 
     let _cwd = super::test_helpers::CwdGuard::new(repo_path);
 
-    lit::commands::add::execute(vec![filename.to_string()]).unwrap();
-    lit::commands::commit::execute(message.to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec![filename.to_string()]).unwrap();
+    ironvcs::commands::commit::execute(message.to_string(), None).unwrap();
 }
 
 #[test]
@@ -34,7 +34,7 @@ fn test_log_empty_repository() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::log::execute(10, false);
+    let result = ironvcs::commands::log::execute(10, false);
     assert!(result.is_ok(), "Log on empty repository should succeed");
 }
 
@@ -46,7 +46,7 @@ fn test_log_single_commit() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::log::execute(10, false);
+    let result = ironvcs::commands::log::execute(10, false);
     assert!(result.is_ok(), "Log with single commit should succeed");
 }
 
@@ -60,7 +60,7 @@ fn test_log_multiple_commits() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::log::execute(10, false);
+    let result = ironvcs::commands::log::execute(10, false);
     assert!(result.is_ok(), "Log with multiple commits should succeed");
 }
 
@@ -78,7 +78,7 @@ fn test_log_with_count_limit() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Request only 3 commits
-    let result = lit::commands::log::execute(3, false);
+    let result = ironvcs::commands::log::execute(3, false);
     assert!(result.is_ok(), "Log with count limit should succeed");
 }
 
@@ -90,7 +90,7 @@ fn test_log_oneline_format() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::log::execute(10, true);
+    let result = ironvcs::commands::log::execute(10, true);
     assert!(result.is_ok(), "Log with oneline format should succeed");
 }
 
@@ -107,7 +107,7 @@ fn test_log_shows_most_recent_first() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::log::execute(10, false);
+    let result = ironvcs::commands::log::execute(10, false);
     assert!(result.is_ok(), "Log should show most recent commit first");
 }
 
@@ -120,7 +120,7 @@ fn test_log_with_multiline_message() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::log::execute(10, false);
+    let result = ironvcs::commands::log::execute(10, false);
     assert!(result.is_ok(), "Log with multiline message should succeed");
 }
 
@@ -132,7 +132,7 @@ fn test_log_displays_author() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::log::execute(10, false);
+    let result = ironvcs::commands::log::execute(10, false);
     assert!(result.is_ok(), "Log should display author information");
 }
 
@@ -144,7 +144,7 @@ fn test_log_displays_date() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::log::execute(10, false);
+    let result = ironvcs::commands::log::execute(10, false);
     assert!(result.is_ok(), "Log should display date information");
 }
 
@@ -158,7 +158,7 @@ fn test_log_oneline_with_multiple_commits() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::log::execute(10, true);
+    let result = ironvcs::commands::log::execute(10, true);
     assert!(
         result.is_ok(),
         "Log oneline with multiple commits should succeed"

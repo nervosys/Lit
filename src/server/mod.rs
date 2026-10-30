@@ -6,7 +6,7 @@
 //! named accounts, roles, sessions that expire, TLS, a system use notification,
 //! and an audit record for every decision.
 //!
-//! The control mapping, including the requirements Lit does *not* satisfy on
+//! The control mapping, including the requirements IronVCS does *not* satisfy on
 //! its own, is in `docs/NIST_800-171.md`. Deployment guidance is in
 //! `docs/SELF_HOSTING.md`.
 //!
@@ -32,10 +32,9 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use tiny_http::Method;
 
-/// Where server state lives, under the user's Lit directory.
+/// Where server state lives, under the user's IronVCS directory.
 pub fn default_server_dir() -> Result<PathBuf, String> {
-    let home = dirs::home_dir().ok_or("Could not determine home directory")?;
-    Ok(home.join(".lit").join("server"))
+    Ok(crate::core::layout::user_dir()?.join("server"))
 }
 
 /// Everything the operator can configure about a hosted server.
@@ -138,6 +137,40 @@ pub fn required_role(method: &Method, path: &str) -> Role {
         {
             Role::Reader
         }
+
+        // The transport routes a clone or a fetch uses: all reads.
+        //
+        // These were absent from this table, so they fell to the fail-closed
+        // `_ => Admin` arm below and only an admin could clone. That is the
+        // table's doc comment working as designed -- a route added without
+        // considering its authorization is unreachable rather than public --
+        // but the consequence was that any automated cloner had to hold an
+        // admin credential for every server it touched, which is a far larger
+        // grant than the operation needs and the kind of over-provisioning
+        // that ends up in a config file on every node.
+        //
+        // Reader is the right level because it grants nothing new: a Reader
+        // can already retrieve object content through `/log`, `/show/` and
+        // `/diff`. Refusing the same bytes over the transport while serving
+        // them over the read API is not a boundary, only an inconvenience.
+        (Method::Get, "/api/v1/transport/refs")
+        | (Method::Get, "/api/v1/transport/head")
+        | (Method::Post, "/api/v1/transport/negotiate") => Role::Reader,
+        (Method::Get, p)
+            if p.starts_with("/api/v1/transport/refs/heads/")
+                || p.starts_with("/api/v1/transport/objects/") =>
+        {
+            Role::Reader
+        }
+
+        // The transport routes a push uses: these write history.
+        //
+        // Uploading an object is Contributor, matching `/api/v1/commit` --
+        // both add to the object store. Moving a branch is Maintainer,
+        // matching `/api/v1/branch`, because it decides what a ref points at
+        // and so can discard commits.
+        (Method::Post, "/api/v1/transport/objects") => Role::Contributor,
+        (Method::Put, p) if p.starts_with("/api/v1/transport/refs/heads/") => Role::Maintainer,
 
         // Adding to history.
         (Method::Post, "/api/v1/add")
@@ -250,6 +283,78 @@ impl ServerContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A clone reads. It must not need an admin credential.
+    ///
+    /// These routes were missing from the table and fell to the fail-closed
+    /// admin default, so every automated cloner needed an admin password for
+    /// every server. Pinned here per route rather than as one assertion,
+    /// because the failure mode was one route being forgotten.
+    #[test]
+    fn a_clone_needs_only_reader() {
+        for path in [
+            "/api/v1/transport/refs",
+            "/api/v1/transport/head",
+            "/api/v1/transport/refs/heads/main",
+            "/api/v1/transport/objects/abc123",
+            "/api/v1/transport/objects/abc123/exists",
+        ] {
+            assert_eq!(
+                required_role(&Method::Get, path),
+                Role::Reader,
+                "GET {} should be readable by a Reader",
+                path
+            );
+        }
+        assert_eq!(
+            required_role(&Method::Post, "/api/v1/transport/negotiate"),
+            Role::Reader,
+            "negotiate only compares hashes"
+        );
+    }
+
+    /// Writing over the transport is not a read, and the two write routes are
+    /// not the same level: uploading an object adds to the store, while moving
+    /// a branch decides what a ref points at and can discard commits.
+    #[test]
+    fn pushing_over_the_transport_is_not_a_reader_operation() {
+        assert_eq!(
+            required_role(&Method::Post, "/api/v1/transport/objects"),
+            Role::Contributor
+        );
+        assert_eq!(
+            required_role(&Method::Put, "/api/v1/transport/refs/heads/main"),
+            Role::Maintainer
+        );
+    }
+
+    /// The fail-closed default has to stay. Widening the transport routes must
+    /// not have widened anything else, and an unknown route must still be
+    /// admin-only rather than falling through to a permissive arm.
+    #[test]
+    fn unlisted_routes_still_fail_closed() {
+        assert_eq!(
+            required_role(&Method::Get, "/api/v1/transport"),
+            Role::Admin
+        );
+        assert_eq!(
+            required_role(&Method::Delete, "/api/v1/transport/refs/heads/main"),
+            Role::Admin
+        );
+        assert_eq!(
+            required_role(&Method::Get, "/api/v1/something-new"),
+            Role::Admin
+        );
+        assert_eq!(
+            required_role(&Method::Post, "/api/v1/transport/refs"),
+            Role::Admin
+        );
+        // A path that merely mentions transport is not a transport route.
+        assert_eq!(
+            required_role(&Method::Get, "/api/v1/admin/transport/refs"),
+            Role::Admin
+        );
+    }
 
     #[test]
     fn read_routes_require_only_reader() {

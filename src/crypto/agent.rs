@@ -22,7 +22,7 @@
 //! as me" is inside the trust boundary.
 //!
 //! Against that same-user attacker the agent is therefore no stronger than
-//! `LIT_PASSPHRASE`. It is better in two narrower ways: the secret is not in an
+//! `IRONVCS_PASSPHRASE`. It is better in two narrower ways: the secret is not in an
 //! environment block, where it is visible in process listings and inherited by
 //! every child; and it expires, where an exported variable lasts as long as the
 //! shell.
@@ -181,8 +181,7 @@ pub struct Endpoint {
 }
 
 pub fn endpoint_path() -> Result<PathBuf, String> {
-    let home = dirs::home_dir().ok_or("Could not determine home directory")?;
-    Ok(home.join(".lit").join("agent.json"))
+    Ok(crate::core::layout::user_dir()?.join("agent.json"))
 }
 
 impl Endpoint {

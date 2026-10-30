@@ -1,4 +1,4 @@
-# lit - Quantum-Resistant Version Control
+# IronVCS - Quantum-Resistant Version Control
 
 ## Quick Start Guide
 
@@ -30,80 +30,80 @@
 mkdir my-project
 cd my-project
 
-# Initialize lit repository
-lit init
+# Initialize ironvcs repository
+ironvcs init
 ```
 
 #### Make Changes and Commit
 
 ```bash
 # Create or modify files
-echo "Hello, Lit!" > README.txt
+echo "Hello, IronVCS!" > README.txt
 
 # Stage files
-lit add README.txt
+ironvcs add README.txt
 # Or stage all changes
-lit add .
+ironvcs add .
 
 # Commit changes
-lit commit -m "Initial commit"
+ironvcs commit -m "Initial commit"
 
 # View status
-lit status
+ironvcs status
 
 # View history
-lit log
+ironvcs log
 ```
 
 #### Working with Branches
 
 ```bash
 # Create a new branch
-lit branch feature-x
+ironvcs branch feature-x
 
 # Switch to branch
-lit checkout feature-x
+ironvcs checkout feature-x
 
 # Or create and switch in one command
-lit checkout -b feature-y
+ironvcs checkout -b feature-y
 
 # List branches
-lit branch
+ironvcs branch
 
 # Delete a branch
-lit branch -d feature-x
+ironvcs branch -d feature-x
 ```
 
 #### Remote Operations (Intranet Only)
 
 ```bash
 # Add an intranet remote
-lit remote add origin lit://192.168.1.100/repo.lit
+ironvcs remote add origin ironvcs://192.168.1.100/repo.lit
 
 # List remotes
-lit remote -v
+ironvcs remote -v
 
 # Push to remote (when server is available)
-lit push origin main
+ironvcs push origin main
 
 # Pull from remote (when server is available)
-lit pull origin main
+ironvcs pull origin main
 ```
 
 ## Security Features
 
 ### Encryption Workflow
 
-lit provides military-grade AES-256-GCM encryption for all repository data:
+IronVCS provides military-grade AES-256-GCM encryption for all repository data:
 
 ```bash
 # 1. Initialize repository
 mkdir secure-project
 cd secure-project
-lit init
+ironvcs init
 
 # 2. Enable encryption
-cat > .lit/encryption.toml << EOF
+cat > .ironvcs/encryption.toml << EOF
 enabled = true
 fips_mode = true
 cache_timeout_secs = 300
@@ -111,27 +111,27 @@ EOF
 
 # 3. First encrypted commit (will prompt for passphrase)
 echo "Classified data" > secret.txt
-lit add secret.txt
-lit commit -m "First encrypted commit"
+ironvcs add secret.txt
+ironvcs commit -m "First encrypted commit"
 # Enter passphrase: ********
 # (creates this repository's own key file under ~/.lit/keys/ with a random salt)
 
 # 4. Subsequent operations (within 5-minute cache window)
 echo "More data" > secret2.txt
-lit add secret2.txt
-lit commit -m "Second commit"
+ironvcs add secret2.txt
+ironvcs commit -m "Second commit"
 # ✓ Using cached passphrase (no prompt)
 
 # 5. After cache timeout
-lit status
+ironvcs status
 # Enter passphrase: ******** (prompted again)
 
 # 6. View encrypted files (all data encrypted on disk)
-cat .lit/objects/*/ab* 
+cat .ironvcs/objects/*/ab* 
 # �����binary encrypted data�����
 
 # 7. Rotate passphrase when needed
-lit rotate-key
+ironvcs rotate-key
 # Enter current passphrase: ********
 # Enter new passphrase: ********
 # Confirm new passphrase: ********
@@ -147,7 +147,7 @@ lit rotate-key
 **Passphrase Management**:
 - **Strong Passphrase**: Minimum 16 characters recommended
 - **Caching**: Default 5 minutes, configurable in `encryption.toml`
-- **Rotation**: Use `lit rotate-key` every 90 days for compliance
+- **Rotation**: Use `ironvcs rotate-key` every 90 days for compliance
 - **Storage**: Passphrase NEVER stored on disk, only salt in key file
 
 **FIPS 140-3 Compliance**:
@@ -158,10 +158,10 @@ lit rotate-key
 
 ### Network Restrictions
 
-lit enforces strict network access controls:
+IronVCS enforces strict network access controls:
 
 1. **IP Whitelisting**: Only configured intranet IP ranges are allowed
-2. **Protocol Enforcement**: Only the `lit://` protocol is permitted
+2. **Protocol Enforcement**: Only the `ironvcs://` (or legacy `lit://`) protocol is permitted
 3. **Audit Logging**: All network access attempts are logged
 
 ### Configuration
@@ -196,7 +196,7 @@ tail -f ~/.lit/audit.log
 ### Storage Structure
 
 ```
-.lit/
+.ironvcs/
 ├── HEAD                    # Current branch reference
 ├── config                  # Repository configuration
 ├── description            # Repository description
@@ -227,10 +227,10 @@ All objects are:
 
 ## Differences from Git
 
-| Feature   | Git                     | lit                |
+| Feature   | Git                     | IronVCS            |
 | --------- | ----------------------- | ------------------ |
 | Network   | Internet + Intranet     | Intranet only      |
-| Protocols | git://, http://, ssh:// | lit:// only        |
+| Protocols | git://, http://, ssh:// | ironvcs:// only        |
 | Security  | Standard                | Enforced whitelist |
 | Audit     | Optional                | Built-in           |
 | Features  | Full VCS                | Full VCS + agentic |
@@ -239,7 +239,7 @@ All objects are:
 
 ### "Not in a lit repository"
 
-Make sure you're in a directory initialized with `lit init`.
+Make sure you're in a directory initialized with `ironvcs init`.
 
 ### "Host not in allowed list"
 
@@ -252,7 +252,7 @@ Add the appropriate CIDR range to `~/.litconfig` under `[network] allowed_networ
 ### Check Configuration
 
 ```bash
-lit config show
+ironvcs config show
 ```
 
 ## Advanced Usage
@@ -261,26 +261,26 @@ lit config show
 
 ```bash
 # Show a commit
-lit show <commit-hash>
+ironvcs show <commit-hash>
 
 # Show a commit by branch
-lit show main
+ironvcs show main
 
 # View detailed log
-lit log --count 20
+ironvcs log --count 20
 ```
 
 ### Repository Information
 
 ```bash
 # Current status
-lit status
+ironvcs status
 
 # Branch list
-lit branch --all
+ironvcs branch --all
 
 # Remote list
-lit remote -v
+ironvcs remote -v
 ```
 
 ## Best Practices
@@ -297,117 +297,117 @@ lit remote -v
 
 ```bash
 # Create a lightweight tag
-lit tag v1.0
+ironvcs tag v1.0
 
 # Create an annotated tag with message
-lit tag v2.0 -a -m "Release v2.0"
+ironvcs tag v2.0 -a -m "Release v2.0"
 
 # Create a signed tag (post-quantum ML-DSA-87)
-lit tag v3.0 -a -s -m "Signed release"
+ironvcs tag v3.0 -a -s -m "Signed release"
 
 # List tags
-lit tag --list
+ironvcs tag --list
 
 # Delete a tag
-lit tag -d v1.0
+ironvcs tag -d v1.0
 
 # Verify a signed tag
-lit tag --verify v3.0
+ironvcs tag --verify v3.0
 ```
 
 ### Stash
 
 ```bash
 # Stash current changes
-lit stash push -m "WIP: feature work"
+ironvcs stash push -m "WIP: feature work"
 
 # List stash entries
-lit stash list
+ironvcs stash list
 
 # Apply most recent stash
-lit stash pop
+ironvcs stash pop
 
 # Apply specific stash without removing
-lit stash apply --index 0
+ironvcs stash apply --index 0
 
 # Drop a stash entry
-lit stash drop --index 0
+ironvcs stash drop --index 0
 ```
 
 ### Snapshots
 
 ```bash
 # One-command stage-all-and-commit
-lit snapshot -m "Quick checkpoint"
+ironvcs snapshot -m "Quick checkpoint"
 
 # Snapshot with author
-lit snapshot -m "Checkpoint" --author "Alice"
+ironvcs snapshot -m "Checkpoint" --author "Alice"
 
 # Snapshot with metadata
-lit snapshot -m "Build 42" --metadata '{"ticket":"PROJ-123"}'
+ironvcs snapshot -m "Build 42" --metadata '{"ticket":"PROJ-123"}'
 ```
 
 ### Search
 
 ```bash
 # Search file contents
-lit search "TODO"
+ironvcs search "TODO"
 
 # Search commit messages
-lit search --messages "fix bug"
+ironvcs search --messages "fix bug"
 
 # Limit results
-lit search "pattern" --max-results 5
+ironvcs search "pattern" --max-results 5
 ```
 
 ### Diff
 
 ```bash
 # Show changes between working tree and index
-lit diff
+ironvcs diff
 
 # Word-level diff for prose/documentation
-lit diff --word-diff
+ironvcs diff --word-diff
 ```
 
 ### Transactions
 
 ```bash
 # Begin a transaction (WAL-based)
-lit tx begin
+ironvcs tx begin
 
 # Perform operations...
-lit add .
-lit commit -m "Atomic update"
+ironvcs add .
+ironvcs commit -m "Atomic update"
 
 # Commit the transaction
-lit tx commit
+ironvcs tx commit
 
 # Or rollback on failure
-lit tx rollback
+ironvcs tx rollback
 ```
 
 ### Batch Operations
 
 ```bash
 # Execute batch operations via JSONL stdin
-echo '{"command":"status","args":{}}' | lit batch
+echo '{"command":"status","args":{}}' | ironvcs batch
 
 # Dry run mode
-echo '{"command":"status","args":{}}' | lit batch --dry-run
+echo '{"command":"status","args":{}}' | ironvcs batch --dry-run
 
 # Atomic mode (stop on first failure)
-echo '{"command":"add","args":{"files":["a.txt"]}}' | lit batch --atomic
+echo '{"command":"add","args":{"files":["a.txt"]}}' | ironvcs batch --atomic
 ```
 
 ### Output Formats
 
 ```bash
 # JSON output for scripting
-lit status --output json
+ironvcs status --output json
 
 # Human-readable output (default)
-lit log --output human
+ironvcs log --output human
 ```
 
 ## License

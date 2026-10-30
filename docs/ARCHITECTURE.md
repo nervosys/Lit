@@ -1,14 +1,14 @@
-# lit Architecture Documentation
+# IronVCS Architecture Documentation
 
 ## Overview
 
-Lit is an agentic-first distributed version control system written in Rust, designed for AI agents first and humans second, with post-quantum cryptographic security for high-security environments. It implements core Git principles while enforcing strict network restrictions.
+IronVCS is an agentic-first distributed version control system written in Rust, designed for AI agents first and humans second, with post-quantum cryptographic security for high-security environments. It implements core Git principles while enforcing strict network restrictions.
 
 ## System Architecture
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                         lit CLI                             │
+│                         ironvcs CLI                             │
 │                      (main.rs)                              │
 └─────────────────────────────────────────────────────────────┘
                             │
@@ -125,7 +125,7 @@ Handles persistent object storage:
 
 - **Directory Structure**:
   ```
-  .lit/objects/
+  .ironvcs/objects/
   ├── ab/
   │   └── cdef123456...  (compressed object)
   └── ...
@@ -183,7 +183,7 @@ Enforces intranet-only access:
 
 - **NetworkValidator**:
   - URL validation
-  - Protocol enforcement (lit:// only)
+  - Protocol enforcement (ironvcs:// or legacy lit://)
   - IP address checking
   - CIDR range matching
   - Audit logging
@@ -200,7 +200,7 @@ Each command is a separate module:
 
 #### Local Operations
 - **init**: Initialize repository
-  - Create `.lit` directory structure
+  - Create `.ironvcs` directory structure
   - Set up initial HEAD reference
   - Create empty index
 
@@ -264,8 +264,8 @@ Each command is a separate module:
 - **watch**: Filesystem monitoring with auto-commit
 
 #### Interop & Maintenance
-- **import-git**: Convert Git repositories to Lit
-- **export-git**: Convert Lit repositories to Git
+- **import-git**: Convert Git repositories to IronVCS
+- **export-git**: Convert IronVCS repositories to Git
 - **gc**: Garbage collection and pack file optimization
 - **lfs**: Large file storage with pointer files
 - **rotate-key**: Encryption key rotation
@@ -293,11 +293,11 @@ Each command is a separate module:
 ```
 Working Directory
       │
-      │ lit add
+      │ ironvcs add
       ▼
    Index (staging area)
       │
-      │ lit commit
+      │ ironvcs commit
       ▼
   Blob Objects ──┐
                  │
@@ -339,7 +339,7 @@ Working Directory
 
 ```
 my-project/
-├── .lit/
+├── .ironvcs/
 │   ├── HEAD                    # Current branch or commit
 │   ├── config                  # Repository configuration
 │   ├── description             # Repository description
@@ -372,7 +372,7 @@ my-project/
 
 1. **Serialization**: Objects are serialized to JSON
 2. **Compression**: Compressed with zlib
-3. **Storage**: Written to `.lit/objects/XX/YYYYYY...`
+3. **Storage**: Written to `.ironvcs/objects/XX/YYYYYY...`
 - XX = first 4 characters of hash
    - YYYYYY... = remaining characters
 
@@ -396,7 +396,7 @@ my-project/
 ### Network Access Control
 
 1. **Protocol Validation**
-   - Only `lit://` protocol allowed
+   - Only `ironvcs://` (or legacy `lit://`) protocol allowed
    - Reject `http://`, `https://`, `git://`, etc.
 
 2. **IP Validation**
@@ -423,7 +423,7 @@ Network Request
       │
       ▼
  Check Protocol ─── reject ──> Error
-      │ (lit:// only)
+      │ (ironvcs:// or legacy lit://)
       ▼
  Extract Host
       │
@@ -456,7 +456,7 @@ Network Request
 - **Performance**: Acceptable signature generation and verification times
 
 #### Post-Quantum vs Classical
-| Feature       | Classical (Git)    | Lit (Post-Quantum)  |
+| Feature       | Classical (Git)    | IronVCS (Post-Quantum)  |
 | ------------- | ------------------ | ------------------- |
 | Hash Function | SHA-1 (broken)     | SHA3-512 + BLAKE3   |
 | Hash Length   | 40 hex chars       | 192 hex chars       |
@@ -482,7 +482,7 @@ Network Request
 - Fast decompression
 - Standard library support
 
-### Why Custom Protocol (lit://)?
+### Why Custom Protocol (ironvcs://)?
 - Clear distinction from Git protocols
 - Easy to validate and restrict
 - Signals intranet-only intent
@@ -492,7 +492,7 @@ Network Request
 Some Git features are simplified or use different approaches:
 - Merge uses structured JSON conflict representation (not markers)
 - Pack files use a simpler format than Git
-- No Git hooks (use `lit watch` or `lit batch` instead)
+- No Git hooks (use `ironvcs watch` or `ironvcs batch` instead)
 - No worktrees or partial clones
 
 ## Extension Points
@@ -500,7 +500,7 @@ Some Git features are simplified or use different approaches:
 ### Future Enhancements
 
 1. **Server Implementation**
-   - lit protocol server
+   - IronVCS protocol server
    - Authentication/authorization
    - Repository hosting
    - Push/pull operations
@@ -583,14 +583,14 @@ Some Git features are simplified or use different approaches:
 
 ## Comparison with Git
 
-| Feature           | Git                | lit                                   |
+| Feature           | Git                | IronVCS                               |
 | ----------------- | ------------------ | ------------------------------------- |
 | Hash Algorithm    | SHA-1 (broken)     | SHA3-512 + BLAKE3 (quantum-resistant) |
 | Hash Length       | 40 hex chars       | 192 hex chars                         |
 | Object Storage    | Pack files + loose | Loose objects only                    |
 | Signatures        | GPG (RSA/ECC)      | ML-DSA (Dilithium5) optional          |
 | Quantum Resistant | ❌ No               | ✅ Yes (NIST standards)                |
-| Network Protocols | Many               | lit:// only                           |
+| Network Protocols | Many               | ironvcs:// or legacy lit:// only                |
 | Network Scope     | Internet           | Intranet only                         |
 | Merge             | Advanced           | 3-way merge with conflict resolution  |
 | Complexity        | High               | Simplified                            |

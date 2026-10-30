@@ -36,7 +36,7 @@ impl Format {
                 _ => Format::Json,
             };
         }
-        match std::env::var("LIT_OUTPUT").as_deref() {
+        match std::env::var("IRONVCS_OUTPUT").as_deref() {
             Ok("human") | Ok("text") => Format::Human,
             Ok("msgpack") => Format::MsgPack,
             Ok("json-pretty") | Ok("pretty") => Format::JsonPretty,

@@ -105,14 +105,17 @@ pub struct LfsConfig {
 
 impl LitConfig {
     /// Load configuration with full hierarchy:
-    /// repo-local .lit/config.toml > user ~/.litconfig.toml > defaults
+    /// repo-local `<metadata dir>/config.toml` > user
+    /// `~/.ironvcsconfig.toml` (or `~/.litconfig.toml`) > defaults
     pub fn load(repo_path: Option<&Path>) -> Self {
         let mut config = LitConfig::default();
 
         // Layer 1: User global config
         if let Some(home) = dirs::home_dir() {
-            let global_path = home.join(".litconfig.toml");
-            if let Ok(content) = std::fs::read_to_string(&global_path) {
+            if let Some(content) =
+                crate::core::layout::first_existing(&home, &crate::core::layout::USER_CONFIG_FILES)
+                    .and_then(|path| std::fs::read_to_string(path).ok())
+            {
                 if let Ok(global) = toml::from_str::<LitConfig>(&content) {
                     config = config.merge_with(global);
                 }
@@ -121,7 +124,7 @@ impl LitConfig {
 
         // Layer 2: Repo-local config (overrides global)
         if let Some(repo) = repo_path {
-            let local_path = repo.join(".lit").join("config.toml");
+            let local_path = crate::core::layout::metadata_dir(repo).join("config.toml");
             if let Ok(content) = std::fs::read_to_string(&local_path) {
                 if let Ok(local) = toml::from_str::<LitConfig>(&content) {
                     config = config.merge_with(local);
@@ -130,16 +133,16 @@ impl LitConfig {
         }
 
         // Layer 3: Environment variables (override everything)
-        if let Ok(v) = std::env::var("LIT_DEFAULT_BRANCH") {
+        if let Ok(v) = std::env::var("IRONVCS_DEFAULT_BRANCH") {
             config.core.default_branch = v;
         }
-        if let Ok(v) = std::env::var("LIT_OUTPUT") {
+        if let Ok(v) = std::env::var("IRONVCS_OUTPUT") {
             config.core.default_output = v;
         }
-        if let Ok(v) = std::env::var("LIT_FIPS_MODE") {
+        if let Ok(v) = std::env::var("IRONVCS_FIPS_MODE") {
             config.security.fips_mode = v == "true" || v == "1";
         }
-        if let Ok(v) = std::env::var("LIT_PARALLEL") {
+        if let Ok(v) = std::env::var("IRONVCS_PARALLEL") {
             config.performance.parallel_io = v != "false" && v != "0";
         }
 
@@ -148,7 +151,7 @@ impl LitConfig {
 
     /// Save repo-local configuration
     pub fn save_local(&self, repo_path: &Path) -> Result<(), String> {
-        let config_path = repo_path.join(".lit").join("config.toml");
+        let config_path = crate::core::layout::metadata_dir(repo_path).join("config.toml");
         let content = toml::to_string_pretty(self)
             .map_err(|e| format!("Failed to serialize config: {}", e))?;
         std::fs::write(&config_path, content).map_err(|e| format!("Failed to write config: {}", e))

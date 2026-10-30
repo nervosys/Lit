@@ -182,11 +182,18 @@ pub fn execute(source: String) -> Result<ImportGitResponse, crate::errors::LitEr
         }
     }
 
-    // Copy .gitignore as .litignore if present
+    // Copy .gitignore across as the ignore file, under the current name.
+    // An existing ignore file under either name counts as already there, so a
+    // re-import does not overwrite one the user has edited.
     let gitignore = source_path.join(".gitignore");
-    let litignore = repo_root.join(".litignore");
-    if gitignore.exists() && !litignore.exists() {
-        let _ = fs::copy(&gitignore, &litignore);
+    if gitignore.exists()
+        && crate::core::layout::first_existing(&repo_root, &crate::core::layout::IGNORE_FILES)
+            .is_none()
+    {
+        let _ = fs::copy(
+            &gitignore,
+            repo_root.join(crate::core::layout::IGNORE_FILES[0]),
+        );
     }
 
     Ok(ImportGitResponse {

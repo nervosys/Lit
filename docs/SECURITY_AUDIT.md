@@ -1,4 +1,4 @@
-# Lit VCS — DoD Security Audit Report
+# IronVCS VCS — DoD Security Audit Report
 
 **Version:** 1.0.0  
 **Date:** 2026-04-01  
@@ -11,7 +11,7 @@
 
 ## Executive Summary
 
-Lit VCS v1.0.0 demonstrates a **strong security posture** for a v1 release. The codebase uses FIPS-approved cryptographic algorithms, constant-time comparisons for authentication, proper memory zeroization for secrets, and defense-in-depth features (airgap mode, LAN-only network validation, sandboxed execution). **No CRITICAL or HIGH severity findings** were identified. The audit identified **5 MEDIUM**, **4 LOW**, and **5 INFORMATIONAL** findings. **All findings have been remediated** (12 fixed, 2 accepted risk with documented justification).
+IronVCS VCS v1.0.0 demonstrates a **strong security posture** for a v1 release. The codebase uses FIPS-approved cryptographic algorithms, constant-time comparisons for authentication, proper memory zeroization for secrets, and defense-in-depth features (airgap mode, LAN-only network validation, sandboxed execution). **No CRITICAL or HIGH severity findings** were identified. The audit identified **5 MEDIUM**, **4 LOW**, and **5 INFORMATIONAL** findings. **All findings have been remediated** (12 fixed, 2 accepted risk with documented justification).
 
 | Severity | Count |
 | -------- | ----- |
@@ -96,7 +96,7 @@ Lit VCS v1.0.0 demonstrates a **strong security posture** for a v1 release. The 
 - **Severity:** LOW
 - **CVE Class:** CWE-22 (Path Traversal)
 - **Location:** `src/commands/serve.rs:381` — `/api/v1/show/{ref}`
-- **Description:** The `show` endpoint extracts object refs directly from the URL path (`&p["/api/v1/show/".len()..]`) and passes them to `commands::show::execute()`. Similarly, `/api/v1/transport/refs/heads/{branch}` and `/api/v1/transport/objects/{hash}` extract path components without validation. These are bounded by Lit's internal object resolution (hex hash or ref name lookup), which limits exploitation scope, but defense-in-depth dictates input validation at the API boundary.
+- **Description:** The `show` endpoint extracts object refs directly from the URL path (`&p["/api/v1/show/".len()..]`) and passes them to `commands::show::execute()`. Similarly, `/api/v1/transport/refs/heads/{branch}` and `/api/v1/transport/objects/{hash}` extract path components without validation. These are bounded by IronVCS's internal object resolution (hex hash or ref name lookup), which limits exploitation scope, but defense-in-depth dictates input validation at the API boundary.
 - **Remediation:** Validate refs match `^[a-zA-Z0-9/_.-]+$` and hashes match `^[0-9a-f]{64,128}$` before dispatching.
 
 ### Batch Command Execution
@@ -412,7 +412,7 @@ cargo build --release: OK
   `pqcrypto-internals` (and its C build script) out with it.
 - **ring 0.16.20, new to this list rather than newly present:** `tiny_http`'s
   `ssl-rustls` feature pins `rustls` 0.20, which pins this. It is now the only
-  C in anything cryptographic Lit links, and the only cryptography the 2.0.0
+  C in anything cryptographic IronVCS links, and the only cryptography the 2.0.0
   migration did not move, because `rustls` 0.20 predates the `CryptoProvider`
   interface an IronCrypto provider plugs into. Tracked in `docs/HANDOFF.md`
   §-1; the remedy is to replace the server's TLS termination, not to swap a

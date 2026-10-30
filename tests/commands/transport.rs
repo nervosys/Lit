@@ -2,7 +2,7 @@
 
 #[test]
 fn test_https_url_rejected_by_resolve() {
-    let result = lit::network::transport::resolve_url("https://github.com/example/repo.git");
+    let result = ironvcs::network::transport::resolve_url("https://github.com/example/repo.git");
     assert!(result.is_err());
     let err = result.unwrap_err();
     assert!(
@@ -14,7 +14,7 @@ fn test_https_url_rejected_by_resolve() {
 
 #[test]
 fn test_ssh_url_rejected_by_resolve() {
-    let result = lit::network::transport::resolve_url("ssh://git@github.com/example/repo.git");
+    let result = ironvcs::network::transport::resolve_url("ssh://git@github.com/example/repo.git");
     assert!(result.is_err());
     let err = result.unwrap_err();
     assert!(
@@ -26,7 +26,7 @@ fn test_ssh_url_rejected_by_resolve() {
 
 #[test]
 fn test_lit_protocol_url_rejected_by_resolve() {
-    let result = lit::network::transport::resolve_url("lit://example.com/repo");
+    let result = ironvcs::network::transport::resolve_url("lit://example.com/repo");
     assert!(result.is_err());
     let err = result.unwrap_err();
     assert!(
@@ -38,7 +38,7 @@ fn test_lit_protocol_url_rejected_by_resolve() {
 
 #[test]
 fn test_transport_detection() {
-    use lit::network::transport::{detect_transport, TransportKind};
+    use ironvcs::network::transport::{detect_transport, TransportKind};
 
     assert_eq!(
         detect_transport("https://github.com/repo"),

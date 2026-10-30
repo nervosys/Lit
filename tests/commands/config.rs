@@ -8,7 +8,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -18,7 +18,7 @@ fn test_config_show() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::config::execute(Some(lit::ConfigCommands::Show));
+    let result = ironvcs::commands::config::execute(Some(ironvcs::ConfigCommands::Show));
     assert!(result.is_ok(), "Config show should succeed");
 }
 
@@ -29,7 +29,7 @@ fn test_config_show_no_command() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Calling with None should default to show
-    let result = lit::commands::config::execute(None);
+    let result = ironvcs::commands::config::execute(None);
     assert!(
         result.is_ok(),
         "Config with no command should default to show"
@@ -42,7 +42,7 @@ fn test_config_get_airgap_enabled() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::config::execute(Some(lit::ConfigCommands::Get {
+    let result = ironvcs::commands::config::execute(Some(ironvcs::ConfigCommands::Get {
         key: "airgap.enabled".to_string(),
     }));
     assert!(result.is_ok(), "Config get airgap.enabled should succeed");
@@ -54,7 +54,7 @@ fn test_config_get_airgap_strict_mode() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::config::execute(Some(lit::ConfigCommands::Get {
+    let result = ironvcs::commands::config::execute(Some(ironvcs::ConfigCommands::Get {
         key: "airgap.strict_mode".to_string(),
     }));
     assert!(
@@ -69,7 +69,7 @@ fn test_config_get_unknown_key() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::config::execute(Some(lit::ConfigCommands::Get {
+    let result = ironvcs::commands::config::execute(Some(ironvcs::ConfigCommands::Get {
         key: "unknown.key".to_string(),
     }));
     assert!(result.is_err(), "Config get with unknown key should fail");
@@ -87,7 +87,7 @@ fn test_config_set_airgap_enabled_true() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::config::execute(Some(lit::ConfigCommands::Set {
+    let result = ironvcs::commands::config::execute(Some(ironvcs::ConfigCommands::Set {
         key: "airgap.enabled".to_string(),
         value: "true".to_string(),
     }));
@@ -97,7 +97,7 @@ fn test_config_set_airgap_enabled_true() {
     );
 
     // Verify it was set
-    let get_result = lit::commands::config::execute(Some(lit::ConfigCommands::Get {
+    let get_result = ironvcs::commands::config::execute(Some(ironvcs::ConfigCommands::Get {
         key: "airgap.enabled".to_string(),
     }));
     assert!(
@@ -106,8 +106,8 @@ fn test_config_set_airgap_enabled_true() {
     );
 
     // Clean up: disable airgap mode AND restore config file to avoid affecting other tests
-    lit::network::AirgapConfig::disable_airgap_mode();
-    lit::commands::config::execute(Some(lit::ConfigCommands::Set {
+    ironvcs::network::AirgapConfig::disable_airgap_mode();
+    ironvcs::commands::config::execute(Some(ironvcs::ConfigCommands::Set {
         key: "airgap.enabled".to_string(),
         value: "false".to_string(),
     }))
@@ -120,7 +120,7 @@ fn test_config_set_airgap_enabled_false() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::config::execute(Some(lit::ConfigCommands::Set {
+    let result = ironvcs::commands::config::execute(Some(ironvcs::ConfigCommands::Set {
         key: "airgap.enabled".to_string(),
         value: "false".to_string(),
     }));
@@ -136,7 +136,7 @@ fn test_config_set_airgap_strict_mode() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::config::execute(Some(lit::ConfigCommands::Set {
+    let result = ironvcs::commands::config::execute(Some(ironvcs::ConfigCommands::Set {
         key: "airgap.strict_mode".to_string(),
         value: "true".to_string(),
     }));
@@ -146,8 +146,8 @@ fn test_config_set_airgap_strict_mode() {
     );
 
     // Clean up: disable airgap mode AND restore config file to avoid affecting other tests
-    lit::network::AirgapConfig::disable_airgap_mode();
-    lit::commands::config::execute(Some(lit::ConfigCommands::Set {
+    ironvcs::network::AirgapConfig::disable_airgap_mode();
+    ironvcs::commands::config::execute(Some(ironvcs::ConfigCommands::Set {
         key: "airgap.strict_mode".to_string(),
         value: "false".to_string(),
     }))
@@ -160,7 +160,7 @@ fn test_config_set_invalid_boolean() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::config::execute(Some(lit::ConfigCommands::Set {
+    let result = ironvcs::commands::config::execute(Some(ironvcs::ConfigCommands::Set {
         key: "airgap.enabled".to_string(),
         value: "invalid".to_string(),
     }));
@@ -182,7 +182,7 @@ fn test_config_set_unsupported_key() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::config::execute(Some(lit::ConfigCommands::Set {
+    let result = ironvcs::commands::config::execute(Some(ironvcs::ConfigCommands::Set {
         key: "unsupported.key".to_string(),
         value: "value".to_string(),
     }));

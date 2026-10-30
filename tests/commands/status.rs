@@ -9,7 +9,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -24,8 +24,8 @@ fn create_commit(repo_path: &std::path::Path, filename: &str, content: &str, mes
 
     let _cwd = super::test_helpers::CwdGuard::new(repo_path);
 
-    lit::commands::add::execute(vec![filename.to_string()]).unwrap();
-    lit::commands::commit::execute(message.to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec![filename.to_string()]).unwrap();
+    ironvcs::commands::commit::execute(message.to_string(), None).unwrap();
 }
 
 #[test]
@@ -36,7 +36,7 @@ fn test_status_clean_working_tree() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::status::execute();
+    let result = ironvcs::commands::status::execute();
     assert!(result.is_ok(), "Status should succeed");
 }
 
@@ -49,7 +49,7 @@ fn test_status_with_untracked_files() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::status::execute();
+    let result = ironvcs::commands::status::execute();
     assert!(result.is_ok(), "Status with untracked files should succeed");
 }
 
@@ -62,9 +62,9 @@ fn test_status_with_staged_files() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Add file to staging
-    lit::commands::add::execute(vec!["staged.txt".to_string()]).unwrap();
+    ironvcs::commands::add::execute(vec!["staged.txt".to_string()]).unwrap();
 
-    let result = lit::commands::status::execute();
+    let result = ironvcs::commands::status::execute();
     assert!(result.is_ok(), "Status with staged files should succeed");
 }
 
@@ -84,7 +84,7 @@ fn test_status_with_modified_files() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::status::execute();
+    let result = ironvcs::commands::status::execute();
     assert!(result.is_ok(), "Status with modified files should succeed");
 }
 
@@ -97,7 +97,7 @@ fn test_status_shows_current_branch() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Status should show we're on main branch
-    let result = lit::commands::status::execute();
+    let result = ironvcs::commands::status::execute();
     assert!(result.is_ok(), "Status should succeed");
 }
 
@@ -107,7 +107,7 @@ fn test_status_empty_repository() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::status::execute();
+    let result = ironvcs::commands::status::execute();
     assert!(result.is_ok(), "Status on empty repository should succeed");
 }
 
@@ -121,7 +121,7 @@ fn test_status_with_multiple_untracked() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::status::execute();
+    let result = ironvcs::commands::status::execute();
     assert!(
         result.is_ok(),
         "Status with multiple untracked files should succeed"
@@ -137,7 +137,7 @@ fn test_status_with_subdirectory() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::status::execute();
+    let result = ironvcs::commands::status::execute();
     assert!(result.is_ok(), "Status with subdirectory should succeed");
 }
 
@@ -145,15 +145,117 @@ fn test_status_with_subdirectory() {
 fn test_status_ignores_lit_directory() {
     let temp = init_test_repo();
 
-    // Create file inside .lit directory
+    // Create files inside both metadata directory names. `.ironvcs` is what init
+    // creates; `.lit` is a legacy name that status must also skip.
+    create_file(
+        &temp.path().join(".ironvcs"),
+        "internal.txt",
+        "internal content",
+    );
+    fs::create_dir_all(temp.path().join(".lit")).unwrap();
     create_file(
         &temp.path().join(".lit"),
         "internal.txt",
-        "internal content",
+        "legacy internal content",
     );
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::status::execute();
-    assert!(result.is_ok(), "Status should ignore .lit directory");
+    let result = ironvcs::commands::status::execute();
+    assert!(
+        result.is_ok(),
+        "Status should ignore .ironvcs and .lit directories"
+    );
+}
+
+/// A committed, untouched repository must report `clean: true`.
+///
+/// It never did. `staged` was every entry in the index, and `commit` does not
+/// clear the index, so there was no sequence of commands that produced a clean
+/// status in a repository with any content in it. `clean` was a field every
+/// consumer could read and it was always wrong, which is worse than a missing
+/// field: a caller deciding whether it was safe to switch branches got "no"
+/// forever.
+///
+/// The whole lifecycle is asserted in one test on purpose. Each state is only
+/// meaningful next to the others — a fix that reported clean unconditionally
+/// would pass a test that checked step 2 alone.
+#[test]
+fn the_staged_set_tracks_head_across_the_whole_lifecycle() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    // 1. A fresh file is untracked, and nothing is staged.
+    create_file(temp.path(), "a.txt", "one");
+    let s = ironvcs::commands::status::execute().unwrap();
+    assert_eq!(s.untracked, vec!["a.txt".to_string()]);
+    assert!(s.staged.is_empty(), "nothing added yet: {:?}", s.staged);
+    assert!(!s.clean);
+
+    // 2. Added but not committed: staged, because HEAD has no such path.
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    let s = ironvcs::commands::status::execute().unwrap();
+    assert_eq!(s.staged, vec!["a.txt".to_string()]);
+    assert!(s.untracked.is_empty());
+    assert!(!s.clean);
+
+    // 3. Committed and untouched: clean. This is the assertion that failed
+    //    before the fix, and it failed for every repository.
+    ironvcs::commands::commit::execute("one".to_string(), None).unwrap();
+    let s = ironvcs::commands::status::execute().unwrap();
+    assert!(
+        s.staged.is_empty(),
+        "a committed file is not a staged change: {:?}",
+        s.staged
+    );
+    assert!(s.modified.is_empty());
+    assert!(s.untracked.is_empty());
+    assert!(s.clean, "a committed, untouched repository must be clean");
+
+    // 4. Edited in the working tree but not re-added: modified, not staged.
+    //    These are different questions and conflating them was the bug.
+    create_file(temp.path(), "a.txt", "one changed");
+    let s = ironvcs::commands::status::execute().unwrap();
+    assert_eq!(s.modified, vec!["a.txt".to_string()]);
+    assert!(
+        s.staged.is_empty(),
+        "an unstaged edit is not staged: {:?}",
+        s.staged
+    );
+    assert!(!s.clean);
+
+    // 5. Re-added: now it differs from HEAD, so it is staged again.
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    let s = ironvcs::commands::status::execute().unwrap();
+    assert_eq!(s.staged, vec!["a.txt".to_string()]);
+    assert!(!s.clean);
+
+    // 6. Committing the change returns to clean.
+    ironvcs::commands::commit::execute("two".to_string(), None).unwrap();
+    let s = ironvcs::commands::status::execute().unwrap();
+    assert!(s.clean, "clean again after the second commit: {:?}", s);
+}
+
+/// A checkout rebuilds the index from the tree, which is correct. Status must
+/// then report clean rather than reporting every file as staged.
+///
+/// This is the shape that made the bug visible to an external integration:
+/// check out a commit, then a branch at it, and the tree looks dirty with
+/// nothing changed by hand.
+#[test]
+fn status_is_clean_after_a_checkout() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    create_file(temp.path(), "a.txt", "one");
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    let commit = ironvcs::commands::commit::execute("one".to_string(), None).unwrap();
+
+    ironvcs::commands::checkout::execute(commit.hash.clone(), false).unwrap();
+    let s = ironvcs::commands::status::execute().unwrap();
+    assert!(s.clean, "clean after a detached checkout: {:?}", s);
+
+    ironvcs::commands::checkout::execute("feature".to_string(), true).unwrap();
+    let s = ironvcs::commands::status::execute().unwrap();
+    assert!(s.clean, "clean after creating a branch here: {:?}", s);
 }

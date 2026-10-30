@@ -7,7 +7,7 @@
 //!
 //! # Do not authorize anything on these tokens yet
 //!
-//! Nothing in Lit consults a UCAN to make an access decision. `lit ucan` issues,
+//! Nothing in IronVCS consults a UCAN to make an access decision. `lit ucan` issues,
 //! lists and revokes them; [`UcanToken::has_capability`] is reached only from
 //! [`UcanToken::delegate`] and from tests, and [`UcanToken::verify`] is called
 //! from nowhere at all. That makes the problems below latent rather than
@@ -235,7 +235,7 @@ impl UcanToken {
 
 /// Store for managing UCAN tokens
 pub fn ucan_dir(repo_root: &Path) -> std::path::PathBuf {
-    repo_root.join(".lit").join("ucan")
+    crate::core::layout::metadata_dir(repo_root).join("ucan")
 }
 
 /// Save a UCAN token

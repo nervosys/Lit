@@ -129,10 +129,11 @@ pub fn execute(destination: String) -> Result<ExportGitResponse, crate::errors::
         .map_err(|e| format!("Failed to write HEAD: {}", e))?;
     }
 
-    // Copy .litignore as .gitignore
-    let litignore = repo_root.join(".litignore");
+    // Copy the ignore file across as .gitignore, under whichever name it has.
+    let litignore =
+        crate::core::layout::first_existing(&repo_root, &crate::core::layout::IGNORE_FILES);
     let gitignore = dest_path.parent().unwrap_or(&dest_path).join(".gitignore");
-    if litignore.exists() && !gitignore.exists() {
+    if let (Some(litignore), false) = (litignore, gitignore.exists()) {
         let _ = fs::copy(&litignore, &gitignore);
     }
 

@@ -69,11 +69,11 @@ fn start_daemon(repo_path: &std::path::Path, port: u16) -> std::thread::JoinHand
 fn lit_init_repo_with_commit(dir: &std::path::Path) -> String {
     let _cwd = super::test_helpers::CwdGuard::new(dir);
 
-    lit::commands::init::execute(false, None).unwrap();
+    ironvcs::commands::init::execute(false, None).unwrap();
 
     fs::write(dir.join("hello.txt"), "Hello from lit://!\n").unwrap();
-    lit::commands::add::execute(vec!["hello.txt".to_string()]).unwrap();
-    let commit_resp = lit::commands::commit::execute(
+    ironvcs::commands::add::execute(vec!["hello.txt".to_string()]).unwrap();
+    let commit_resp = ironvcs::commands::commit::execute(
         "Initial commit".to_string(),
         Some("Test <test@test.com>".to_string()),
     )
@@ -85,7 +85,7 @@ fn lit_init_repo_with_commit(dir: &std::path::Path) -> String {
 /// Helper: init a bare-ish repo (just init, no commits)
 fn lit_init_bare_repo(dir: &std::path::Path) {
     let _cwd = super::test_helpers::CwdGuard::new(dir);
-    lit::commands::init::execute(false, None).unwrap();
+    ironvcs::commands::init::execute(false, None).unwrap();
 }
 
 // ---------------------------------------------------------------------------
@@ -94,25 +94,25 @@ fn lit_init_bare_repo(dir: &std::path::Path) {
 
 #[test]
 fn test_lit_url_detection() {
-    assert!(lit::network::lit_protocol::is_lit_url(
+    assert!(ironvcs::network::lit_protocol::is_lit_url(
         "lit://example.com/repo"
     ));
-    assert!(lit::network::lit_protocol::is_lit_url(
+    assert!(ironvcs::network::lit_protocol::is_lit_url(
         "lit://host:9418/path"
     ));
-    assert!(!lit::network::lit_protocol::is_lit_url(
+    assert!(!ironvcs::network::lit_protocol::is_lit_url(
         "http://example.com/repo"
     ));
-    assert!(!lit::network::lit_protocol::is_lit_url(
+    assert!(!ironvcs::network::lit_protocol::is_lit_url(
         "ssh://example.com/repo"
     ));
-    assert!(!lit::network::lit_protocol::is_lit_url("/local/path"));
+    assert!(!ironvcs::network::lit_protocol::is_lit_url("/local/path"));
 }
 
 #[test]
 fn test_parse_lit_url_with_port() {
     let parsed =
-        lit::network::lit_protocol::parse_lit_url("lit://host.com:1234/path/to/repo").unwrap();
+        ironvcs::network::lit_protocol::parse_lit_url("lit://host.com:1234/path/to/repo").unwrap();
     assert_eq!(parsed.host, "host.com");
     assert_eq!(parsed.port, 1234);
     assert_eq!(parsed.path, "/path/to/repo");
@@ -120,7 +120,8 @@ fn test_parse_lit_url_with_port() {
 
 #[test]
 fn test_parse_lit_url_default_port() {
-    let parsed = lit::network::lit_protocol::parse_lit_url("lit://host.com/path/to/repo").unwrap();
+    let parsed =
+        ironvcs::network::lit_protocol::parse_lit_url("lit://host.com/path/to/repo").unwrap();
     assert_eq!(parsed.host, "host.com");
     assert_eq!(parsed.port, 9418);
     assert_eq!(parsed.path, "/path/to/repo");
@@ -128,9 +129,10 @@ fn test_parse_lit_url_default_port() {
 
 #[test]
 fn test_parse_lit_url_invalid() {
-    assert!(lit::network::lit_protocol::parse_lit_url("http://example.com").is_err());
-    assert!(lit::network::lit_protocol::parse_lit_url("lit://host.com").is_err()); // no path
-    assert!(lit::network::lit_protocol::parse_lit_url("lit:///path").is_err()); // empty host
+    assert!(ironvcs::network::lit_protocol::parse_lit_url("http://example.com").is_err());
+    assert!(ironvcs::network::lit_protocol::parse_lit_url("lit://host.com").is_err()); // no path
+    assert!(ironvcs::network::lit_protocol::parse_lit_url("lit:///path").is_err());
+    // empty host
 }
 
 // ---------------------------------------------------------------------------
@@ -144,8 +146,8 @@ fn test_lit_tcp_list_refs_empty() {
     let port = find_available_port();
     let daemon = start_daemon(server_dir.path(), port);
 
-    let mut conn = lit::network::lit_protocol::LitConnection::open_local(port).unwrap();
-    let refs = lit::network::lit_protocol::list_refs_lit(&mut conn, "heads").unwrap();
+    let mut conn = ironvcs::network::lit_protocol::LitConnection::open_local(port).unwrap();
+    let refs = ironvcs::network::lit_protocol::list_refs_lit(&mut conn, "heads").unwrap();
     assert!(refs.is_empty(), "Bare repo should have no refs");
 
     daemon.thread().unpark();
@@ -158,8 +160,8 @@ fn test_lit_tcp_list_refs_with_branches() {
     let port = find_available_port();
     let daemon = start_daemon(server_dir.path(), port);
 
-    let mut conn = lit::network::lit_protocol::LitConnection::open_local(port).unwrap();
-    let refs = lit::network::lit_protocol::list_refs_lit(&mut conn, "heads").unwrap();
+    let mut conn = ironvcs::network::lit_protocol::LitConnection::open_local(port).unwrap();
+    let refs = ironvcs::network::lit_protocol::list_refs_lit(&mut conn, "heads").unwrap();
     assert!(!refs.is_empty(), "Should have at least one branch");
     assert!(
         refs.iter().any(|r| r.name == "main"),
@@ -180,8 +182,8 @@ fn test_lit_tcp_read_head() {
     let port = find_available_port();
     let daemon = start_daemon(server_dir.path(), port);
 
-    let mut conn = lit::network::lit_protocol::LitConnection::open_local(port).unwrap();
-    let head = lit::network::lit_protocol::read_head_lit(&mut conn).unwrap();
+    let mut conn = ironvcs::network::lit_protocol::LitConnection::open_local(port).unwrap();
+    let head = ironvcs::network::lit_protocol::read_head_lit(&mut conn).unwrap();
     assert!(
         head.contains("main"),
         "HEAD should reference main, got: {}",
@@ -198,8 +200,8 @@ fn test_lit_tcp_read_ref() {
     let port = find_available_port();
     let daemon = start_daemon(server_dir.path(), port);
 
-    let mut conn = lit::network::lit_protocol::LitConnection::open_local(port).unwrap();
-    let hash = lit::network::lit_protocol::read_ref_lit(&mut conn, "main").unwrap();
+    let mut conn = ironvcs::network::lit_protocol::LitConnection::open_local(port).unwrap();
+    let hash = ironvcs::network::lit_protocol::read_ref_lit(&mut conn, "main").unwrap();
     assert_eq!(hash, commit_hash, "Branch ref should match commit hash");
 
     daemon.thread().unpark();
@@ -216,10 +218,10 @@ fn test_lit_tcp_negotiate_and_download() {
     let port = find_available_port();
     let daemon = start_daemon(server_dir.path(), port);
 
-    let mut conn = lit::network::lit_protocol::LitConnection::open_local(port).unwrap();
+    let mut conn = ironvcs::network::lit_protocol::LitConnection::open_local(port).unwrap();
 
     // Negotiate: we want the commit, we have nothing
-    let needed = lit::network::lit_protocol::negotiate_lit(
+    let needed = ironvcs::network::lit_protocol::negotiate_lit(
         &mut conn,
         std::slice::from_ref(&commit_hash),
         &[],
@@ -233,10 +235,10 @@ fn test_lit_tcp_negotiate_and_download() {
     // Download into a fresh repo
     let client_dir = TempDir::new().unwrap();
     lit_init_bare_repo(client_dir.path());
-    let client_store = lit::storage::ObjectStore::new(client_dir.path());
+    let client_store = ironvcs::storage::ObjectStore::new(client_dir.path());
 
     let downloaded =
-        lit::network::lit_protocol::download_objects_lit(&mut conn, &client_store, &needed)
+        ironvcs::network::lit_protocol::download_objects_lit(&mut conn, &client_store, &needed)
             .unwrap();
     assert_eq!(
         downloaded,
@@ -267,30 +269,31 @@ fn test_lit_tcp_upload_objects() {
     let port = find_available_port();
     let daemon = start_daemon(server_dir.path(), port);
 
-    let mut conn = lit::network::lit_protocol::LitConnection::open_local(port).unwrap();
+    let mut conn = ironvcs::network::lit_protocol::LitConnection::open_local(port).unwrap();
 
     // Create a client with content
     let client_dir = TempDir::new().unwrap();
     let commit_hash = lit_init_repo_with_commit(client_dir.path());
-    let client_store = lit::storage::ObjectStore::new(client_dir.path());
+    let client_store = ironvcs::storage::ObjectStore::new(client_dir.path());
 
     // Walk commit graph to collect all objects
-    let needed = lit::network::transport::walk_commit_graph(
+    let needed = ironvcs::network::transport::walk_commit_graph(
         &client_store,
-        &lit::core::ObjectHash::from_hex(commit_hash.clone()),
+        &ironvcs::core::ObjectHash::from_hex(commit_hash.clone()),
         &HashSet::new(),
     )
     .unwrap();
 
     let uploaded =
-        lit::network::lit_protocol::upload_objects_lit(&mut conn, &client_store, &needed).unwrap();
+        ironvcs::network::lit_protocol::upload_objects_lit(&mut conn, &client_store, &needed)
+            .unwrap();
     assert_eq!(uploaded, needed.len(), "Should upload all objects");
 
     // Update the branch ref on the server via connection
-    lit::network::lit_protocol::update_ref_lit(&mut conn, "main", &commit_hash, false).unwrap();
+    ironvcs::network::lit_protocol::update_ref_lit(&mut conn, "main", &commit_hash, false).unwrap();
 
     // Verify the server has the ref
-    let server_hash = lit::network::lit_protocol::read_ref_lit(&mut conn, "main").unwrap();
+    let server_hash = ironvcs::network::lit_protocol::read_ref_lit(&mut conn, "main").unwrap();
     assert_eq!(server_hash, commit_hash);
 
     daemon.thread().unpark();
@@ -307,18 +310,18 @@ fn test_lit_tcp_multiple_requests() {
     let port = find_available_port();
     let daemon = start_daemon(server_dir.path(), port);
 
-    let mut conn = lit::network::lit_protocol::LitConnection::open_local(port).unwrap();
+    let mut conn = ironvcs::network::lit_protocol::LitConnection::open_local(port).unwrap();
 
     // First request
-    let refs = lit::network::lit_protocol::list_refs_lit(&mut conn, "heads").unwrap();
+    let refs = ironvcs::network::lit_protocol::list_refs_lit(&mut conn, "heads").unwrap();
     assert!(!refs.is_empty());
 
     // Second request on same connection
-    let head = lit::network::lit_protocol::read_head_lit(&mut conn).unwrap();
+    let head = ironvcs::network::lit_protocol::read_head_lit(&mut conn).unwrap();
     assert!(head.contains("main"));
 
     // Third request on same connection
-    let hash = lit::network::lit_protocol::read_ref_lit(&mut conn, "main").unwrap();
+    let hash = ironvcs::network::lit_protocol::read_ref_lit(&mut conn, "main").unwrap();
     assert_eq!(hash, commit_hash);
 
     daemon.thread().unpark();
@@ -342,41 +345,42 @@ fn test_push_fetch_roundtrip_over_lit() {
 
     // Push from client A to server via lit://
     {
-        let mut conn = lit::network::lit_protocol::LitConnection::open_local(port).unwrap();
-        let client_store = lit::storage::ObjectStore::new(client_a.path());
+        let mut conn = ironvcs::network::lit_protocol::LitConnection::open_local(port).unwrap();
+        let client_store = ironvcs::storage::ObjectStore::new(client_a.path());
 
         // Walk to find all objects
-        let objects = lit::network::transport::walk_commit_graph(
+        let objects = ironvcs::network::transport::walk_commit_graph(
             &client_store,
-            &lit::core::ObjectHash::from_hex(commit_hash.clone()),
+            &ironvcs::core::ObjectHash::from_hex(commit_hash.clone()),
             &HashSet::new(),
         )
         .unwrap();
 
         // Upload objects
         let uploaded =
-            lit::network::lit_protocol::upload_objects_lit(&mut conn, &client_store, &objects)
+            ironvcs::network::lit_protocol::upload_objects_lit(&mut conn, &client_store, &objects)
                 .unwrap();
         assert!(uploaded > 0);
 
         // Update ref
-        lit::network::lit_protocol::update_ref_lit(&mut conn, "main", &commit_hash, false).unwrap();
+        ironvcs::network::lit_protocol::update_ref_lit(&mut conn, "main", &commit_hash, false)
+            .unwrap();
     }
 
     // Client B: fetch from server via lit://
     {
         let client_b = TempDir::new().unwrap();
         lit_init_bare_repo(client_b.path());
-        let client_store = lit::storage::ObjectStore::new(client_b.path());
+        let client_store = ironvcs::storage::ObjectStore::new(client_b.path());
 
-        let mut conn = lit::network::lit_protocol::LitConnection::open_local(port).unwrap();
+        let mut conn = ironvcs::network::lit_protocol::LitConnection::open_local(port).unwrap();
 
         // Get server's main ref
-        let server_hash = lit::network::lit_protocol::read_ref_lit(&mut conn, "main").unwrap();
+        let server_hash = ironvcs::network::lit_protocol::read_ref_lit(&mut conn, "main").unwrap();
         assert_eq!(server_hash, commit_hash);
 
         // Negotiate
-        let needed = lit::network::lit_protocol::negotiate_lit(
+        let needed = ironvcs::network::lit_protocol::negotiate_lit(
             &mut conn,
             std::slice::from_ref(&server_hash),
             &[],
@@ -385,7 +389,7 @@ fn test_push_fetch_roundtrip_over_lit() {
 
         // Download
         let downloaded =
-            lit::network::lit_protocol::download_objects_lit(&mut conn, &client_store, &needed)
+            ironvcs::network::lit_protocol::download_objects_lit(&mut conn, &client_store, &needed)
                 .unwrap();
         assert!(downloaded > 0);
 

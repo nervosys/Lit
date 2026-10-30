@@ -10,7 +10,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -22,7 +22,7 @@ fn test_serve_starts_on_available_port() {
     // and give it a moment to bind, then drop.
     let repo = temp.path().to_path_buf();
     let handle = std::thread::spawn(move || {
-        lit::commands::serve::execute_at(18384, Some("test-token".to_string()), repo)
+        ironvcs::commands::serve::execute_at(18384, Some("test-token".to_string()), repo)
     });
 
     // Give the server a moment to start

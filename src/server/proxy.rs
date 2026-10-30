@@ -1,6 +1,6 @@
 //! Working out who a request actually came from.
 //!
-//! Lit identifies a client by the peer address of the TCP connection. That is
+//! IronVCS identifies a client by the peer address of the TCP connection. That is
 //! the right default and the only one that cannot be lied about — but behind a
 //! reverse proxy it is always the proxy, which costs two things:
 //!

@@ -21,7 +21,7 @@ changelog entry and `README.md`'s key-derivation note).
 
 Why: 0.2.24's PBKDF2 calls `M::new(password)` inside the iteration loop, which
 for HMAC re-absorbs both pads — four compression calls per iteration where two
-are needed, plus a volatile wipe of a block. At the 600,000 iterations Lit uses
+are needed, plus a volatile wipe of a block. At the 600,000 iterations IronVCS uses
 that measured 614 ms against the old `pbkdf2` crate's 298 ms, a 2.06×, and it
 is paid on every repository unlock and every server login. It was reported
 upstream with the benchmark; IronCrypto applied the one-line fix (hoist
@@ -64,17 +64,17 @@ which is a thing to do once rather than keep.
 
 ### What stayed, and why it is not an oversight
 
-- **`blake3`.** Every object ID Lit has written is `sha3_512(data) ||
+- **`blake3`.** Every object ID IronVCS has written is `sha3_512(data) ||
   blake3(data)`. IronCrypto has BLAKE2, not BLAKE3; substituting would rename
   every object in every existing repository. It also brings `cc` and so a C
-  build step, which is now the only one in anything Lit's own cryptography
+  build step, which is now the only one in anything IronVCS's own cryptography
   touches.
 - **`sha1`.** A Git object ID *is* a SHA-1 digest. `import-git` and
   `export-git` cannot interoperate without computing one, and IronCrypto
   declines to implement SHA-1 at all — the right call for a library, and not
-  one Lit gets to make for Git's format. Nothing in Lit's own formats uses it.
+  one IronVCS gets to make for Git's format. Nothing in IronVCS's own formats uses it.
 - **`zeroize`.** `ic_core::Zeroizing` covers byte buffers but its `Zeroize` is
-  a no_std subset with no derive macro and no `String` impl. Lit uses
+  a no_std subset with no derive macro and no `String` impl. IronVCS uses
   `#[derive(Zeroize)]`, `ZeroizeOnDrop` and `Zeroizing<String>`. Swapping the
   derive for hand-written drops would risk behaviour for nothing.
 
@@ -125,7 +125,7 @@ site already holds an owned string, and the generic form made
 TLS. `tiny_http`'s `ssl-rustls` feature pins `rustls` 0.20, which predates the
 `CryptoProvider` interface `ic-rustls` plugs into by about four years. So
 `ring` 0.16 is still in the tree with its C and assembly, and it is now the
-only C left in anything cryptographic Lit links. Moving it means replacing the
+only C left in anything cryptographic IronVCS links. Moving it means replacing the
 HTTP server's TLS termination outright or moving to IronSocketLayer — a larger
 change than swapping a primitive, and a decision about the server, not about
 cryptography. `docs/SELF_HOSTING.md`'s proxy pattern remains the answer for a
@@ -237,7 +237,7 @@ There are at least three now, and they did not converge on their own.
 
 - `disable`, `enable`, `role`, `password`, `unlock` have no API route. The CLI
   covers them and works against a running server.
-- Lit's TLS is `rustls`, **not FIPS-validated**. The at-rest cryptography is.
+- IronVCS's TLS is `rustls`, **not FIPS-validated**. The at-rest cryptography is.
   Both serve `https://`, so the difference is invisible from outside — which is
   why it is stated in `src/server/tls.rs` as well as in the docs.
 - No MFA, no CUI marking. Both are documented as customer responsibility.
@@ -313,13 +313,13 @@ controls for an unprivileged user: AppArmor's
 blocks the user-namespace id-map write, and without namespaces there is no
 network, process or filesystem isolation. No writable cgroup costs the caps too.
 
-So Lit's sandbox on a default modern Ubuntu is weaker than the README implied
+So IronVCS's sandbox on a default modern Ubuntu is weaker than the README implied
 before this was known — corrected there. The disjunction in the strict test was
 the right call: asserting success would have failed on the very platform
 supposedly strongest, and asserting refusal would have encoded one runner's
 AppArmor policy as a requirement.
 
-Wanting the success branch on Lit's CI is possible —
+Wanting the success branch on IronVCS's CI is possible —
 `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` plus a delegated
 cgroup, per the Sandbox Containment job in HyperMachine's ci.yml — but it means
 weakening a kernel security control on the runner to test a security feature,
@@ -330,8 +330,8 @@ refused to let containment tests skip: `ProcessCount` had used `RLIMIT_NPROC`,
 which counts every thread the *user* owns host-wide, so a limit of 64 refused
 spawns with `EAGAIN` on any busy machine; and `/proc` was mounted after the
 `pivot_root`, which Ubuntu's kernel rejects with `EPERM` while WSL allows it.
-Lit is unaffected by the resulting behaviour change — a strict macOS spec asking
-for a process limit now refuses — because Lit's spec leaves `memory_bytes` and
+IronVCS is unaffected by the resulting behaviour change — a strict macOS spec asking
+for a process limit now refuses — because IronVCS's spec leaves `memory_bytes` and
 `max_processes` as `None` and never asks for `ProcessCount`.
 
 That their containment tests had been "passing by skipping" is the same defect

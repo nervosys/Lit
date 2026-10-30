@@ -96,12 +96,12 @@ fn init_repo(dir: &std::path::Path) {
 #[allow(dead_code)]
 fn stage_file(repo: &std::path::Path, name: &str, content: &str) {
     fs::write(repo.join(name), content).unwrap();
-    let blob = lit::core::Blob::new(content.as_bytes().to_vec());
-    let obj = lit::core::Object::Blob(blob);
-    let store = lit::storage::ObjectStore::new(repo);
+    let blob = ironvcs::core::Blob::new(content.as_bytes().to_vec());
+    let obj = ironvcs::core::Object::Blob(blob);
+    let store = ironvcs::storage::ObjectStore::new(repo);
     let hash = store.write(&obj).unwrap();
 
-    let mut index = lit::storage::Index::load(repo).unwrap();
+    let mut index = ironvcs::storage::Index::load(repo).unwrap();
     index.add(
         name.to_string(),
         hash.as_str().to_string(),
@@ -121,7 +121,7 @@ fn test_push_requires_remote_configured() {
 
     let _cwd = cwd_guard::CwdGuard::new(tmp.path());
 
-    let result = lit::commands::push::execute("origin".to_string(), "main".to_string(), false);
+    let result = ironvcs::commands::push::execute("origin".to_string(), "main".to_string(), false);
 
     // Should fail because no remote is configured
     assert!(result.is_err());
@@ -141,7 +141,7 @@ fn test_pull_requires_remote_configured() {
 
     let _cwd = cwd_guard::CwdGuard::new(tmp.path());
 
-    let result = lit::commands::pull::execute("origin".to_string(), "main".to_string());
+    let result = ironvcs::commands::pull::execute("origin".to_string(), "main".to_string());
 
     assert!(result.is_err());
     let err = result.unwrap_err();
@@ -167,14 +167,14 @@ fn test_push_with_file_remote() {
         remote_dir.path().to_string_lossy().replace('\\', "/")
     );
 
-    lit::commands::remote::execute(Some(lit::RemoteCommands::Add {
+    ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Add {
         name: "origin".to_string(),
         url: remote_url,
     }))
     .unwrap();
 
     // Push should fail because remote is not a lit repo
-    let result = lit::commands::push::execute("origin".to_string(), "main".to_string(), false);
+    let result = ironvcs::commands::push::execute("origin".to_string(), "main".to_string(), false);
     assert!(result.is_err());
     let err = result.unwrap_err();
     let err = err.internal_message();
@@ -200,13 +200,13 @@ fn test_pull_with_file_remote() {
         remote_dir.path().to_string_lossy().replace('\\', "/")
     );
 
-    lit::commands::remote::execute(Some(lit::RemoteCommands::Add {
+    ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Add {
         name: "origin".to_string(),
         url: remote_url,
     }))
     .unwrap();
 
-    let result = lit::commands::pull::execute("origin".to_string(), "main".to_string());
+    let result = ironvcs::commands::pull::execute("origin".to_string(), "main".to_string());
     assert!(result.is_err());
     let err = result.unwrap_err();
     let err = err.internal_message();
@@ -231,20 +231,20 @@ fn test_push_with_network_share_remote() {
     let _cwd = cwd_guard::CwdGuard::new(tmp.path());
 
     // Ensure airgap global flag is off (after CwdGuard to avoid racing other airgap tests)
-    lit::network::AirgapConfig::disable_airgap_mode();
+    ironvcs::network::AirgapConfig::disable_airgap_mode();
 
     // Write a known airgap config; the guard restores the operator's own on
     // the way out, including if an assertion below fails.
     let _airgap = AirgapConfigGuard::install("enabled = false\nstrict_mode = false\n");
 
     // Add a UNC path remote
-    lit::commands::remote::execute(Some(lit::RemoteCommands::Add {
+    ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Add {
         name: "share".to_string(),
         url: "//server/share/repo.lit".to_string(),
     }))
     .unwrap();
 
-    let result = lit::commands::push::execute("share".to_string(), "main".to_string(), false);
+    let result = ironvcs::commands::push::execute("share".to_string(), "main".to_string(), false);
     assert!(result.is_err());
     let err = result.unwrap_err();
     let err = err.internal_message();
@@ -280,9 +280,9 @@ fn test_airgap_blocks_http_remote_on_push() {
     fs::write(tmp.path().join(".lit/remotes"), remotes_json).unwrap();
 
     // Enable airgap mode
-    lit::network::AirgapConfig::enable_airgap_mode();
+    ironvcs::network::AirgapConfig::enable_airgap_mode();
 
-    let result = lit::commands::push::execute("bad".to_string(), "main".to_string(), false);
+    let result = ironvcs::commands::push::execute("bad".to_string(), "main".to_string(), false);
     assert!(result.is_err());
     let err = result.unwrap_err();
     let err = err.internal_message();
@@ -297,7 +297,7 @@ fn test_airgap_blocks_http_remote_on_push() {
     );
 
     // Clean up global state
-    lit::network::AirgapConfig::disable_airgap_mode();
+    ironvcs::network::AirgapConfig::disable_airgap_mode();
 }
 
 #[test]
@@ -310,9 +310,9 @@ fn test_airgap_blocks_http_remote_on_pull() {
     let remotes_json = r#"{"remotes":{"bad":{"url":"https://evil.com/repo"}}}"#;
     fs::write(tmp.path().join(".lit/remotes"), remotes_json).unwrap();
 
-    lit::network::AirgapConfig::enable_airgap_mode();
+    ironvcs::network::AirgapConfig::enable_airgap_mode();
 
-    let result = lit::commands::pull::execute("bad".to_string(), "main".to_string());
+    let result = ironvcs::commands::pull::execute("bad".to_string(), "main".to_string());
     assert!(result.is_err());
     let err = result.unwrap_err();
     let err = err.internal_message();
@@ -326,7 +326,7 @@ fn test_airgap_blocks_http_remote_on_pull() {
         err
     );
 
-    lit::network::AirgapConfig::disable_airgap_mode();
+    ironvcs::network::AirgapConfig::disable_airgap_mode();
 }
 
 #[test]
@@ -345,9 +345,9 @@ fn test_airgap_allows_file_remote_on_push() {
     let remotes_json = format!(r#"{{"remotes":{{"usb":{{"url":"{}"}}}}}}"#, remote_url);
     fs::write(tmp.path().join(".lit/remotes"), remotes_json).unwrap();
 
-    lit::network::AirgapConfig::enable_airgap_mode();
+    ironvcs::network::AirgapConfig::enable_airgap_mode();
 
-    let result = lit::commands::push::execute("usb".to_string(), "main".to_string(), false);
+    let result = ironvcs::commands::push::execute("usb".to_string(), "main".to_string(), false);
     // Should NOT fail with a transport error — only with repo/branch resolution
     assert!(result.is_err());
     let err = result.unwrap_err();
@@ -360,7 +360,7 @@ fn test_airgap_allows_file_remote_on_push() {
         err
     );
 
-    lit::network::AirgapConfig::disable_airgap_mode();
+    ironvcs::network::AirgapConfig::disable_airgap_mode();
 }
 
 // ---------------------------------------------------------------------------
@@ -376,7 +376,7 @@ fn test_remote_config_roundtrip() {
 
     // Add several remotes
     for i in 0..5 {
-        lit::commands::remote::execute(Some(lit::RemoteCommands::Add {
+        ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Add {
             name: format!("remote-{}", i),
             url: format!("file:///mnt/usb{}/repo", i),
         }))
@@ -390,7 +390,7 @@ fn test_remote_config_roundtrip() {
     assert_eq!(remotes.len(), 5);
 
     // Remove one and verify
-    lit::commands::remote::execute(Some(lit::RemoteCommands::Remove {
+    ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Remove {
         name: "remote-2".to_string(),
     }))
     .unwrap();
@@ -409,13 +409,13 @@ fn test_remote_add_duplicate_fails() {
 
     let _cwd = cwd_guard::CwdGuard::new(tmp.path());
 
-    lit::commands::remote::execute(Some(lit::RemoteCommands::Add {
+    ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Add {
         name: "origin".to_string(),
         url: "file:///repo".to_string(),
     }))
     .unwrap();
 
-    let result = lit::commands::remote::execute(Some(lit::RemoteCommands::Add {
+    let result = ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Add {
         name: "origin".to_string(),
         url: "file:///other".to_string(),
     }));
@@ -435,7 +435,7 @@ fn test_remote_add_duplicate_fails() {
 
 #[test]
 fn test_network_validator_allows_private_ips() {
-    let validator = lit::network::NetworkValidator::new().unwrap();
+    let validator = ironvcs::network::NetworkValidator::new().unwrap();
     // 10.x.x.x, 172.16-31.x.x, 192.168.x.x should be allowed
     assert!(validator.validate_url("lit://10.0.0.1/repo").is_ok());
     assert!(validator.validate_url("lit://192.168.1.100/repo").is_ok());
@@ -444,7 +444,7 @@ fn test_network_validator_allows_private_ips() {
 
 #[test]
 fn test_network_validator_blocks_public_ips() {
-    let validator = lit::network::NetworkValidator::new().unwrap();
+    let validator = ironvcs::network::NetworkValidator::new().unwrap();
     // Public IPs should be blocked
     let result = validator.validate_url("lit://8.8.8.8/repo");
     assert!(result.is_err(), "Public IP 8.8.8.8 should be blocked");
@@ -452,7 +452,7 @@ fn test_network_validator_blocks_public_ips() {
 
 #[test]
 fn test_network_validator_blocks_non_lit_protocol() {
-    let validator = lit::network::NetworkValidator::new().unwrap();
+    let validator = ironvcs::network::NetworkValidator::new().unwrap();
     let result = validator.validate_url("git://192.168.1.1/repo");
     assert!(result.is_err(), "git:// protocol should be rejected");
 
@@ -462,7 +462,7 @@ fn test_network_validator_blocks_non_lit_protocol() {
 
 #[test]
 fn test_network_validator_accepts_only_lit_protocol() {
-    let validator = lit::network::NetworkValidator::new().unwrap();
+    let validator = ironvcs::network::NetworkValidator::new().unwrap();
     let result = validator.validate_url("lit://192.168.1.1/repo");
     assert!(result.is_ok(), "lit:// with private IP should be accepted");
 }

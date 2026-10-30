@@ -11,9 +11,17 @@ use serde::Serialize;
 pub struct LitOntology {
     #[serde(rename = "@context")]
     pub context: OntologyContext,
+    /// `owl:sameAs` bridging for the namespace rename.
+    pub owl: OntologyOwl,
     #[serde(rename = "@type")]
     pub type_name: &'static str,
     pub name: &'static str,
+    /// The name this project published under through 2.0.0.
+    ///
+    /// Stated rather than dropped so an agent that was trained on, or has
+    /// cached, the old name can confirm it is looking at the same tool instead
+    /// of concluding it is missing.
+    pub former_name: &'static str,
     pub version: &'static str,
     pub description: &'static str,
     pub capabilities: Vec<Capability>,
@@ -24,12 +32,44 @@ pub struct LitOntology {
     pub errors: ErrorOntology,
 }
 
+/// The JSON-LD context: prefix bindings for the IRIs this ontology uses.
+///
+/// Both `ironvcs:` and `lit:` are bound, to the new and the old namespace
+/// respectively, and [`OntologyOwl::same_as`] states that the terms under them
+/// are the same terms. An IRI is a name that other people's data points at:
+/// the old namespace cannot simply stop being published, because a triple
+/// store that ingested `https://lit-vcs.dev/ontology/v1#Commit` last year
+/// still holds it, and dropping the prefix would turn every one of those
+/// statements into a dangling reference rather than a renamed one.
 #[derive(Debug, Serialize)]
 pub struct OntologyContext {
+    /// The current namespace for this project's own terms.
+    pub ironvcs: &'static str,
+    /// The namespace used through 2.0.0. Still bound; see `owl:sameAs`.
     pub lit: &'static str,
     pub schema: &'static str,
     pub vcs: &'static str,
+    /// The namespace `vcs:` used through 2.0.0.
+    pub vcs_legacy: &'static str,
     pub mcp: &'static str,
+    pub owl: &'static str,
+}
+
+/// `owl:sameAs` statements bridging the renamed namespaces.
+///
+/// One statement per namespace rather than one per term: `owl:sameAs` between
+/// two IRIs is about those two resources, so strictly a consumer wanting
+/// term-level equivalence needs term-level triples. Publishing the namespace
+/// equivalence plus the term lists the ontology already carries lets a
+/// consumer derive them, and it keeps this document from growing a few hundred
+/// redundant triples. A consumer that cannot derive them should treat the old
+/// IRIs as opaque and read the new ones.
+#[derive(Debug, Serialize)]
+pub struct OntologyOwl {
+    /// Pairs of equivalent namespace IRIs: `[current, legacy]`.
+    pub same_as: Vec<[&'static str; 2]>,
+    /// How to turn a legacy term IRI into a current one.
+    pub note: &'static str,
 }
 
 #[derive(Debug, Serialize)]
@@ -184,13 +224,30 @@ pub struct ErrorCategory {
 pub fn get_ontology() -> LitOntology {
     LitOntology {
         context: OntologyContext {
+            ironvcs: "https://ironvcs.dev/ontology/v1#",
             lit: "https://lit-vcs.dev/ontology/v1#",
             schema: "https://schema.org/",
-            vcs: "https://lit-vcs.dev/ontology/vcs#",
+            vcs: "https://ironvcs.dev/ontology/vcs#",
+            vcs_legacy: "https://lit-vcs.dev/ontology/vcs#",
             mcp: "https://modelcontextprotocol.io/schema/v1#",
+            owl: "http://www.w3.org/2002/07/owl#",
+        },
+        owl: OntologyOwl {
+            same_as: vec![
+                [
+                    "https://ironvcs.dev/ontology/v1#",
+                    "https://lit-vcs.dev/ontology/v1#",
+                ],
+                [
+                    "https://ironvcs.dev/ontology/vcs#",
+                    "https://lit-vcs.dev/ontology/vcs#",
+                ],
+            ],
+            note: "IronVCS was formerly Lit. A term under the lit: namespace                    denotes the same resource as the identically-named term                    under ironvcs:; replace the namespace IRI and the local                    name is unchanged.",
         },
         type_name: "VersionControlSystem",
-        name: "Lit",
+        name: "IronVCS",
+        former_name: "Lit",
         version: env!("CARGO_PKG_VERSION"),
         description: "Agentic-first distributed version control system. A complete Git replacement designed for AI agents first and humans second. Features post-quantum cryptography (ML-DSA-87, ML-KEM), FIPS 140-2 compliance, structured JSON I/O, batch mode, transactions, and MCP integration.",
         capabilities: build_capabilities(),
@@ -734,7 +791,7 @@ fn build_commands() -> Vec<CommandDef> {
                 param("key", "string", "Configuration key (for get/set)", false, None),
                 param("value", "string", "Configuration value (for set)", false, None),
             ],
-            "ConfigResponse", vec!["May modify .lit/config"], vec![],
+            "ConfigResponse", vec!["May modify <metadata dir>/config"], vec![],
             vec![
                 ex("Show all config", "lit config show", serde_json::json!({"command": "show"})),
                 ex("Get value", "lit config get core.bare", serde_json::json!({"command": "get", "key": "core.bare"})),
@@ -875,7 +932,7 @@ fn build_commands() -> Vec<CommandDef> {
         cmd("serve", "REST API Server", "server", "Start the Lit REST API server with optional bearer token authentication. Supports HTTP, stdio, and lit:// daemon modes",
             vec![
                 param("port", "integer", "Port to listen on", false, Some("3000")),
-                param("token", "string", "Bearer token for authentication (or LIT_API_TOKEN env)", false, None),
+                param("token", "string", "Bearer token for authentication (or IRONVCS_API_TOKEN env)", false, None),
                 param("stdio", "boolean", "Use stdio transport (for SSH pipe mode)", false, Some("false")),
                 param("daemon", "boolean", "Run as lit:// protocol daemon (TCP, port 9418)", false, Some("false")),
             ],
@@ -900,8 +957,8 @@ fn build_commands() -> Vec<CommandDef> {
                 param("tls-cert", "string", "PEM certificate chain", false, None),
                 param("tls-key", "string", "PEM private key, unencrypted, owner-readable only", false, None),
                 param("banner", "string", "System use notification shown before authentication (NIST SP 800-171r3 03.01.09)", false, None),
-                param("users", "string", "Account store path", false, Some("~/.lit/server/users.json")),
-                param("audit-log", "string", "Audit log path", false, Some("~/.lit/audit.log")),
+                param("users", "string", "Account store path", false, Some("~/.ironvcs/server/users.json")),
+                param("audit-log", "string", "Audit log path", false, Some("~/.ironvcs/audit.log")),
                 param("no-audit", "boolean", "Disable audit logging; recorded at startup when used", false, Some("false")),
                 param("allow-plaintext", "boolean", "Serve plaintext on a routable address anyway", false, Some("false")),
                 param("idle-timeout", "integer", "Seconds of inactivity before a session is terminated", false, Some("900")),
@@ -919,14 +976,14 @@ fn build_commands() -> Vec<CommandDef> {
                    serde_json::json!({"bind": "0.0.0.0", "port": 8443, "tls-cert": "/etc/lit/tls/fullchain.pem", "tls-key": "/etc/lit/tls/privkey.pem"})),
             ],
             vec![], vec!["init", "server user add"], false, false),
-        cmd("server user", "Server Account Administration", "server", "Manage self-hosted server accounts: add, list, role, password, disable, enable, remove, unlock. Passwords are never taken as a command-line argument, because arguments are visible in the process table; use --password-file, --password-stdin, or LIT_SERVER_PASSWORD. Changes are picked up by a running server, but do not terminate sessions that account already holds",
+        cmd("server user", "Server Account Administration", "server", "Manage self-hosted server accounts: add, list, role, password, disable, enable, remove, unlock. Passwords are never taken as a command-line argument, because arguments are visible in the process table; use --password-file, --password-stdin, or IRONVCS_SERVER_PASSWORD. Changes are picked up by a running server, but do not terminate sessions that account already holds",
             vec![
                 param("action", "string", "add | list | role | password | disable | enable | remove | unlock", true, None),
                 param("username", "string", "Account name", false, None),
                 param("role", "string", "reader | contributor | maintainer | admin", false, Some("reader")),
                 param("password-file", "string", "File containing the password", false, None),
                 param("password-stdin", "boolean", "Read the password from stdin", false, Some("false")),
-                param("users", "string", "Account store path", false, Some("~/.lit/server/users.json")),
+                param("users", "string", "Account store path", false, Some("~/.ironvcs/server/users.json")),
             ],
             "ServerAdminResponse",
             vec!["Creates or modifies the account store", "Refuses to remove, demote, or disable the only enabled admin"],
@@ -1141,7 +1198,7 @@ fn build_workflows() -> Vec<Workflow> {
             steps: vec![
                 wstep(1, "init", "Initialize repository", false),
                 wstep(2, "config set", "Configure encryption settings", false),
-                wstep(3, "snapshot", "Create encrypted commits (passphrase via --passphrase or LIT_PASSPHRASE)", false),
+                wstep(3, "snapshot", "Create encrypted commits (passphrase via --passphrase or IRONVCS_PASSPHRASE)", false),
                 wstep(4, "rotate-key", "Periodically rotate encryption passphrase", true),
                 wstep(5, "verify", "Verify encrypted integrity", true),
             ],
@@ -1159,11 +1216,11 @@ fn build_protocols() -> Protocols {
                 flag("--airgapped", "Enable air-gap mode (block network)"),
                 flag(
                     "--passphrase <PASSPHRASE>",
-                    "Encryption passphrase (or LIT_PASSPHRASE env)",
+                    "Encryption passphrase (or IRONVCS_PASSPHRASE env)",
                 ),
                 flag(
                     "--passphrase-file <PATH>",
-                    "Path to passphrase file (or LIT_PASSPHRASE_FILE env)",
+                    "Path to passphrase file (or IRONVCS_PASSPHRASE_FILE env)",
                 ),
             ],
             output_formats: vec!["json", "human"],
@@ -1275,7 +1332,7 @@ fn build_errors() -> ErrorOntology {
                 "INDEX_LOCKED",
                 "Index is locked by another operation",
                 true,
-                "Wait for the other operation to complete or remove .lit/index.lock",
+                "Wait for the other operation to complete or remove index.lock in the repository's metadata directory",
             ),
             errc(
                 "TX_IN_PROGRESS",
@@ -1299,13 +1356,13 @@ fn build_errors() -> ErrorOntology {
                 "AUTH_FAILED",
                 "Authentication failed for remote operation",
                 true,
-                "Check Bearer token (--token or LIT_API_TOKEN env) or verify credentials",
+                "Check Bearer token (--token or IRONVCS_API_TOKEN env) or verify credentials",
             ),
             errc(
                 "CRYPTO_ERROR",
                 "Encryption or decryption operation failed",
                 true,
-                "Verify passphrase is correct (--passphrase or LIT_PASSPHRASE env)",
+                "Verify passphrase is correct (--passphrase or IRONVCS_PASSPHRASE env)",
             ),
             errc(
                 "INVALID_INPUT",
@@ -1567,7 +1624,7 @@ pub fn generate_schemas() -> serde_json::Value {
 
     serde_json::json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": "https://lit-vcs.dev/schema/v1",
+        "$id": "https://ironvcs.dev/schema/v1",
         "title": "Lit VCS Schema",
         "description": "JSON Schema for the Lit version control system — types and command interfaces for agent discovery",
         "version": ont.version,
@@ -1584,7 +1641,7 @@ pub fn generate_command_schema(command_id: &str) -> Option<serde_json::Value> {
     ont.commands.iter().find(|c| c.id == command_id).map(|cmd| {
         serde_json::json!({
             "$schema": "https://json-schema.org/draft/2020-12/schema",
-            "$id": format!("https://lit-vcs.dev/schema/v1/commands/{}", cmd.id),
+            "$id": format!("https://ironvcs.dev/schema/v1/commands/{}", cmd.id),
             "title": format!("lit {}", cmd.name),
             "description": cmd.description,
             "input": command_input_schema(cmd),

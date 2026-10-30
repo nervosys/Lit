@@ -81,17 +81,17 @@ fn test_export_git_creates_git_structure() {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
 
-    lit::commands::init::execute(false, Some(repo_path.clone())).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path.clone())).unwrap();
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Create a file and commit
     fs::write(temp.path().join("test.txt"), "hello world\n").unwrap();
-    lit::commands::add::execute(vec!["test.txt".to_string()]).unwrap();
-    lit::commands::commit::execute("initial commit".to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec!["test.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("initial commit".to_string(), None).unwrap();
 
     // Export to git
     let git_dest = temp.path().join("exported.git");
-    let result = lit::commands::export_git::execute(git_dest.to_str().unwrap().to_string());
+    let result = ironvcs::commands::export_git::execute(git_dest.to_str().unwrap().to_string());
 
     assert!(result.is_ok(), "Export should succeed: {:?}", result);
     let response = result.unwrap();
@@ -112,15 +112,15 @@ fn test_export_git_roundtrip_preserves_content() {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
 
-    lit::commands::init::execute(false, Some(repo_path.clone())).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path.clone())).unwrap();
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     fs::write(temp.path().join("hello.txt"), "hello world\n").unwrap();
-    lit::commands::add::execute(vec!["hello.txt".to_string()]).unwrap();
-    lit::commands::commit::execute("test commit".to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec!["hello.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("test commit".to_string(), None).unwrap();
 
     let git_dest = temp.path().join("out.git");
-    let result = lit::commands::export_git::execute(git_dest.to_str().unwrap().to_string());
+    let result = ironvcs::commands::export_git::execute(git_dest.to_str().unwrap().to_string());
 
     assert!(result.is_ok(), "Export should succeed: {:?}", result);
     let response = result.unwrap();
@@ -132,7 +132,7 @@ fn test_export_git_references_are_resolvable() {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
 
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // A file in a subdirectory yields blob -> subtree -> root tree -> commit,
@@ -142,11 +142,12 @@ fn test_export_git_references_are_resolvable() {
     fs::create_dir_all(temp.path().join("src")).unwrap();
     fs::write(temp.path().join("src").join("main.rs"), "fn main() {}\n").unwrap();
     fs::write(temp.path().join("README.md"), "# readme\n").unwrap();
-    lit::commands::add::execute(vec!["src/main.rs".to_string(), "README.md".to_string()]).unwrap();
-    lit::commands::commit::execute("nested commit".to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec!["src/main.rs".to_string(), "README.md".to_string()])
+        .unwrap();
+    ironvcs::commands::commit::execute("nested commit".to_string(), None).unwrap();
 
     let git_dest = temp.path().join("resolvable.git");
-    lit::commands::export_git::execute(git_dest.to_str().unwrap().to_string()).unwrap();
+    ironvcs::commands::export_git::execute(git_dest.to_str().unwrap().to_string()).unwrap();
 
     // Walk the graph from every exported branch; every hash a tree or commit
     // names must resolve to an object that is actually present.

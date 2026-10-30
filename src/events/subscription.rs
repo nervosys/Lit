@@ -101,11 +101,15 @@ pub struct Event {
 }
 
 fn subscriptions_dir(repo_root: &Path) -> std::path::PathBuf {
-    repo_root.join(".lit").join("events").join("subscriptions")
+    crate::core::layout::metadata_dir(repo_root)
+        .join("events")
+        .join("subscriptions")
 }
 
 fn events_log_path(repo_root: &Path) -> std::path::PathBuf {
-    repo_root.join(".lit").join("events").join("log.jsonl")
+    crate::core::layout::metadata_dir(repo_root)
+        .join("events")
+        .join("log.jsonl")
 }
 
 /// Subscribe to event types

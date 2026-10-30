@@ -720,6 +720,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "ironvcs"
+version = "3.0.0"
+dependencies = [
+ "blake3",
+ "byteorder",
+ "chrono",
+ "clap",
+ "crc32fast",
+ "dirs 5.0.1",
+ "flate2",
+ "hex",
+ "hv2-sandbox",
+ "ic-cipher",
+ "ic-core",
+ "ic-drbg",
+ "ic-hash",
+ "ic-kdf",
+ "ic-mac",
+ "ic-mldsa",
+ "lazy_static",
+ "memmap2",
+ "rand",
+ "rayon",
+ "regex",
+ "rmp-serde",
+ "rpassword",
+ "serde",
+ "serde_json",
+ "sha1",
+ "shellexpand",
+ "tempfile",
+ "tiny_http",
+ "toml",
+ "ureq",
+ "uuid",
+ "walkdir",
+ "windows",
+ "zeroize",
+]
+
+[[package]]
 name = "is_terminal_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -779,47 +820,6 @@ name = "litemap"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6373607a59f0be73a39b6fe456b8192fcc3585f602af20751600e974dd455e77"
-
-[[package]]
-name = "litvc"
-version = "2.0.0"
-dependencies = [
- "blake3",
- "byteorder",
- "chrono",
- "clap",
- "crc32fast",
- "dirs 5.0.1",
- "flate2",
- "hex",
- "hv2-sandbox",
- "ic-cipher",
- "ic-core",
- "ic-drbg",
- "ic-hash",
- "ic-kdf",
- "ic-mac",
- "ic-mldsa",
- "lazy_static",
- "memmap2",
- "rand",
- "rayon",
- "regex",
- "rmp-serde",
- "rpassword",
- "serde",
- "serde_json",
- "sha1",
- "shellexpand",
- "tempfile",
- "tiny_http",
- "toml",
- "ureq",
- "uuid",
- "walkdir",
- "windows",
- "zeroize",
-]
 
 [[package]]
 name = "log"

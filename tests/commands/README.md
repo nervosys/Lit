@@ -17,7 +17,7 @@ Running with the default parallel execution will cause test failures due to race
 ### ✅ Implemented (68 tests)
 
 #### `init` Command (9 tests)
-- `test_init_creates_repository_structure` - Verifies `.lit` directory structure
+- `test_init_creates_repository_structure` - Verifies `.ironvcs` directory structure
 - `test_init_creates_head_reference` - Checks HEAD points to `refs/heads/main`
 - `test_init_creates_config` - Validates config file content
 - `test_init_bare_repository` - Tests bare repository initialization
@@ -34,7 +34,7 @@ Running with the default parallel execution will cause test failures due to race
 - `test_add_directory` - Adds all files in a directory recursively
 - `test_add_all_files_with_dot` - Tests adding files individually (workaround for "." pattern)
 - `test_add_nonexistent_file_fails` - Error handling for missing files
-- `test_add_skips_lit_directory` - Ensures `.lit` directory is excluded
+- `test_add_skips_lit_directory` - Ensures `.ironvcs` and legacy `.lit` directories are excluded
 - `test_add_creates_blob_objects` - Verifies objects are stored in ObjectStore
 - `test_add_preserves_file_mode` - Checks file mode is set to `100644`
 - (Two additional tests)
@@ -78,7 +78,7 @@ Running with the default parallel execution will cause test failures due to race
 - `test_status_empty_repository` - Handles empty repository
 - `test_status_with_multiple_untracked` - Lists multiple untracked files
 - `test_status_with_subdirectory` - Handles subdirectories
-- `test_status_ignores_lit_directory` - Ensures .lit is excluded
+- `test_status_ignores_lit_directory` - Ensures `.ironvcs` and legacy `.lit` are excluded
 
 #### `show` Command (8 tests)
 - `test_show_commit_by_hash` - Shows commit using full hash
@@ -159,7 +159,7 @@ fn test_command_behavior() {
     std::env::set_current_dir(temp.path()).unwrap();
     
     // 4. Execute command
-    let result = lit::commands::some_command::execute(/* args */);
+    let result = ironvcs::commands::some_command::execute(/* args */);
     assert!(result.is_ok());
     
     // 5. Verify results

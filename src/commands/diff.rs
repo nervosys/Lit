@@ -159,7 +159,7 @@ fn diff_staged(
     }
 
     // Files in HEAD but not in index (would be deletions if we tracked that)
-    // Note: lit's current index model only tracks staged files, not deletions
+    // Note: IronVCS's current index model only tracks staged files, not deletions
 
     diffs.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(diffs)

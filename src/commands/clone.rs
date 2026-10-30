@@ -62,7 +62,8 @@ fn resolve_target(
             .next()
             .unwrap_or("repo")
             .trim_end_matches(".git")
-            .trim_end_matches(".lit");
+            .trim_end_matches(".lit")
+            .trim_end_matches(".ironvcs");
         if name.is_empty() {
             "repo".to_string()
         } else {
@@ -116,7 +117,7 @@ fn clone_into(
         }
     });
     fs::write(
-        target.join(".lit").join("remotes"),
+        crate::core::layout::metadata_dir(target).join("remotes"),
         serde_json::to_string_pretty(&remotes_config)
             .map_err(|e| format!("Failed to serialize remotes: {}", e))?,
     )
@@ -155,7 +156,7 @@ fn clone_into(
     {
         crate::core::refs::write_ref(target, &format!("heads/{}", default_branch), hash)?;
         fs::write(
-            target.join(".lit").join("HEAD"),
+            crate::core::layout::metadata_dir(target).join("HEAD"),
             format!("ref: refs/heads/{}\n", default_branch),
         )
         .map_err(|e| format!("Failed to write HEAD: {}", e))?;

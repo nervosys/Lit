@@ -12,7 +12,7 @@ fn init_test_repo() -> TempDir {
         .tempdir()
         .unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -27,8 +27,8 @@ fn create_commit(repo_path: &std::path::Path, filename: &str, content: &str, mes
 
     let _cwd = super::test_helpers::CwdGuard::new(repo_path);
 
-    lit::commands::add::execute(vec![filename.to_string()]).unwrap();
-    lit::commands::commit::execute(message.to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec![filename.to_string()]).unwrap();
+    ironvcs::commands::commit::execute(message.to_string(), None).unwrap();
 }
 
 #[test]
@@ -44,7 +44,7 @@ fn test_search_file_contents() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::search::execute(
+    let result = ironvcs::commands::search::execute(
         "Hello".to_string(),
         false, // messages
         None,  // metadata_filter
@@ -73,7 +73,7 @@ fn test_search_case_insensitive() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::search::execute("hello".to_string(), false, None, 100);
+    let result = ironvcs::commands::search::execute("hello".to_string(), false, None, 100);
     assert!(result.is_ok(), "Search should succeed");
 
     let response = result.unwrap();
@@ -92,7 +92,7 @@ fn test_search_no_matches() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     let result =
-        lit::commands::search::execute("nonexistent_string_xyz".to_string(), false, None, 100);
+        ironvcs::commands::search::execute("nonexistent_string_xyz".to_string(), false, None, 100);
     assert!(result.is_ok(), "Search with no matches should succeed");
 
     let response = result.unwrap();
@@ -109,7 +109,7 @@ fn test_search_max_results() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::search::execute(
+    let result = ironvcs::commands::search::execute(
         "match".to_string(),
         false,
         None,
@@ -136,7 +136,7 @@ fn test_search_commit_messages() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::search::execute(
+    let result = ironvcs::commands::search::execute(
         "Fix".to_string(),
         true, // search messages
         None,
@@ -158,7 +158,7 @@ fn test_search_commit_messages_no_commits() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::search::execute("anything".to_string(), true, None, 100);
+    let result = ironvcs::commands::search::execute("anything".to_string(), true, None, 100);
     assert!(
         result.is_ok(),
         "Message search with no commits should succeed"

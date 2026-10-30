@@ -1,9 +1,213 @@
 # Changelog
 
-All notable changes to Lit will be documented in this file.
+All notable changes to IronVCS (formerly Lit) will be documented in this
+file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [3.0.0] - 2026-10-30
+
+> **Lit is now IronVCS, and `lit` still works.** The project, the crate, the
+> primary command, the metadata directory, the URL scheme, the DID method and
+> the ontology namespace all changed name. Every one of them keeps answering to
+> the old spelling, because each is a name that something *else* holds: a
+> repository on disk, a remote URL in someone's config, a DID a peer signed
+> over, an IRI in a triple store, a tool name in an agent's cached prompt.
+> Renaming those is not a decision this project gets to make alone, so none of
+> them is a flag day and there is no deprecation date set.
+>
+> **The one thing that is not backward compatible is deliberate**: a repository
+> created by 3.0.0 uses `.ironvcs/`, which a 2.x binary cannot read. Use
+> `init --compat-layout` or `IRONVCS_LAYOUT=lit` to create one an older binary
+> can read, and `migrate-layout` to convert an existing repository when you
+> are ready. Upgrading the binary migrates nothing.
+
+### Changed
+
+- **The project is IronVCS.** The crate is `ironvcs` (was `litvc`), the library
+  is `ironvcs` (was `lit`), and the primary command is `ironvcs`.
+
+  `lit` is still installed, as a second `[[bin]]` target built from the same
+  source rather than a wrapper. That distinction is the whole point: a shell
+  alias does not survive a script or a non-interactive shell, and an exec-shim
+  has to find the other binary on `PATH` — which fails exactly where the alias
+  matters most, in a container with a trimmed `PATH` or on a direct `execvp`
+  from another program, and `execvp` is how most tools and agents invoke a VCS.
+  Two targets cost one extra link.
+
+  Each binary reports the name it was invoked as: `lit --help` prints
+  `Usage: lit ...` and `lit --version` prints `lit 3.0.0`. Help that renames
+  the command the reader just typed cannot be pasted back into a shell, and for
+  an agent reading `--help` to discover the interface it is worse than
+  cosmetic — it would learn a command name that may not be on its `PATH`.
+
+  The CLI moved from `src/main.rs` into `ironvcs::cli` so both binaries share
+  one source. Its tests moved with it, so they now run as library tests.
+
+- **The metadata directory is `.ironvcs/`, and `.lit/` is still read.** The
+  rule is "whichever one exists", not "try the new name and fall back", and a
+  repository holding *both* is a hard error rather than a guess — guessing
+  would pick one and silently ignore the other's refs, which is the worst
+  available outcome and indistinguishable from working. `.lit/` has no
+  deprecation date.
+
+  `src/core/layout.rs` is the one place that decides this. The 96 sites that
+  had `join(".lit")` written out now go through it, including three skip lists
+  — the stash, the sandbox's tree copy, the LFS scan — where missing a spelling
+  would have copied repository metadata into a sandbox or stashed it as if it
+  were the user's own files.
+
+- **`ironvcs migrate-layout`** renames an existing repository's directory, with
+  `--dry-run`, and `--user` for `~/.lit` to `~/.ironvcs`. It is a single
+  `fs::rename`, which is atomic within a directory: either the repository is
+  `.lit` or it is `.ironvcs`, and no observer sees a half-migrated one. A
+  copy-then-delete would be interruptible in the middle, and that interrupted
+  state is precisely the both-present case that cannot be resolved
+  automatically. Nothing else moves the directory, and nothing moves it
+  implicitly.
+
+- **`~/.ironvcs/` for new installs; an existing `~/.lit/` is never
+  abandoned.** This is the more dangerous of the two directory decisions and it
+  resolves the other way round from a repository's: the user directory holds
+  `encryption.key`, the audit signing key and the server's account store, so
+  preferring the new name unconditionally would hand a machine a fresh empty
+  directory while the keys that decrypt its repositories sat in the old one.
+  That is data loss that presents as a passphrase problem.
+
+- **`ironvcs://` is the native transport scheme; `lit://` still resolves.** The
+  bytes on the wire are identical — only the spelling before `://` differs — so
+  there is no negotiation. A remote URL lives in someone else's remotes file, a
+  CI job or a wiki page, and a scheme that stops resolving breaks all of them
+  at once with nothing to point at.
+
+- **`did:ironvcs:` for new identities; `did:lit:` still resolves, and the two
+  compare equal.** A DID names a key. The method segment changed with the
+  project; the key did not. So `did:lit:X` and `did:ironvcs:X` are one
+  identity, and `same_did` says so — anything comparing DIDs by string would
+  otherwise have silently revoked every delegation granted to a `did:lit:`
+  holder and reset every trust score recorded against one. Stored DIDs are not
+  rewritten, because the stored string is what a peer signed over.
+
+- **New ontology IRIs, with the old namespace still bound and `owl:sameAs`
+  published.** `https://ironvcs.dev/ontology/v1#` replaces
+  `https://lit-vcs.dev/ontology/v1#`, and both prefixes are in the JSON-LD
+  context. An IRI is a name other people's data points at: a triple store that
+  ingested `lit-vcs.dev/ontology/v1#Commit` still holds it, and dropping the
+  prefix would turn those statements into dangling references rather than
+  renamed ones. The ontology also now reports `former_name`, so an agent
+  working from a cached or trained-in name can confirm it is looking at the
+  same tool instead of concluding the tool is missing.
+
+- **`IRONVCS_*` environment variables, with every `LIT_*` name still read.**
+  One bridge runs before anything reads the environment and copies each legacy
+  variable into its new name when that is unset; the new name wins when both
+  are set, and `LIT_*` is never unset, so a script that sets it and shells out
+  to another tool still works. A unit test checks the bridge's list against the
+  `IRONVCS_*` names actually read in the source, so a variable added to the CLI
+  without being listed fails a test rather than silently losing its
+  compatibility.
+
+- **MCP tools and resources are `ironvcs_*` and `ironvcs://`, and answer to
+  both prefixes.** A client may hold the old names in a cached tool list, a
+  saved config or a prompt written months ago, and a tool that stops existing
+  reads to a model as a capability the repository lacks rather than as a
+  rename — so it works around the absence instead of reporting it.
+
+- **`.ironvcsignore` and `~/.ironvcsconfig.toml`**, with `.litignore` and
+  `~/.litconfig.toml` still read; the new name wins if both exist.
+
+### Fixed
+
+- **`ironvcs status` reported a clean repository as dirty, and always had.**
+  `staged` was computed as every entry in the index, with no comparison against
+  HEAD, and `commit` does not clear the index. So:
+
+  ```
+  ironvcs init . && echo a > a.txt && ironvcs add a.txt && ironvcs commit -m one
+  ironvcs status --json
+  → {"clean":false,"staged":["a.txt"],...}
+  ```
+
+  There was no sequence of commands that produced `clean: true` in a
+  repository with any content in it. A path is now staged when the index
+  disagrees with HEAD about it — a different blob hash, or no entry in HEAD —
+  which is the question "what would the next commit change". The index set is
+  still used, correctly, to decide what counts as untracked.
+
+  This was found because a peer integration reported a dirty tree after a
+  branch checkout and diagnosed it as a checkout bug. Checkout was not the
+  cause: it rebuilds the index from the tree, which is correct and was a
+  deliberate earlier fix. Reporting every index entry as staged was the cause,
+  and it was visible immediately after any commit. Six instances of this
+  repository's recurring pattern have now been recorded in the handoff notes,
+  and this is the one where the measurement itself was wrong rather than
+  missing: `clean` was a field every consumer could read, and it was never
+  right.
+
+- **A repository holding both metadata directories said only "Operation
+  failed".** `LitError`'s `Display` is deliberately sanitized, so the
+  explanation of which directory to keep — the only thing that makes the
+  refusal useful — never reached the caller, and the obvious recovery of
+  deleting one to see what happens is the one that loses history. The
+  ambiguity now carries suggestions naming `refs/heads` and `HEAD` as what to
+  compare.
+
+### Breaking
+
+- **A 3.0.0 repository is unreadable by a 2.x binary.** `.ironvcs/` is not a
+  name 2.x knows, so it reports "not a repository" rather than anything
+  diagnostic. `init --compat-layout` and `IRONVCS_LAYOUT=lit` create `.lit/`
+  for exactly this case; `IRONVCS_LAYOUT` is honoured by `clone` too, since
+  `clone` initializes the target. Migration in the other direction is
+  `migrate-layout`.
+
+- **Prometheus metric names are renamed with no alias.** `lit_objects_total`,
+  `lit_objects_size_bytes`, `lit_refs_total`, `lit_cluster_nodes_total` and
+  `lit_cluster_nodes_healthy` are now `ironvcs_*`. Unlike tools and resources
+  these have no dispatch point, so accepting both would mean emitting every
+  series twice for the lifetime of the alias. Dashboards and alert rules
+  scraping these need updating. This is the one rename in this release with no
+  compatibility path.
+
+- **`ironvcs status`'s `clean` and `staged` now mean something different**,
+  because they previously meant nothing usable. Anything that treated
+  `clean: false` as normal, or read `staged` as "files in the index", will see
+  different values. This is a fix, but it is a behaviour change in a field
+  consumers read.
+
+- **The library is `ironvcs`.** `use lit::...` becomes `use ironvcs::...`. The
+  crate on crates.io is `ironvcs`, not `litvc`.
+
+- **The GUI's bundle identifier changed** from `com.nervosys.lit` to
+  `com.nervosys.ironvcs`, so the OS treats a 3.0.0 build as a different
+  application and installed 2.x builds will not upgrade in place.
+
+### Still outstanding
+
+- **The `ic-kdf` pin is still 0.2.24**, carrying the PBKDF2 regression
+  described in the 2.0.0 entry: 614 ms against 298 ms for the 600,000
+  iterations used here, paid on every unlock and every login. IronCrypto has
+  committed the fix for 0.2.25, which is not published. Bump the pin and
+  re-measure before tagging.
+
+- **Cloning from a server still requires an admin account.**
+  `required_role` has no `/api/v1/transport/` arm, so all four transport routes
+  fall to the fail-closed admin default. A clone only reads, and a Reader can
+  already read objects through `/log` and `/show/`, so Reader is the defensible
+  mapping — but widening authorization is a decision about the server's threat
+  model and it is not made here.
+
+- **`checkout <name>` does not fall back to `refs/remotes/<remote>/<name>`**,
+  so a branch a clone fetched cannot be checked out by name. The workaround is
+  to read the remote-tracking ref and check out the hash.
+
+- **Three hostnames now referenced do not necessarily resolve.**
+  `ironvcs.dev` (ontology namespace) and `ironvcs.nervosys.com` (JSON-LD API
+  context) are published in output as of this release. They need to serve those
+  documents for a strict JSON-LD consumer, and `lit-vcs.dev` and
+  `lit.nervosys.com` should keep resolving or redirect, for as long as
+  responses written by 2.x are still being read.
 
 ## [2.0.0] - 2026-10-12
 

@@ -11,7 +11,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -23,7 +23,7 @@ fn test_watch_starts_polling() {
     // Create a file so the watcher has something to scan
     fs::write(temp.path().join("watched.txt"), "content").unwrap();
 
-    let handle = std::thread::spawn(|| lit::commands::watch::execute(500, None));
+    let handle = std::thread::spawn(|| ironvcs::commands::watch::execute(500, None));
 
     std::thread::sleep(std::time::Duration::from_millis(300));
 

@@ -1,8 +1,8 @@
-# Lit — Agentic-First Distributed Version Control System
+# IronVCS — Agentic-First Distributed Version Control System
 
 ## Vision
 
-**Lit is the world's first agentic-first distributed version control system.** It is a complete Git replacement designed for AI agents first and humans second, offering both local and remote distributed version control with post-quantum cryptographic security.
+**IronVCS is the world's first agentic-first distributed version control system.** It is a complete Git replacement designed for AI agents first and humans second, offering both local and remote distributed version control with post-quantum cryptographic security.
 
 The name "Lit" stands on its own — it is not an acronym. Lit illuminates the path forward from Git: a VCS built for the era where autonomous AI agents are the primary authors, reviewers, and operators of code.
 
@@ -12,7 +12,7 @@ The name "Lit" stands on its own — it is not an acronym. Lit illuminates the p
 
 Every interface is designed with machine consumption as the default. Human-readable output is an optional presentation layer on top of structured data.
 
-- **Structured I/O by default**: All commands emit JSON (or optionally MessagePack) to stdout. Human-readable formatting requires an explicit `--human` or `-H` flag, or a `LIT_OUTPUT=human` environment variable.
+- **Structured I/O by default**: All commands emit JSON (or optionally MessagePack) to stdout. Human-readable formatting requires an explicit `--human` or `-H` flag, or a `IRONVCS_OUTPUT=human` environment variable.
 - **Deterministic output schemas**: Every command has a versioned JSON schema. Agents can parse output reliably without fragile regex.
 - **Machine-parseable errors**: Errors are structured objects with error codes, categories, and machine-actionable remediation hints — not freeform strings.
 - **Stdin-driven batch operations**: Agents can pipe structured input (JSONL) for batch `add`, `commit`, `branch`, and other operations.
@@ -20,19 +20,19 @@ Every interface is designed with machine consumption as the default. Human-reada
 
 ### 2. Complete Git Replacement
 
-Lit must be capable of replacing Git entirely in any workflow — local development, distributed collaboration, CI/CD pipelines, or agentic swarm operations.
+IronVCS must be capable of replacing Git entirely in any workflow — local development, distributed collaboration, CI/CD pipelines, or agentic swarm operations.
 
 - **Full VCS feature parity**: init, add, commit, status, log, branch, checkout, merge, rebase, diff, stash, tag, remote, push, pull, clone, fetch, reset, revert, cherry-pick, bisect, blame, reflog.
-- **Git interop bridge**: `lit import-git` and `lit export-git` for migration. Lit can clone from Git URLs and push to Git remotes.
-- **Standard protocols**: HTTPS, SSH, and Lit's native protocol for remote operations, in addition to the existing airgap transports (file://, USB, network shares).
+- **Git interop bridge**: `ironvcs import-git` and `ironvcs export-git` for migration. IronVCS can clone from Git URLs and push to Git remotes.
+- **Standard protocols**: HTTPS, SSH, and IronVCS's native protocol for remote operations, in addition to the existing airgap transports (file://, USB, network shares).
 
 ### 3. Local or Remote Distributed
 
-Lit works identically whether the repository is purely local, synced over LAN, replicated across data centers, or coordinated among a swarm of agents.
+IronVCS works identically whether the repository is purely local, synced over LAN, replicated across data centers, or coordinated among a swarm of agents.
 
 - **Local-first**: Every operation works offline with full history.
-- **Peer-to-peer sync**: No central server required. Any Lit repo can push to or pull from any other.
-- **Optional central server**: `lit serve` launches an HTTP/gRPC API server for team and agent coordination.
+- **Peer-to-peer sync**: No central server required. Any IronVCS repo can push to or pull from any other.
+- **Optional central server**: `ironvcs serve` launches an HTTP/gRPC API server for team and agent coordination.
 - **Swarm mode**: Multiple agents can operate on a shared repository concurrently with conflict-free replicated data types (CRDTs) for metadata and automatic merge strategies.
 
 ### 4. Post-Quantum Secure by Default
@@ -52,7 +52,7 @@ Carried forward from the existing architecture — all cryptographic primitives 
 │  │ CLI     │  │ HTTP/gRPC│  │MCP Server │  │ Rust Library (crate)│ │
 │  │(clap)   │  │ API      │  │(Model     │  │ (programmatic API)  │ │
 │  │         │  │          │  │ Context   │  │                     │ │
-│  │--json   │  │ (serve)  │  │ Protocol) │  │ use lit::Repo;      │ │
+│  │--json   │  │ (serve)  │  │ Protocol) │  │ use ironvcs::Repo;      │ │
 │  │--human  │  │          │  │           │  │                     │ │
 │  └────┬────┘  └────┬─────┘  └─────┬─────┘  └─────────┬───────────┘ │
 │       │            │              │                   │             │
@@ -90,7 +90,7 @@ Carried forward from the existing architecture — all cryptographic primitives 
 │  ┌────────────────────────┴─────────────────────────────────┐       │
 │  │                   Network / Sync Layer                    │       │
 │  │  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌────────────┐  │       │
-│  │  │ HTTPS    │ │ SSH      │ │ Lit://   │ │ Airgap     │  │       │
+│  │  │ HTTPS    │ │ SSH      │ │ IronVCS://   │ │ Airgap     │  │       │
 │  │  │ (fetch,  │ │ (fetch,  │ │ (native  │ │ (USB, file │  │       │
 │  │  │  push)   │ │  push)   │ │  proto)  │ │  shares)   │  │       │
 │  │  └──────────┘ └──────────┘ └──────────┘ └────────────┘  │       │
@@ -116,8 +116,8 @@ Carried forward from the existing architecture — all cryptographic primitives 
 | **API surface**      | CLI only                     | CLI + HTTP + MCP + stdio                                                        |
 | **Merge**            | Not implemented              | ✅ Full 3-way merge with auto-resolution strategies                              |
 | **Diff**             | Not implemented              | ✅ Line-level diff                                                               |
-| **Push/Pull/Clone**  | Stubs                        | ✅ Full implementation over HTTPS, SSH, Lit://, stdio                            |
-| **Config**           | Home-dir only (`~/.lit/`)    | ✅ Repo-local `.lit/config.toml` + global `~/.litconfig.toml`, env var overrides |
+| **Push/Pull/Clone**  | Stubs                        | ✅ Full implementation over HTTPS, SSH, IronVCS://, stdio                            |
+| **Config**           | Home-dir only (`~/.lit/`)    | ✅ Repo-local `.ironvcs/config.toml` + global `~/.litconfig.toml`, env var overrides |
 | **Concurrency**      | Single-threaded command exec | ✅ File-level locking, lock-free reads, parallel object I/O                      |
 | **Object storage**   | Loose objects only           | Loose objects (packfiles planned)                                               |
 | **Batch operations** | One file/command at a time   | ✅ JSONL stdin batch mode for all mutating operations                            |
@@ -133,7 +133,7 @@ Every command returns a JSON object to stdout. The object always contains a `"st
 
 ```bash
 # Agent mode (default) — JSON output
-$ lit status
+$ ironvcs status
 {
   "status": "ok",
   "command": "status",
@@ -146,7 +146,7 @@ $ lit status
 }
 
 # Human mode — familiar format
-$ lit status --human
+$ ironvcs status --human
 On branch main
 Changes to be committed:
   modified:   src/main.rs
@@ -158,7 +158,7 @@ Untracked files:
   new_file.txt
 
 # Error handling — structured
-$ lit checkout nonexistent
+$ ironvcs checkout nonexistent
 {
   "status": "error",
   "command": "checkout",
@@ -174,14 +174,14 @@ $ lit checkout nonexistent
 
 ```bash
 # Environment variable (persistent for agent sessions)
-export LIT_OUTPUT=json       # default
-export LIT_OUTPUT=human      # human-readable
-export LIT_OUTPUT=msgpack    # binary MessagePack (compact)
+export IRONVCS_OUTPUT=json       # default
+export IRONVCS_OUTPUT=human      # human-readable
+export IRONVCS_OUTPUT=msgpack    # binary MessagePack (compact)
 
 # Per-command flag (overrides env)
-lit log --human
-lit log --json
-lit log --output=msgpack
+ironvcs log --human
+ironvcs log --json
+ironvcs log --output=msgpack
 ```
 
 ### Batch Operations via JSONL
@@ -191,7 +191,7 @@ Agents can pipe batched operations through stdin:
 ```bash
 echo '{"op":"add","files":["src/a.rs","src/b.rs"]}
 {"op":"commit","message":"refactor auth module","author":"agent-1"}
-{"op":"branch","name":"feature/new-api","create":true}' | lit batch
+{"op":"branch","name":"feature/new-api","create":true}' | ironvcs batch
 
 # Returns one JSON response per operation:
 {"status":"ok","command":"add","files_added":2}
@@ -203,12 +203,12 @@ echo '{"op":"add","files":["src/a.rs","src/b.rs"]}
 
 ```bash
 # Launch API server for agent swarm access
-$ lit serve --port 8384 --auth-token $LIT_TOKEN
+$ ironvcs serve --port 8384 --auth-token $IRONVCS_TOKEN
 
 # Agents interact via REST
 POST /api/v1/commit
 Content-Type: application/json
-Authorization: Bearer $LIT_TOKEN
+Authorization: Bearer $IRONVCS_TOKEN
 
 {
   "message": "implement feature X",
@@ -228,12 +228,12 @@ Authorization: Bearer $LIT_TOKEN
 
 ### MCP (Model Context Protocol) Server
 
-Lit exposes itself as an MCP tool server, allowing LLM agents (Claude, GPT, etc.) to interact with repositories directly through tool calls:
+IronVCS exposes itself as an MCP tool server, allowing LLM agents (Claude, GPT, etc.) to interact with repositories directly through tool calls:
 
 ```bash
-$ lit mcp-serve --stdio
+$ ironvcs mcp-serve --stdio
 # or
-$ lit mcp-serve --port 8385
+$ ironvcs mcp-serve --port 8385
 ```
 
 MCP tools exposed:
@@ -250,10 +250,10 @@ MCP tools exposed:
 
 ### Rust Library API
 
-Lit is also a library crate for embedding in Rust applications:
+IronVCS is also a library crate for embedding in Rust applications:
 
 ```rust
-use lit::{Repo, CommitOptions, StatusResponse, OutputFormat};
+use ironvcs::{Repo, CommitOptions, StatusResponse, OutputFormat};
 
 let repo = Repo::open(".")?;
 
@@ -299,7 +299,7 @@ println!("Committed: {}", commit.hash.short());
 | ------------- | -------- | ------------------------------------------------------------------------------ |
 | `merge`       | P0       | 3-way merge with configurable strategies (recursive, ours, theirs, agent-auto) |
 | `diff`        | P0       | Line-level diff with structured output (hunks as JSON arrays)                  |
-| `push`        | P0       | Full implementation over HTTPS, SSH, file://, lit://                           |
+| `push`        | P0       | Full implementation over HTTPS, SSH, file://, ironvcs://                           |
 | `pull`        | P0       | Fetch + merge, with auto-rebase option                                         |
 | `clone`       | P0       | Full repository clone over all transports                                      |
 | `fetch`       | P0       | Download objects and refs without merging                                      |
@@ -313,7 +313,7 @@ println!("Committed: {}", commit.hash.short());
 | `bisect`      | P2       | Binary search for bug-introducing commits                                      |
 | `reflog`      | P2       | Reference update history                                                       |
 
-### Agentic Commands (New — Lit-only features)
+### Agentic Commands (New — IronVCS-only features)
 
 | Command      | Description                                                         |
 | ------------ | ------------------------------------------------------------------- |
@@ -322,8 +322,8 @@ println!("Committed: {}", commit.hash.short());
 | `mcp-serve`  | Launch MCP tool server for LLM agents                               |
 | `tx`         | Transaction mode: group operations atomically                       |
 | `search`     | Full-text search of file contents, commit messages, and metadata    |
-| `import-git` | Import a Git repository into Lit format                             |
-| `export-git` | Export a Lit repository to Git format                               |
+| `import-git` | Import a Git repository into IronVCS format                             |
+| `export-git` | Export an IronVCS repository to Git format                               |
 | `snapshot`   | Atomic add-and-commit in one step (common agent workflow)           |
 | `resolve`    | Auto-resolve merge conflicts using configurable strategies          |
 | `watch`      | Watch for filesystem changes and emit events (for agent reactivity) |
@@ -462,9 +462,9 @@ When conflicts occur, they are returned as structured data, not `<<<<<<<` marker
 Agents can then resolve conflicts programmatically:
 
 ```bash
-echo '{"path":"src/auth.rs","resolution":"theirs"}' | lit resolve
+echo '{"path":"src/auth.rs","resolution":"theirs"}' | ironvcs resolve
 # or
-lit resolve src/auth.rs --strategy=theirs
+ironvcs resolve src/auth.rs --strategy=theirs
 ```
 
 ---
@@ -473,13 +473,13 @@ lit resolve src/auth.rs --strategy=theirs
 
 ### Pack Transfer
 
-Lit uses a pack-based transfer protocol similar to Git's smart protocol but with structured negotiation:
+IronVCS uses a pack-based transfer protocol similar to Git's smart protocol but with structured negotiation:
 
 1. **Have/Want negotiation**: Client sends hashes it has; server responds with delta pack of missing objects.
 2. **Delta compression**: Objects are deltified within packs to minimize transfer size.
 3. **Streaming**: Large transfers are streamed, not buffered in memory.
 4. **Resumable**: Interrupted transfers can resume from the last acknowledged pack segment.
-5. **Encrypted**: All wire transfer is encrypted (TLS 1.3 for HTTPS, SSH for SSH, AES-256-GCM for lit://).
+5. **Encrypted**: All wire transfer is encrypted (TLS 1.3 for HTTPS, SSH for SSH, AES-256-GCM for ironvcs://).
 
 ### Transport Matrix
 
@@ -487,7 +487,7 @@ Lit uses a pack-based transfer protocol similar to Git's smart protocol but with
 | ------------- | ------------------------ | ---------------------- | ------------------ |
 | HTTPS         | push, pull, clone, fetch | Bearer token, mTLS     | TLS 1.3            |
 | SSH           | push, pull, clone, fetch | SSH keys               | SSH                |
-| `lit://`      | push, pull, clone, fetch | Pre-shared key         | AES-256-GCM        |
+| `ironvcs://`      | push, pull, clone, fetch | Pre-shared key         | AES-256-GCM        |
 | `file://`     | push, pull, clone, fetch | Filesystem permissions | At-rest encryption |
 | USB/removable | push, pull, clone        | Physical access        | At-rest encryption |
 | Network share | push, pull, clone        | SMB/NFS auth           | At-rest encryption |
@@ -499,12 +499,12 @@ Lit uses a pack-based transfer protocol similar to Git's smart protocol but with
 ### Repository-Level Locking
 
 - **Read operations** (status, log, diff, show, blame): Lock-free. Multiple agents can read concurrently.
-- **Write operations** (commit, merge, push): Acquire a `.lit/lock` file with an advisory lock. Only one write at a time per repository.
-- **Index operations** (add, reset): Acquire `.lit/index.lock`. Can run concurrently with ref operations.
+- **Write operations** (commit, merge, push): Acquire a `.ironvcs/lock` file with an advisory lock. Only one write at a time per repository.
+- **Index operations** (add, reset): Acquire `.ironvcs/index.lock`. Can run concurrently with ref operations.
 
 ### Swarm Coordination
 
-When multiple agents work on the same codebase (via `lit serve`):
+When multiple agents work on the same codebase (via `ironvcs serve`):
 
 - Each agent works on its own branch (automatically namespaced: `agents/<agent-id>/<branch>`).
 - A coordinator agent (or human) merges agent branches into the integration branch.
@@ -517,8 +517,8 @@ When multiple agents work on the same codebase (via `lit serve`):
 
 ```
 1. Command-line arguments     (highest priority)
-2. Environment variables      (LIT_*, e.g., LIT_OUTPUT=json)
-3. Repo-local config          (.lit/config.toml)
+2. Environment variables      (IRONVCS_*, e.g., IRONVCS_OUTPUT=json; legacy LIT_* names are still read)
+3. Repo-local config          (.ironvcs/config.toml)
 4. User global config         (~/.litconfig.toml)
 5. System config              (/etc/lit/config.toml)
 6. Built-in defaults          (lowest priority)
@@ -527,7 +527,7 @@ When multiple agents work on the same codebase (via `lit serve`):
 ### Key Configuration Options
 
 ```toml
-# .lit/config.toml (repo-local)
+# .ironvcs/config.toml (repo-local)
 
 [core]
 default_branch = "main"
@@ -559,7 +559,7 @@ audit_log = true
 
 ## Event System
 
-Lit emits structured events that agents can subscribe to:
+IronVCS emits structured events that agents can subscribe to:
 
 ### Hook System (Git-compatible + Extended)
 
@@ -572,13 +572,13 @@ pre-merge       — Before merge begins
 post-merge      — After merge completes
 pre-receive     — Server-side: before accepting pushed refs
 post-receive    — Server-side: after refs are updated
-file-changed    — When `lit watch` detects filesystem changes
+file-changed    — When `ironvcs watch` detects filesystem changes
 conflict        — When a merge conflict is detected
 ```
 
 Hooks receive structured JSON on stdin with full context about the operation. Hook scripts can be any executable; they receive the event and can return JSON to modify behavior (e.g., a `pre-commit` hook can modify the commit metadata).
 
-### Event Bus (for `lit serve`)
+### Event Bus (for `ironvcs serve`)
 
 The API server provides a WebSocket endpoint at `/events` that streams repository events in real-time:
 
@@ -602,21 +602,21 @@ The API server provides a WebSocket endpoint at `/events` that streams repositor
 ### Import
 
 ```bash
-# Import a Git repository into Lit
-$ lit import-git /path/to/git-repo
+# Import a Git repository into IronVCS
+$ ironvcs import-git /path/to/git-repo
 # or from a Git remote URL
-$ lit import-git https://github.com/user/repo.git
+$ ironvcs import-git https://github.com/user/repo.git
 
 # Converts:
-# - Git objects → Lit objects (rehashed with SHA3+BLAKE3)
-# - Git refs → Lit refs
-# - Git config → Lit config
+# - Git objects → IronVCS objects (rehashed with SHA3+BLAKE3)
+# - Git refs → IronVCS refs
+# - Git config → IronVCS config
 # - .gitignore → .litignore (also reads .gitignore for compatibility)
 ```
 
 Objects are converted in dependency order — a tree's children before the tree,
-a commit's tree and parents before the commit — because a Lit tree records its
-children by Lit hash. If the source is missing an object that something else
+a commit's tree and parents before the commit — because an IronVCS tree records its
+children by IronVCS hash. If the source is missing an object that something else
 references, the import fails and names it rather than storing a reference that
 cannot be resolved.
 
@@ -635,7 +635,7 @@ What remains impossible is a thin pack whose bases are absent from the source
 altogether — the data is simply not there to rebuild from. That is reported
 against the object that needs it, with `git index-pack --fix-thin` as the fix.
 
-Annotated tags are converted to Lit tag objects, so they keep their own hash,
+Annotated tags are converted to IronVCS tag objects, so they keep their own hash,
 tagger and message rather than collapsing into the commit they point at.
 Lightweight tags stay what they are — a ref.
 
@@ -649,18 +649,18 @@ each asserting the object sets match exactly.
 ### Export
 
 ```bash
-# Export Lit repository to Git format
-$ lit export-git /path/to/output
+# Export IronVCS repository to Git format
+$ ironvcs export-git /path/to/output
 
 # Converts:
-# - Lit objects → Git objects (SHA-1 hashed)
-# - Lit refs → Git refs
-# - Lit metadata → Git notes
+# - IronVCS objects → Git objects (SHA-1 hashed)
+# - IronVCS refs → Git refs
+# - IronVCS metadata → Git notes
 ```
 
 ### Coexistence
 
-A repository can contain both `.git/` and `.lit/` directories. Lit ignores `.git/` and Git ignores `.lit/`. This enables gradual migration.
+A repository can contain both `.git/` and `.ironvcs/` directories. IronVCS ignores `.git/` and Git ignores `.ironvcs/`. This enables gradual migration.
 
 ---
 
@@ -670,7 +670,7 @@ All errors have a structured code for programmatic handling:
 
 | Code               | Category    | Example                                |
 | ------------------ | ----------- | -------------------------------------- |
-| `REPO_NOT_FOUND`   | Repository  | No `.lit/` directory found             |
+| `REPO_NOT_FOUND`   | Repository  | No `.ironvcs/` directory found             |
 | `REPO_CORRUPT`     | Repository  | Object hash mismatch                   |
 | `REF_NOT_FOUND`    | Reference   | Branch or tag doesn't exist            |
 | `REF_CONFLICT`     | Reference   | Non-fast-forward push                  |
@@ -712,7 +712,7 @@ All errors have a structured code for programmatic handling:
 - **Audit logging**: HMAC-SHA256 signed, tamper-evident audit trail
 - **Airgap mode**: Complete network isolation with physical transport validation
 - **FIPS 140-3**: Level 1 software module compliance
-- **Wire encryption**: TLS 1.3 (HTTPS), SSH (SSH transport), AES-256-GCM (lit:// protocol)
+- **Wire encryption**: TLS 1.3 (HTTPS), SSH (SSH transport), AES-256-GCM (ironvcs:// protocol)
 - **Authentication**: Bearer tokens, mutual TLS, SSH keys, pre-shared keys
 - **Zero-trust**: All received objects are verified (hash check + optional signature verification)
 
@@ -733,10 +733,12 @@ All errors have a structured code for programmatic handling:
 
 ---
 
-## Directory Structure (.lit/)
+## Directory Structure (.ironvcs/)
+
+Repositories created by earlier versions use `.lit/`, which is still read. `ironvcs migrate-layout` converts an existing repository to `.ironvcs/`.
 
 ```
-.lit/
+.ironvcs/
 ├── HEAD                    # Current branch reference
 ├── config.toml             # Repository configuration
 ├── description             # Repository description
@@ -806,7 +808,7 @@ Implement all missing Git-equivalent features: merge, diff, push, pull, clone, f
 
 ### Phase 2: Agentic Features
 
-Add batch mode, transaction support, `lit serve`, `lit mcp-serve`, event system, agent metadata, swarm coordination.
+Add batch mode, transaction support, `ironvcs serve`, `ironvcs mcp-serve`, event system, agent metadata, swarm coordination.
 
 ### Phase 3: Git Interop
 
@@ -818,9 +820,9 @@ Pack files, delta compression, parallel I/O, memory-mapped object access, large 
 
 ---
 
-## Why Lit, Not Git?
+## Why IronVCS, Not Git?
 
-| Dimension               | Git                         | Lit                                     |
+| Dimension               | Git                         | IronVCS                                     |
 | ----------------------- | --------------------------- | --------------------------------------- |
 | **Designed for**        | Human developers            | AI agents (humans supported)            |
 | **Default output**      | Human text                  | Structured JSON                         |
@@ -840,6 +842,6 @@ Pack files, delta compression, parallel I/O, memory-mapped object access, large 
 
 ## Summary
 
-Lit is not a simplified Git clone. It is a **ground-up rethinking** of version control for the agentic era. Every design decision — from structured output to batch operations to MCP integration — is made with the assumption that the primary user is an autonomous AI agent that needs deterministic, parseable, composable interfaces.
+IronVCS is not a simplified Git clone. It is a **ground-up rethinking** of version control for the agentic era. Every design decision — from structured output to batch operations to MCP integration — is made with the assumption that the primary user is an autonomous AI agent that needs deterministic, parseable, composable interfaces.
 
-Humans are fully supported through the `--human` flag and familiar command names, but they are not the design center. The world has enough tools built for humans and awkwardly adapted for machines. Lit is built for machines and gracefully adapted for humans.
+Humans are fully supported through the `--human` flag and familiar command names, but they are not the design center. The world has enough tools built for humans and awkwardly adapted for machines. IronVCS is built for machines and gracefully adapted for humans.

@@ -1,4 +1,4 @@
-/// Centralized Error Types for Lit
+/// Centralized Error Types for IronVCS
 /// Provides sanitized error messages that don't leak sensitive information
 /// and machine-readable error codes for agentic consumption
 use std::fmt;
@@ -46,7 +46,7 @@ impl ErrorCode {
     }
 }
 
-/// Main error type for Lit operations
+/// Main error type for IronVCS operations
 #[derive(Debug)]
 pub enum LitError {
     /// Encryption-related errors (passphrase, key derivation, etc.)
@@ -170,7 +170,7 @@ impl LitError {
             LitError::Network(_) => "Network operation failed",
             LitError::Repository(msg) => {
                 if msg.contains("not found") || msg.contains("No .lit directory") {
-                    "Not in a Lit repository"
+                    "Not in an IronVCS repository"
                 } else {
                     "Repository error"
                 }
@@ -199,6 +199,41 @@ impl LitError {
     /// Actionable suggestions for agents to resolve the error
     pub fn suggestions(&self) -> Vec<&'static str> {
         match self {
+            // The most common error there is, and it said nothing at all.
+            // `Display` sanitizes every message to "Operation failed", which
+            // for "not in a repository" leaves the caller with no way to tell
+            // it apart from a corrupt object store or a permission problem.
+            // For an agent that is the difference between "cd somewhere else"
+            // and an open-ended investigation, and the message leaks nothing:
+            // the only fact in it is that this directory is not a repository,
+            // which the caller already knows the path of.
+            LitError::General(msg) | LitError::Repository(msg) | LitError::IO(msg)
+                if msg.contains("Not in an IronVCS repository")
+                    || msg.contains("Not an IronVCS repository") =>
+            {
+                vec![
+                    "This directory, and no parent of it, holds a .ironvcs or .lit metadata directory",
+                    "Run `ironvcs init` to create a repository here",
+                    "Or change to a directory inside an existing repository -- the search walks upwards from the working directory",
+                    "A repository created by IronVCS 2.x or Lit uses .lit and is still read, so an old repository is not the cause",
+                ]
+            }
+            // A repository holding both `.lit` and `.ironvcs` is refused, and
+            // the refusal is the whole value of the check: the user has to
+            // decide which directory is the real one. Sanitized to "Operation
+            // failed" it is indistinguishable from any other error, and the
+            // obvious recovery -- delete one and see -- is the one that loses
+            // history.
+            LitError::General(msg) | LitError::IO(msg) | LitError::Repository(msg)
+                if msg.contains(".ironvcs") && msg.contains(".lit") && msg.contains("both") =>
+            {
+                vec![
+                    "This repository holds both .ironvcs and .lit, so which one is the repository is ambiguous",
+                    "That is what an interrupted `migrate-layout` leaves behind",
+                    "Compare refs/heads and HEAD in each, keep the one with the history you want, and move the other aside rather than deleting it",
+                    "Nothing was changed; IronVCS refuses to write until there is one metadata directory",
+                ]
+            }
             // A remote's rejection is the remote's answer, not this process's
             // internal state, and sanitizing it away leaves a clone or a push
             // indistinguishable from a network failure -- the same "Operation
@@ -210,9 +245,9 @@ impl LitError {
             {
                 vec![
                     "The remote refused this request as unauthorized, not unreachable",
-                    "401: no session token was sent, or it has expired -- log in again and pass the token in LIT_TOKEN",
+                    "401: no session token was sent, or it has expired -- log in again and pass the token in IRONVCS_TOKEN",
                     "403: the account authenticated but its role is too low for this route",
-                    "Set LIT_DEBUG=1 to record the remote's own status and message to the secure error log",
+                    "Set IRONVCS_DEBUG=1 to record the remote's own status and message to the secure error log",
                 ]
             }
             // A strict sandbox run refuses when the host cannot enforce every
@@ -232,7 +267,7 @@ impl LitError {
             // encryption cases would otherwise reach the user as a bare
             // "Operation failed" with nothing to act on.
             LitError::General(msg) | LitError::IO(msg)
-                if msg.contains("no Lit encryption header") =>
+                if msg.contains("no IronVCS encryption header") =>
             {
                 vec![
                     "Encryption cannot be enabled for a repository that already has commits",
@@ -240,7 +275,7 @@ impl LitError {
                 ]
             }
             // A key file that has gone missing is not a missing passphrase, and
-            // the generic advice sends the user to set LIT_PASSPHRASE, which
+            // the generic advice sends the user to set IRONVCS_PASSPHRASE, which
             // will not help and risks them "fixing" it by letting a new key be
             // created over data the old one holds.
             LitError::General(msg) | LitError::IO(msg) | LitError::Encryption(msg)
@@ -248,7 +283,7 @@ impl LitError {
             {
                 vec![
                     "The repository is encrypted and its key file is gone; a new key cannot open it",
-                    "Restore the key file from backup, or point key_file in .lit/encryption.toml at it",
+                    "Restore the key file from backup, or point key_file in .ironvcs/encryption.toml at it (.lit/ in a repository that has not been migrated)",
                 ]
             }
             // A key file shared between repositories holds one passphrase, so
@@ -258,15 +293,15 @@ impl LitError {
             {
                 vec![
                     "This key file is shared between repositories and holds a single passphrase",
-                    "Remove key_file from .lit/encryption.toml to give this repository its own key",
+                    "Remove key_file from .ironvcs/encryption.toml to give this repository its own key",
                 ]
             }
             LitError::General(msg) | LitError::IO(msg)
                 if msg.contains("Encryption not initialized") =>
             {
                 vec![
-                    "Set LIT_PASSPHRASE or LIT_PASSPHRASE_FILE to unlock the repository",
-                    "Check encryption settings in .lit/encryption.toml",
+                    "Set IRONVCS_PASSPHRASE or IRONVCS_PASSPHRASE_FILE to unlock the repository",
+                    "Check encryption settings in .ironvcs/encryption.toml (.lit/ in a repository that has not been migrated)",
                 ]
             }
             LitError::Repository(msg)
@@ -316,7 +351,7 @@ impl LitError {
     /// Log detailed error to secure log file (not stdout/stderr)
     pub fn log_detailed(&self) {
         // Only log if debug logging is enabled
-        if std::env::var("LIT_DEBUG").is_ok() {
+        if std::env::var("IRONVCS_DEBUG").is_ok() {
             let log_path = get_secure_log_path();
             if let Ok(path) = log_path {
                 use std::fs::OpenOptions;
@@ -376,8 +411,7 @@ impl From<&str> for LitError {
 
 /// Get secure log file path
 fn get_secure_log_path() -> Result<std::path::PathBuf, String> {
-    let home = dirs::home_dir().ok_or("Could not determine home directory")?;
-    let log_dir = home.join(".lit").join("logs");
+    let log_dir = crate::core::layout::user_dir()?.join("logs");
 
     // Create log directory if it doesn't exist
     std::fs::create_dir_all(&log_dir)

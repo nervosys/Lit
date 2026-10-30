@@ -1,8 +1,8 @@
-# lit Deployment Guide
+# IronVCS Deployment Guide
 
 ## Overview
 
-This guide covers deploying Lit in a high-security computing environment.
+This guide covers deploying IronVCS in a high-security computing environment.
 
 ## Prerequisites
 
@@ -125,7 +125,7 @@ audit_log_path = "~/.lit/audit.log"
    - Large range: `10.0.0.0/8`
 
 3. **List Internal Servers**
-   - DNS names of internal Git/lit servers
+   - DNS names of internal Git/IronVCS servers
    - IP addresses if DNS not available
 
 4. **Update Configuration**
@@ -169,24 +169,24 @@ EOF
 ### Installation Check
 ```bash
 # Verify binary
-which lit              # Linux/macOS
-where.exe lit          # Windows
+which ironvcs              # Linux/macOS
+where.exe ironvcs          # Windows
 
 # Check version
-lit --version
+ironvcs --version
 
 # Test basic command
-lit --help
+ironvcs --help
 ```
 
 ### Configuration Check
 ```bash
 # View configuration
-lit config show
+ironvcs config show
 
 # Test remote validation
-lit remote add test lit://192.168.1.100/test.lit
-lit remote remove test
+ironvcs remote add test ironvcs://192.168.1.100/test.lit
+ironvcs remote remove test
 ```
 
 ### Functional Test
@@ -196,18 +196,18 @@ mkdir test-lit-repo
 cd test-lit-repo
 
 # Initialize
-lit init
+ironvcs init
 
 # Create test file
 echo "Test content" > test.txt
 
 # Add and commit
-lit add test.txt
-lit commit -m "Test commit"
+ironvcs add test.txt
+ironvcs commit -m "Test commit"
 
 # Verify
-lit log
-lit status
+ironvcs log
+ironvcs status
 
 # Cleanup
 cd ..
@@ -218,7 +218,7 @@ rm -rf test-lit-repo
 
 ### Scenario 1: Single User Workstation
 
-1. Install lit using automated script
+1. Install IronVCS using automated script
 2. Configure for local network
 3. Create repositories as needed
 4. No server required
@@ -227,7 +227,7 @@ rm -rf test-lit-repo
 
 ### Scenario 2: Small Team (Shared Network)
 
-1. Install lit on each workstation
+1. Install IronVCS on each workstation
 2. Configure same intranet ranges
 3. Set up shared network location (future)
 4. Each user has local repositories
@@ -240,13 +240,13 @@ rm -rf test-lit-repo
 2. Transfer binary to air-gapped network
 3. Install on each workstation
 4. Configure facility's intranet ranges
-5. Set up internal lit server (future)
+5. Set up internal IronVCS server (future)
 
 **Use Case**: Classified/secure environment
 
 ### Scenario 4: Corporate Department
 
-1. Package lit with corporate tools
+1. Package IronVCS with corporate tools
 2. Deploy via software distribution
 3. Configure organization's networks
 4. Integrate with existing infrastructure
@@ -257,7 +257,7 @@ rm -rf test-lit-repo
 
 ### With Existing Git
 
-lit and Git can coexist:
+IronVCS and Git can coexist:
 
 ```bash
 # Public work - use Git
@@ -265,15 +265,15 @@ cd ~/projects/open-source
 git init
 git remote add origin https://github.com/user/repo.git
 
-# Private work - use lit 
+# Private work - use ironvcs 
 cd ~/projects/classified
-lit init
-lit remote add origin lit://git.internal.company.com/project.lit
+ironvcs init
+ironvcs remote add origin ironvcs://git.internal.company.com/project.lit
 ```
 
 ### With IDEs
 
-Add lit to IDE settings:
+Add IronVCS to IDE settings:
 
 **VS Code**: Add to PATH
 **IntelliJ**: Configure VCS tool path
@@ -290,7 +290,7 @@ stages:
   - build
 
 before_script:
-  - lit clone lit://ci.internal/project.lit
+  - ironvcs clone ironvcs://ci.internal/project.lit
   - cd project
 
 test:
@@ -300,8 +300,8 @@ test:
 build:
   script:
     - build.sh
-    - lit add build-artifacts/
-    - lit commit -m "Build $CI_BUILD_ID"
+    - ironvcs add build-artifacts/
+    - ironvcs commit -m "Build $CI_BUILD_ID"
 ```
 
 ## Maintenance
@@ -338,13 +338,13 @@ tail -f ~/.lit/audit.log
 ```bash
 # Check repository
 cd my-project
-lit status
+ironvcs status
 
 # View history
-lit log --count 20
+ironvcs log --count 20
 
 # List branches
-lit branch --all
+ironvcs branch --all
 ```
 
 ### Backup
@@ -352,10 +352,10 @@ lit branch --all
 #### User Repositories
 ```bash
 # Backup entire project directory
-tar -czf project-backup.tar.gz ~/project/.lit
+tar -czf project-backup.tar.gz ~/project/.ironvcs
 
 # Or use rsync
-rsync -av ~/project/.lit /backup/location/
+rsync -av ~/project/.ironvcs /backup/location/
 ```
 
 #### Configuration
@@ -377,7 +377,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 #### "Not in a lit repository"
 **Solution**: Initialize repository
 ```bash
-lit init
+ironvcs init
 ```
 
 #### "Host not in allowed list"
@@ -388,13 +388,13 @@ lit init
 ```
 
 #### "Protocol not allowed"
-**Solution**: Use lit:// protocol
+**Solution**: Use ironvcs:// (or legacy lit://) protocol
 ```bash
 # Wrong
-lit remote add origin http://server/repo.git
+ironvcs remote add origin http://server/repo.git
 
 # Correct
-lit remote add origin lit://server/repo.lit
+ironvcs remote add origin ironvcs://server/repo.lit
 ```
 
 ### Debug Mode
@@ -406,7 +406,7 @@ export RUST_LOG=debug   # Linux/macOS
 $env:RUST_LOG="debug"   # Windows PowerShell
 
 # Run command
-lit <command>
+ironvcs <command>
 ```
 
 ### Log Analysis
@@ -445,8 +445,8 @@ grep "2025-10-23" ~/.lit/audit.log
 
 ### Command Help
 ```bash
-lit --help              # General help
-lit <command> --help    # Command-specific help
+ironvcs --help              # General help
+ironvcs <command> --help    # Command-specific help
 ```
 
 ### Logs
@@ -481,7 +481,7 @@ lit <command> --help    # Command-specific help
 
 ### Server Deployment (Implemented)
 
-Self-hosting shipped with `lit server serve`. See **`docs/SELF_HOSTING.md`** for
+Self-hosting shipped with `ironvcs server serve`. See **`docs/SELF_HOSTING.md`** for
 the deployment guide and **`docs/NIST_800-171.md`** for the control mapping.
 
 - Named accounts with four roles, PBKDF2-HMAC-SHA512 stored credentials
@@ -491,7 +491,7 @@ the deployment guide and **`docs/NIST_800-171.md`** for the control mapping.
 - System use notification served before authentication
 - An HMAC-chained audit record for every authentication and authorization decision
 
-Note that `lit serve` — the command documented elsewhere in this guide — remains
+Note that `ironvcs serve` — the command documented elsewhere in this guide — remains
 a loopback-only development server with no account system. It is not the one to
 host.
 
@@ -501,8 +501,8 @@ host.
 - Word-level diff with `--word-diff`
 - JSONL batch mode
 - Atomic transactions
-- REST API server (`lit serve`)
-- MCP tool server (`lit mcp-serve`)
+- REST API server (`ironvcs serve`)
+- MCP tool server (`ironvcs mcp-serve`)
 - Git import/export
 - Large file storage (LFS)
 
@@ -523,10 +523,10 @@ host.
 - **Binary**: `~/.cargo/bin/lit`
 - **Config**: `~/.litconfig`
 - **Audit Log**: `~/.lit/audit.log`
-- **Repository**: `.lit/` in project root
+- **Repository**: `.ironvcs/` in project root
 
 ---
 
 **Document Version**: 2.0  
 **Last Updated**: March 2026  
-**For lit Version**: 1.0.0
+**For IronVCS Version**: 1.0.0

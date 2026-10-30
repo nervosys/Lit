@@ -1,6 +1,6 @@
 # Encryption Enhancements
 
-This document describes the enhancements made to the Lit encryption system beyond the initial implementation.
+This document describes the enhancements made to the IronVCS encryption system beyond the initial implementation.
 
 ## Overview
 
@@ -36,7 +36,7 @@ lazy_static! {
 #### Configuration
 Added to `EncryptionConfig`:
 ```toml
-# .lit/encryption.toml
+# .ironvcs/encryption.toml
 enabled = true
 # key_file: omit for a per-repository key under ~/.lit/keys/ (since 1.6.0)
 fips_mode = true
@@ -194,10 +194,10 @@ pub fn get_current_branch_encrypted(
 ### Coverage
 
 **Encrypted Files**:
-- `.lit/refs/heads/*` - Branch references
-- `.lit/refs/tags/*` - Tag references
-- `.lit/refs/remotes/*` - Remote tracking branches
-- `.lit/HEAD` - Current branch or detached commit
+- `.ironvcs/refs/heads/*` - Branch references
+- `.ironvcs/refs/tags/*` - Tag references
+- `.ironvcs/refs/remotes/*` - Remote tracking branches
+- `.ironvcs/HEAD` - Current branch or detached commit
 
 **Encryption Method**: AES-256-GCM (same as objects and index)
 
@@ -265,7 +265,7 @@ Added 4 comprehensive tests:
 ## Enhancement 4: Passphrase Rotation (Pending)
 
 ### Planned Features
-- `lit rotate-key` command to change passphrase
+- `ironvcs rotate-key` command to change passphrase
 - Re-encrypt all repository data with new key
 - Generate new PBKDF2 salt
 - Update key file
@@ -312,7 +312,7 @@ lazy_static = "1.4"    # Static initialization for cache
 
 ### Configuration Schema
 ```toml
-# .lit/encryption.toml
+# .ironvcs/encryption.toml
 enabled = true
 # key_file: omit for a per-repository key under ~/.lit/keys/ (since 1.6.0)
 fips_mode = true
@@ -422,12 +422,12 @@ clear_passphrase_cache();
 ## Future Enhancements
 
 ### Passphrase Rotation
-- Command: `lit rotate-key`
+- Command: `ironvcs rotate-key`
 - Re-encrypt all data with new passphrase
 - Automatic cache invalidation
 
 ### Encrypted Logs
-- Extend encryption to `.lit/logs/`
+- Extend encryption to `.ironvcs/logs/`
 - Protect commit history metadata
 
 ### Key Derivation Presets

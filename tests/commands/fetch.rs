@@ -8,7 +8,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -22,8 +22,8 @@ fn setup_remote_pair() -> (TempDir, TempDir) {
     {
         let _cwd = super::test_helpers::CwdGuard::new(remote.path());
         create_file(remote.path(), "readme.txt", "hello from remote");
-        lit::commands::add::execute(vec!["readme.txt".to_string()]).unwrap();
-        lit::commands::commit::execute("remote initial".to_string(), None).unwrap();
+        ironvcs::commands::add::execute(vec!["readme.txt".to_string()]).unwrap();
+        ironvcs::commands::commit::execute("remote initial".to_string(), None).unwrap();
     }
 
     // Create local repo and add remote
@@ -31,7 +31,7 @@ fn setup_remote_pair() -> (TempDir, TempDir) {
     {
         let _cwd = super::test_helpers::CwdGuard::new(local.path());
         let remote_url = remote.path().to_str().unwrap().to_string();
-        lit::commands::remote::execute(Some(lit::RemoteCommands::Add {
+        ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Add {
             name: "origin".to_string(),
             url: remote_url,
         }))
@@ -47,7 +47,7 @@ fn test_fetch_from_local_remote() {
     let _keep_remote = remote; // prevent drop
     let _cwd = super::test_helpers::CwdGuard::new(local.path());
 
-    let result = lit::commands::fetch::execute("origin".to_string(), Some("main".to_string()));
+    let result = ironvcs::commands::fetch::execute("origin".to_string(), Some("main".to_string()));
     assert!(result.is_ok(), "Fetch should succeed: {:?}", result.err());
     let resp = result.unwrap();
     assert!(
@@ -61,6 +61,6 @@ fn test_fetch_nonexistent_remote() {
     let local = init_test_repo();
     let _cwd = super::test_helpers::CwdGuard::new(local.path());
 
-    let result = lit::commands::fetch::execute("bogus".to_string(), None);
+    let result = ironvcs::commands::fetch::execute("bogus".to_string(), None);
     assert!(result.is_err(), "Fetch from nonexistent remote should fail");
 }

@@ -1,6 +1,6 @@
-//! Native Lit protocol transport (`lit://`) for remote Lit repositories
+//! Native IronVCS protocol transport (`lit://`) for remote IronVCS repositories
 //!
-//! The `lit://` protocol is Lit's native transport using TCP connections
+//! The `lit://` protocol is IronVCS's native transport using TCP connections
 //! with newline-delimited JSON framing. The server side is provided by
 //! `lit serve --daemon`, which accepts TCP connections on the configured
 //! port (default 9418) and processes the same JSON API as the stdio and
@@ -17,7 +17,22 @@ pub const DEFAULT_PORT: u16 = 9418;
 
 /// Check whether a URL uses the lit:// transport
 pub fn is_lit_url(url: &str) -> bool {
-    url.starts_with("lit://")
+    scheme_prefix(url).is_some()
+}
+
+/// The native-transport schemes, new name first.
+///
+/// `ironvcs://` is what the project writes now; `lit://` is the same protocol
+/// under its former name and is still accepted, because a remote URL lives in
+/// someone else's `.ironvcs/remotes` file, in a CI job, or in a wiki page, and
+/// a scheme that stops resolving breaks all of them at once with nothing to
+/// point at. The bytes on the wire are identical -- only the spelling in front
+/// of `://` differs -- so there is no version negotiation to do.
+pub const SCHEMES: [&str; 2] = ["ironvcs://", "lit://"];
+
+/// Which scheme prefix `url` carries, if either.
+pub fn scheme_prefix(url: &str) -> Option<&'static str> {
+    SCHEMES.iter().copied().find(|s| url.starts_with(s))
 }
 
 /// Parsed lit:// URL components
@@ -30,25 +45,29 @@ pub struct LitUrl {
 
 /// Parse a `lit://host[:port]/path` URL into its components
 pub fn parse_lit_url(url: &str) -> Result<LitUrl, String> {
-    let rest = url
-        .strip_prefix("lit://")
-        .ok_or_else(|| format!("Not a lit:// URL: {}", url))?;
+    let scheme = scheme_prefix(url).ok_or_else(|| {
+        format!(
+            "Not an IronVCS native-transport URL (expected {} or {}): {}",
+            SCHEMES[0], SCHEMES[1], url
+        )
+    })?;
+    let rest = &url[scheme.len()..];
 
     let (hostport, path) = rest
         .split_once('/')
-        .ok_or_else(|| format!("Invalid lit:// URL (missing path): {}", url))?;
+        .ok_or_else(|| format!("Invalid {} URL (missing path): {}", scheme, url))?;
 
     let (host, port) = if let Some((h, p)) = hostport.split_once(':') {
         let port_num = p
             .parse::<u16>()
-            .map_err(|_| format!("Invalid port in lit:// URL: {}", p))?;
+            .map_err(|_| format!("Invalid port in {} URL: {}", scheme, p))?;
         (h.to_string(), port_num)
     } else {
         (hostport.to_string(), DEFAULT_PORT)
     };
 
     if host.is_empty() {
-        return Err(format!("Empty host in lit:// URL: {}", url));
+        return Err(format!("Empty host in {} URL: {}", scheme, url));
     }
 
     Ok(LitUrl {

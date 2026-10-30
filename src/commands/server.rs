@@ -128,7 +128,7 @@ impl BoundServer {
             "http"
         };
         eprintln!(
-            "Lit server listening on {}://{}",
+            "IronVCS server listening on {}://{}",
             scheme, context.options.bind
         );
         eprintln!("Repository: {}", self.repo_root.display());

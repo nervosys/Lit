@@ -119,7 +119,7 @@ impl TrustEngine {
     }
 
     fn trust_dir(&self) -> std::path::PathBuf {
-        self.repo_root.join(".lit").join("trust")
+        crate::core::layout::metadata_dir(&self.repo_root).join("trust")
     }
 
     fn score_path(&self, did: &str) -> std::path::PathBuf {

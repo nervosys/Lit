@@ -13,7 +13,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -28,8 +28,8 @@ fn create_commit(repo_path: &std::path::Path, filename: &str, content: &str, mes
 
     let _cwd = super::test_helpers::CwdGuard::new(repo_path);
 
-    lit::commands::add::execute(vec![filename.to_string()]).unwrap();
-    lit::commands::commit::execute(message.to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec![filename.to_string()]).unwrap();
+    ironvcs::commands::commit::execute(message.to_string(), None).unwrap();
 }
 
 fn lit_binary() -> std::path::PathBuf {
@@ -92,10 +92,10 @@ fn test_batch_requires_repository() {
         .output()
         .unwrap();
 
-    // Should fail because there's no .lit directory
+    // Should fail because there's no .ironvcs directory
     assert!(
         !output.status.success()
-            || String::from_utf8_lossy(&output.stderr).contains("Not a lit repository"),
+            || String::from_utf8_lossy(&output.stderr).contains("Not in an IronVCS repository"),
         "Batch should fail outside a repository"
     );
 }

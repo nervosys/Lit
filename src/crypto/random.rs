@@ -1,6 +1,6 @@
 //! The process's random bit generator.
 //!
-//! Everything in Lit that needs unpredictable bytes — AES-GCM nonces, PBKDF2
+//! Everything in IronVCS that needs unpredictable bytes — AES-GCM nonces, PBKDF2
 //! salts, session tokens — draws them from here.
 //!
 //! ## Why a DRBG and not the OS directly
@@ -9,7 +9,7 @@
 //! `aes_gcm::aead::OsRng`, while `crypto::fips` claimed "DRBG (NIST SP 800-90A
 //! Rev. 1)" in its header. That claim was not true of the code: an OS CSPRNG
 //! is a fine entropy source but it is not an SP 800-90A construction, and
-//! nothing in Lit was running the health tests that specification asks for.
+//! nothing in IronVCS was running the health tests that specification asks for.
 //!
 //! [`ic_drbg::Rng`] is the construction: an HMAC_DRBG over SHA-256, seeded
 //! with 48 bytes of OS entropy plus a 16-byte nonce, reseeding from the OS

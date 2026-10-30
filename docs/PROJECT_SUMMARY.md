@@ -1,8 +1,8 @@
-# lit Project Summary
+# IronVCS Project Summary
 
 ## Project Overview
 
-**Lit** is an agentic-first distributed version control system written in Rust, designed for AI agents first and humans second. It provides post-quantum cryptographic security, structured machine-readable output, and native API server and MCP integration for autonomous agent workflows in high-security environments.
+**IronVCS** is an agentic-first distributed version control system written in Rust, designed for AI agents first and humans second. It provides post-quantum cryptographic security, structured machine-readable output, and native API server and MCP integration for autonomous agent workflows in high-security environments.
 
 ## Project Status
 
@@ -17,33 +17,33 @@
 ## Key Features Implemented
 
 ### Core Version Control
-- ✅ Repository initialization (`lit init`)
-- ✅ File staging (`lit add`)
-- ✅ Committing changes (`lit commit`)
-- ✅ Status checking (`lit status`)
-- ✅ History viewing (`lit log`)
-- ✅ Branch management (`lit branch`)
-- ✅ Checkout operations (`lit checkout`)
-- ✅ Object inspection (`lit show`)
-- ✅ Remote configuration (`lit remote`)
+- ✅ Repository initialization (`ironvcs init`)
+- ✅ File staging (`ironvcs add`)
+- ✅ Committing changes (`ironvcs commit`)
+- ✅ Status checking (`ironvcs status`)
+- ✅ History viewing (`ironvcs log`)
+- ✅ Branch management (`ironvcs branch`)
+- ✅ Checkout operations (`ironvcs checkout`)
+- ✅ Object inspection (`ironvcs show`)
+- ✅ Remote configuration (`ironvcs remote`)
 
 ### Security Features
 - ✅ Intranet-only network restrictions
 - ✅ IP address whitelisting (CIDR notation)
 - ✅ Hostname whitelisting
-- ✅ Protocol enforcement (lit:// only)
+- ✅ Protocol enforcement (ironvcs:// or legacy lit://)
 - ✅ Audit logging of network operations
 - ✅ Configuration management
 
 ### Agentic & Structured Output
 - ✅ JSON-first structured responses for all commands
 - ✅ Human-readable, JSON, and MsgPack output formats (`--output`)
-- ✅ JSONL batch mode (`lit batch`)
-- ✅ Atomic transactions (`lit tx begin/commit/rollback`)
-- ✅ Snapshot command (`lit snapshot`)
-- ✅ Full-text search (`lit search`)
-- ✅ MCP tool server (`lit mcp-serve`)
-- ✅ REST API server (`lit serve`)
+- ✅ JSONL batch mode (`ironvcs batch`)
+- ✅ Atomic transactions (`ironvcs tx begin/commit/rollback`)
+- ✅ Snapshot command (`ironvcs snapshot`)
+- ✅ Full-text search (`ironvcs search`)
+- ✅ MCP tool server (`ironvcs mcp-serve`)
+- ✅ REST API server (`ironvcs serve`)
 
 ### Storage & Objects
 - ✅ Content-addressable storage (SHA3-512 + BLAKE3 composite)
@@ -76,7 +76,7 @@ lit/
 │   │   ├── objects.rs       # Object store
 │   │   └── index.rs         # Staging area
 │   ├── network/             # Security & transport layer
-│   │   ├── transport.rs     # Transport detection (Local/HTTPS/SSH/lit://)
+│   │   ├── transport.rs     # Transport detection (Local/HTTPS/SSH/ironvcs://)
 │   │   ├── validator.rs     # Network validation
 │   │   ├── airgap.rs        # Air-gapped environment support
 │   │   └── audit.rs         # Audit logging with tamper detection
@@ -114,7 +114,7 @@ lit/
 
 ### Storage Format
 ```
-.lit/
+.ironvcs/
 ├── HEAD                    # Current reference
 ├── config                  # Repo configuration
 ├── description             # Repo description
@@ -134,7 +134,7 @@ lit/
 ## Security Model
 
 ### Network Restrictions
-1. **Protocol Whitelist**: Only `lit://` protocol allowed
+1. **Protocol Whitelist**: Only `ironvcs://` (or legacy `lit://`) protocol allowed
 2. **IP Whitelist**: CIDR range validation (default: private networks)
 3. **Hostname Whitelist**: Explicit allowed hosts
 4. **Audit Logging**: All network access logged
@@ -158,32 +158,32 @@ audit_log_path = "~/.lit/audit.log"
 ### Basic Workflow
 ```bash
 # Initialize repository
-$ lit init
+$ ironvcs init
 
 # Stage files
-$ lit add file.txt
-$ lit add .
+$ ironvcs add file.txt
+$ ironvcs add .
 
 # Commit
-$ lit commit -m "Initial commit"
+$ ironvcs commit -m "Initial commit"
 
 # View status and history
-$ lit status
-$ lit log
+$ ironvcs status
+$ ironvcs log
 
 # Branch operations
-$ lit branch feature-x
-$ lit checkout feature-x
-$ lit checkout -b feature-y
+$ ironvcs branch feature-x
+$ ironvcs checkout feature-x
+$ ironvcs checkout -b feature-y
 ```
 
 ### Network Operations
 ```bash
 # Configure intranet remote
-$ lit remote add origin lit://192.168.1.100/repo.lit
+$ ironvcs remote add origin ironvcs://192.168.1.100/repo.lit
 
 # View configuration
-$ lit config show
+$ ironvcs config show
 
 # Check audit log
 $ cat ~/.lit/audit.log
@@ -250,12 +250,12 @@ cargo test -- --test-threads=1
 
 ## Comparison with Git
 
-| Feature         | Git                | lit                                      |
+| Feature         | Git                | IronVCS                                  |
 | --------------- | ------------------ | ---------------------------------------- |
 | Hash            | SHA-1              | SHA3-512 + BLAKE3 (quantum-resistant)    |
 | Hash Length     | 40 hex             | 192 hex characters                       |
 | Network         | Internet           | Intranet only                            |
-| Protocol        | Multiple           | lit:// only                              |
+| Protocol        | Multiple           | ironvcs:// or legacy lit:// only                 |
 | Security        | Standard           | Enforced whitelist + quantum-safe crypto |
 | Audit           | Optional           | Built-in                                 |
 | Signatures      | GPG (RSA)          | ML-DSA (Dilithium5) - quantum-resistant  |
@@ -303,14 +303,14 @@ cp .litconfig.example ~/.litconfig
 # Add your intranet networks and hosts
 
 # Verify installation
-lit --version
+ironvcs --version
 ```
 
 ## Future Enhancements
 
 ### Planned Features
-1. **lit Server**
-   - ~~Implement lit:// protocol server~~ ✅ (TCP daemon via `lit serve --daemon`)
+1. **IronVCS Server**
+   - ~~Implement ironvcs:// protocol server~~ ✅ (TCP daemon via `ironvcs serve --daemon`)
    - Repository hosting
    - Authentication/authorization
    - Push/pull operations
@@ -331,7 +331,7 @@ lit --version
    - Diff viewer
    - GUI client
    - IDE integration
-   - Migration tools (Git ↔ Lit)
+   - Migration tools (Git ↔ IronVCS)
 
 ## Development
 
@@ -361,7 +361,7 @@ AGPL-3.0-or-later — See LICENSE file for details. Commercial licensing: licens
 
 ## Conclusion
 
-lit successfully implements a simplified version control system suitable for high-security intranet environments. It provides essential VCS functionality while enforcing strict network restrictions and maintaining security through built-in audit logging.
+IronVCS successfully implements a simplified version control system suitable for high-security intranet environments. It provides essential VCS functionality while enforcing strict network restrictions and maintaining security through built-in audit logging.
 
 The project demonstrates:
 - ✅ Core version control operations
@@ -371,7 +371,7 @@ The project demonstrates:
 - ✅ Comprehensive documentation
 - ✅ Production-ready code quality
 
-lit is ready for deployment in environments where:
+IronVCS is ready for deployment in environments where:
 - Internet access is prohibited
 - Security auditing is required
 - Version control is needed
@@ -379,7 +379,7 @@ lit is ready for deployment in environments where:
 
 ---
 
-**Project**: Lit - The Agentic-First Distributed VCS  
+**Project**: IronVCS - The Agentic-First Distributed VCS  
 **Version**: 1.0.0  
 **Language**: Rust  
 **License**: AGPL-3.0-or-later  

@@ -12,9 +12,9 @@ pub struct Reference {
     pub hash: String,
 }
 
-/// Get the Lit directory path
+/// Get the IronVCS directory path
 pub fn get_lit_dir(repo_path: &Path) -> PathBuf {
-    repo_path.join(".lit")
+    crate::core::layout::metadata_dir(repo_path)
 }
 
 /// The encryption manager guarding a repository's refs.
@@ -99,9 +99,9 @@ fn save_refs_index(repo_path: &Path, refs: &BTreeMap<String, String>) -> Result<
         .map_err(|e| format!("Failed to write ref index: {}", e))
 }
 
-/// Check if a directory is a Lit repository
+/// Check if a directory is an IronVCS repository
 pub fn is_lit_repo(path: &Path) -> bool {
-    get_lit_dir(path).exists()
+    crate::core::layout::is_repo(path)
 }
 
 /// Find the repository root from current directory
@@ -115,7 +115,7 @@ pub fn find_repo_root() -> Result<PathBuf, String> {
         }
 
         if !current.pop() {
-            return Err("Not in a Lit repository".to_string());
+            return Err("Not in an IronVCS repository".to_string());
         }
     }
 }

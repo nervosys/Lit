@@ -73,7 +73,7 @@ fn plaintext_of(path: &Path, old_manager: &EncryptionManager) -> Result<Vec<u8>,
 /// being loose files — was not, so rotation left the whole ref namespace
 /// encrypted under the old key.
 fn encrypted_blobs(repo_path: &Path) -> Vec<PathBuf> {
-    let lit = repo_path.join(".lit");
+    let lit = crate::core::layout::metadata_dir(repo_path);
     let mut paths = vec![lit.join("index"), lit.join("HEAD"), lit.join("refs.enc")];
 
     // Loose refs, for a repository that predates the encrypted ref index.
@@ -119,7 +119,7 @@ pub fn rotate_with_passphrases(
 
     // --- Read everything under the old key ---
 
-    let objects_dir = repo_path.join(".lit").join("objects");
+    let objects_dir = crate::core::layout::metadata_dir(&repo_path).join("objects");
     let mut objects = Vec::new();
     if objects_dir.exists() {
         for entry in walkdir::WalkDir::new(&objects_dir)

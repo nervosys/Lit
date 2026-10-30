@@ -62,8 +62,22 @@ fn add_file(
     store: &ObjectStore,
     index: &mut Index,
 ) -> Result<(), crate::errors::LitError> {
-    // Skip .lit directory
-    if file_path.starts_with(repo_root.join(".lit")) {
+    // Never stage a metadata directory's contents, under either spelling.
+    //
+    // This checked only `metadata_dir`, which is whichever directory this
+    // repository actually uses -- so in an `.ironvcs` repository an explicit
+    // `add .lit` staged the legacy directory's objects and refs as if they
+    // were the user's files. A repository that still had a `.lit` from before
+    // a migration would quietly get its old metadata committed into history.
+    //
+    // Checking every component rather than just the prefix also covers a
+    // nested one, which `starts_with` against the repository root would miss:
+    // a vendored or test fixture repository inside the working tree has its
+    // own metadata directory, and that is not content either.
+    if file_path
+        .components()
+        .any(|c| crate::core::layout::is_metadata_dir_name(&c.as_os_str().to_string_lossy()))
+    {
         return Ok(());
     }
 

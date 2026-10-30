@@ -60,7 +60,7 @@ const NONCE_SIZE: usize = 12;
 /// AES-GCM authentication tag size in bytes (128 bits).
 ///
 /// IronCrypto's AEAD interface keeps the tag separate from the ciphertext,
-/// where RustCrypto's appended it. Lit's on-disk layout is unchanged — the tag
+/// where RustCrypto's appended it. IronVCS's on-disk layout is unchanged — the tag
 /// still follows the ciphertext — so this constant is where the two meet.
 const TAG_SIZE: usize = 16;
 
@@ -162,12 +162,25 @@ pub fn default_key_file(repo_path: &Path) -> String {
     hasher.update(absolute.to_string_lossy().as_bytes());
     let digest = hex::encode(hasher.finalize());
 
-    format!("~/.lit/keys/{}-{}.key", label, &digest[..12])
+    format!(
+        "{}/keys/{}-{}.key",
+        crate::core::layout::user_dir_tilde(),
+        label,
+        &digest[..12]
+    )
 }
 
-/// The legacy key path every doc and example used before key files became
-/// per-repository. Still honoured when a config names it explicitly.
-const SHARED_KEY_FILE: &str = "~/.lit/encryption.key";
+/// The shared key paths every doc and example used before key files became
+/// per-repository. Still honoured when a config names one explicitly.
+///
+/// Both spellings are listed because this is used to recognise that a config
+/// points at the shared key, in order to explain a rejected passphrase. A
+/// machine installed after the rename shares `~/.ironvcs/encryption.key`; one
+/// from before shares `~/.lit/encryption.key`. Recognising only one would drop
+/// the explanation exactly where it is needed, and the bare "Invalid
+/// passphrase" it falls back to is the message that sends people looking for a
+/// problem with their passphrase instead of with their key file.
+const SHARED_KEY_FILES: [&str; 2] = ["~/.ironvcs/encryption.key", "~/.lit/encryption.key"];
 
 /// Add the one explanation a rejected passphrase usually needs.
 ///
@@ -177,28 +190,34 @@ const SHARED_KEY_FILE: &str = "~/.lit/encryption.key";
 /// the whole shape of the shared-key-file problem, and it is worth naming at
 /// the point it bites rather than leaving it to be rediscovered.
 fn explain_key_failure(error: String, key_file: &Path) -> String {
-    let is_shared = fs::canonicalize(shellexpand::tilde(SHARED_KEY_FILE).as_ref())
-        .ok()
-        .zip(fs::canonicalize(key_file).ok())
-        .is_some_and(|(shared, actual)| shared == actual);
+    let actual = fs::canonicalize(key_file).ok();
+    let shared = SHARED_KEY_FILES.iter().find(|candidate| {
+        fs::canonicalize(shellexpand::tilde(*candidate).as_ref())
+            .ok()
+            .zip(actual.clone())
+            .is_some_and(|(shared, actual)| shared == actual)
+    });
 
-    if !is_shared || !error.contains("Invalid passphrase") {
+    let Some(shared) = shared else {
+        return error;
+    };
+    if !error.contains("Invalid passphrase") {
         return error;
     }
 
     format!(
-        "{error}. This repository uses the shared key file {SHARED_KEY_FILE}, \
-         which holds a single passphrase for every repository configured to use \
-         it — so another repository's passphrase will be rejected here. Remove \
-         the key_file line from .lit/encryption.toml to get a key file of this \
-         repository's own."
+        "{error}. This repository uses the shared key file {shared}, which \
+         holds a single passphrase for every repository configured to use it — \
+         so another repository's passphrase will be rejected here. Remove the \
+         key_file line from the repository's encryption.toml to get a key file \
+         of this repository's own."
     )
 }
 
 impl EncryptionConfig {
     /// Load configuration from repository
     pub fn load(repo_path: &Path) -> Result<Self, String> {
-        let config_path = repo_path.join(".lit").join("encryption.toml");
+        let config_path = crate::core::layout::metadata_dir(repo_path).join("encryption.toml");
 
         if !config_path.exists() {
             return Ok(EncryptionConfig {
@@ -236,7 +255,7 @@ impl EncryptionConfig {
 
     /// Save configuration to repository
     pub fn save(&self, repo_path: &Path) -> Result<(), String> {
-        let config_path = repo_path.join(".lit").join("encryption.toml");
+        let config_path = crate::core::layout::metadata_dir(repo_path).join("encryption.toml");
 
         let content = toml::to_string_pretty(self)
             .map_err(|e| format!("Failed to serialize encryption config: {}", e))?;
@@ -1009,22 +1028,22 @@ pub fn clear_cached_passphrase(repo_path: &str) {
 
 /// Get passphrase from non-interactive sources
 ///
-/// Priority: LIT_PASSPHRASE env var > LIT_PASSPHRASE_FILE env var > cache
+/// Priority: IRONVCS_PASSPHRASE env var > IRONVCS_PASSPHRASE_FILE env var > cache
 /// Returns None if no non-interactive source is available.
 /// SECURITY: Returns Zeroizing<String> to ensure passphrase is cleared from memory.
 fn get_passphrase_non_interactive(
     repo_path: &str,
     config: &EncryptionConfig,
 ) -> Option<Zeroizing<String>> {
-    // 1. Check LIT_PASSPHRASE env var
-    if let Ok(pass) = std::env::var("LIT_PASSPHRASE") {
+    // 1. Check IRONVCS_PASSPHRASE env var
+    if let Ok(pass) = std::env::var("IRONVCS_PASSPHRASE") {
         if !pass.is_empty() {
             return Some(Zeroizing::new(pass));
         }
     }
 
-    // 2. Check LIT_PASSPHRASE_FILE env var
-    if let Ok(path) = std::env::var("LIT_PASSPHRASE_FILE") {
+    // 2. Check IRONVCS_PASSPHRASE_FILE env var
+    if let Ok(path) = std::env::var("IRONVCS_PASSPHRASE_FILE") {
         if let Ok(pass) = std::fs::read_to_string(&path) {
             let pass = pass
                 .trim_end_matches('\n')
@@ -1057,7 +1076,7 @@ fn get_passphrase_non_interactive(
 
 /// Prompt user for passphrase securely via CLI
 ///
-/// Priority: LIT_PASSPHRASE env > LIT_PASSPHRASE_FILE > cache > interactive prompt.
+/// Priority: IRONVCS_PASSPHRASE env > IRONVCS_PASSPHRASE_FILE > cache > interactive prompt.
 /// In non-interactive mode (default for agents), returns error if no passphrase
 /// is available from env/file/cache.
 pub fn prompt_for_passphrase(
@@ -1074,8 +1093,8 @@ pub fn prompt_for_passphrase(
     // (the default for agents, pipes, and CI). Fail fast with remediation.
     if !std::io::stdin().is_terminal() {
         return Err(
-            "no passphrase available and no interactive terminal; set LIT_PASSPHRASE or \
-             LIT_PASSPHRASE_FILE"
+            "no passphrase available and no interactive terminal; set IRONVCS_PASSPHRASE or \
+             IRONVCS_PASSPHRASE_FILE"
                 .to_string(),
         );
     }
@@ -1131,18 +1150,18 @@ fn validate_passphrase_strength(passphrase: &str) -> Result<(), String> {
 
 /// Prompt for passphrase confirmation (for new passphrases)
 ///
-/// Priority: LIT_PASSPHRASE env > LIT_PASSPHRASE_FILE > interactive prompt (with confirmation).
+/// Priority: IRONVCS_PASSPHRASE env > IRONVCS_PASSPHRASE_FILE > interactive prompt (with confirmation).
 pub fn prompt_for_passphrase_confirmation(prompt_text: &str) -> Result<Zeroizing<String>, String> {
-    // Check LIT_PASSPHRASE env var
-    if let Ok(pass) = std::env::var("LIT_PASSPHRASE") {
+    // Check IRONVCS_PASSPHRASE env var
+    if let Ok(pass) = std::env::var("IRONVCS_PASSPHRASE") {
         if !pass.is_empty() {
             validate_passphrase_strength(&pass)?;
             return Ok(Zeroizing::new(pass));
         }
     }
 
-    // Check LIT_PASSPHRASE_FILE env var
-    if let Ok(path) = std::env::var("LIT_PASSPHRASE_FILE") {
+    // Check IRONVCS_PASSPHRASE_FILE env var
+    if let Ok(path) = std::env::var("IRONVCS_PASSPHRASE_FILE") {
         if let Ok(pass) = std::fs::read_to_string(&path) {
             let pass = pass
                 .trim_end_matches('\n')
@@ -1158,8 +1177,8 @@ pub fn prompt_for_passphrase_confirmation(prompt_text: &str) -> Result<Zeroizing
     // Agent safety: never block on an interactive prompt when there is no TTY.
     if !std::io::stdin().is_terminal() {
         return Err(
-            "no passphrase available and no interactive terminal; set LIT_PASSPHRASE or \
-             LIT_PASSPHRASE_FILE"
+            "no passphrase available and no interactive terminal; set IRONVCS_PASSPHRASE or \
+             IRONVCS_PASSPHRASE_FILE"
                 .to_string(),
         );
     }
@@ -1225,9 +1244,9 @@ impl EncryptionManager {
     /// source when encryption is enabled and one is available.
     ///
     /// Every command builds its object store through `ObjectStore::new`, which
-    /// returns `Self` rather than a `Result` and must not prompt — Lit is
-    /// zero-prompt by design. So the passphrase comes from `LIT_PASSPHRASE`,
-    /// `LIT_PASSPHRASE_FILE` or the cache, and nothing else.
+    /// returns `Self` rather than a `Result` and must not prompt — IronVCS is
+    /// zero-prompt by design. So the passphrase comes from `IRONVCS_PASSPHRASE`,
+    /// `IRONVCS_PASSPHRASE_FILE` or the cache, and nothing else.
     ///
     /// With encryption enabled and no source available the manager stays
     /// uninitialized on purpose: the first encrypt or decrypt then reports
@@ -1332,7 +1351,7 @@ impl EncryptionManager {
         let Some(repo) = self.repo_path.as_deref() else {
             return Ok(());
         };
-        let lit = Path::new(repo).join(".lit");
+        let lit = crate::core::layout::metadata_dir(Path::new(repo));
 
         let index_is_encrypted = fs::read(lit.join("index"))
             .map(|data| Self::is_encrypted_payload(&data))
@@ -1422,7 +1441,7 @@ impl EncryptionManager {
                     .is_some_and(|version| *version != ENCRYPTION_VERSION)
                 {
                     return Err(
-                        "This data has no Lit encryption header. Encryption cannot be \
+                        "This data has no IronVCS encryption header. Encryption cannot be \
                          enabled for a repository that already contains unencrypted \
                          commits — start a new encrypted repository and import into it."
                             .to_string(),

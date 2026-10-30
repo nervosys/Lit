@@ -69,7 +69,9 @@ impl std::fmt::Display for ContentId {
 }
 
 fn peers_dir(repo_root: &Path) -> std::path::PathBuf {
-    repo_root.join(".lit").join("federation").join("peers")
+    crate::core::layout::metadata_dir(repo_root)
+        .join("federation")
+        .join("peers")
 }
 
 /// Add a new peer
@@ -153,7 +155,9 @@ pub fn update_peer_sync(repo_root: &Path, did: &str, head: &str) -> Result<(), L
 /// Generate a want list — CIDs this repo wants from peers
 pub fn generate_want_list(repo_root: &Path) -> Result<Vec<String>, LitError> {
     // Check for any refs that reference objects we don't have locally
-    let refs_dir = repo_root.join(".lit").join("refs").join("remotes");
+    let refs_dir = crate::core::layout::metadata_dir(repo_root)
+        .join("refs")
+        .join("remotes");
     if !refs_dir.exists() {
         return Ok(Vec::new());
     }
@@ -180,8 +184,7 @@ pub fn generate_want_list(repo_root: &Path) -> Result<Vec<String>, LitError> {
                 continue;
             }
 
-            let obj_path = repo_root
-                .join(".lit")
+            let obj_path = crate::core::layout::metadata_dir(repo_root)
                 .join("objects")
                 .join(&hash[..2])
                 .join(&hash[2..]);
@@ -217,7 +220,9 @@ mod tests {
     #[test]
     fn a_malformed_remote_ref_does_not_panic_the_want_list() {
         let dir = tmp_dir();
-        let remotes = dir.path().join(".lit").join("refs").join("remotes");
+        let remotes = crate::core::layout::metadata_dir(dir.path())
+            .join("refs")
+            .join("remotes");
         fs::create_dir_all(&remotes).unwrap();
 
         // Each of these would have panicked on `&hash[..2]`, which ran before

@@ -9,7 +9,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -24,8 +24,8 @@ fn create_commit(repo_path: &std::path::Path, filename: &str, content: &str, mes
 
     let _cwd = super::test_helpers::CwdGuard::new(repo_path);
 
-    lit::commands::add::execute(vec![filename.to_string()]).unwrap();
-    lit::commands::commit::execute(message.to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec![filename.to_string()]).unwrap();
+    ironvcs::commands::commit::execute(message.to_string(), None).unwrap();
 }
 
 #[test]
@@ -37,8 +37,8 @@ fn test_merge_fast_forward() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Create a branch and add a commit on it
-    lit::commands::branch::execute(Some("feature".to_string()), false, false).unwrap();
-    lit::commands::checkout::execute("feature".to_string(), false).unwrap();
+    ironvcs::commands::branch::execute(Some("feature".to_string()), false, false).unwrap();
+    ironvcs::commands::checkout::execute("feature".to_string(), false).unwrap();
     create_commit(
         temp.path(),
         "feature.txt",
@@ -47,8 +47,8 @@ fn test_merge_fast_forward() {
     );
 
     // Switch back to main and merge feature (should fast-forward)
-    lit::commands::checkout::execute("main".to_string(), false).unwrap();
-    let result = lit::commands::merge::execute("feature".to_string(), None);
+    ironvcs::commands::checkout::execute("main".to_string(), false).unwrap();
+    let result = ironvcs::commands::merge::execute("feature".to_string(), None);
     assert!(result.is_ok(), "Merge should succeed: {:?}", result.err());
     let resp = result.unwrap();
     assert!(resp.merged, "Merge should be marked as merged");
@@ -65,7 +65,7 @@ fn test_merge_already_up_to_date() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Merge current branch into itself
-    let result = lit::commands::merge::execute("main".to_string(), None);
+    let result = ironvcs::commands::merge::execute("main".to_string(), None);
     assert!(
         result.is_ok(),
         "Self-merge should succeed: {:?}",
@@ -83,6 +83,6 @@ fn test_merge_with_nonexistent_branch() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::merge::execute("nonexistent".to_string(), None);
+    let result = ironvcs::commands::merge::execute("nonexistent".to_string(), None);
     assert!(result.is_err(), "Merge with nonexistent branch should fail");
 }

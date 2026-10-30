@@ -21,7 +21,7 @@ pub fn execute(
     let repo_root = find_repo_root()?;
     let store = ObjectStore::new(&repo_root);
 
-    let merge_dir = repo_root.join(".lit").join("merge");
+    let merge_dir = crate::core::layout::metadata_dir(&repo_root).join("merge");
     if !merge_dir.exists() {
         return Err("No merge in progress. Nothing to resolve.".into());
     }
@@ -160,7 +160,7 @@ fn finalize_merge(
     repo_root: &std::path::Path,
     store: &ObjectStore,
 ) -> Result<ResolveResponse, crate::errors::LitError> {
-    let merge_dir = repo_root.join(".lit").join("merge");
+    let merge_dir = crate::core::layout::metadata_dir(repo_root).join("merge");
 
     // Check no remaining conflicts
     let conflicts_path = merge_dir.join("conflicts.json");

@@ -118,7 +118,7 @@ pub fn execute_at(
 
     if merge_result.has_conflicts && strategy == MergeStrategy::Recursive {
         // Write conflict state for later resolution
-        let conflict_dir = repo_root.join(".lit").join("merge");
+        let conflict_dir = crate::core::layout::metadata_dir(&repo_root).join("merge");
         std::fs::create_dir_all(&conflict_dir)
             .map_err(|e| format!("Failed to create merge state dir: {}", e))?;
 
@@ -177,7 +177,7 @@ pub fn execute_at(
     )?;
 
     // Clean up any merge state
-    let merge_dir = repo_root.join(".lit").join("merge");
+    let merge_dir = crate::core::layout::metadata_dir(&repo_root).join("merge");
     if merge_dir.exists() {
         let _ = std::fs::remove_dir_all(&merge_dir);
     }

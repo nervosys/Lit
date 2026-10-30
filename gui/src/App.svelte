@@ -67,7 +67,7 @@
   <div class="main-area">
     <div class="top-bar">
       <div class="top-bar-left">
-        <span class="logo">Lit</span>
+        <span class="logo">IronVCS</span>
         {#if currentBranch}
           <span class="branch-badge">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">

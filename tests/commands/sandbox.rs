@@ -10,14 +10,14 @@
 //! They go through `execute_run_at` rather than the working directory, so they
 //! do not mutate process-global state and can run in parallel.
 
-use lit::commands::sandbox::{execute_init_from, execute_run_at, RunOptions};
+use ironvcs::commands::sandbox::{execute_init_from, execute_run_at, RunOptions};
 use tempfile::TempDir;
 
 /// A repository with one sandbox in it, ready to run something.
 fn repo_with_sandbox(name: &str) -> (TempDir, std::path::PathBuf) {
     let dir = TempDir::new().unwrap();
     let root = dir.path().to_path_buf();
-    lit::commands::init::execute(false, Some(root.to_string_lossy().into_owned())).unwrap();
+    ironvcs::commands::init::execute(false, Some(root.to_string_lossy().into_owned())).unwrap();
     execute_init_from(root.clone(), root.clone(), Some(name.to_string()))
         .expect("sandbox should initialise");
     (dir, root)

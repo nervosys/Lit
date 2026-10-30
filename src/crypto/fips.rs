@@ -12,7 +12,7 @@
 ///
 /// Every algorithm below comes from IronCrypto (the IronSecurity stack), which
 /// carries the published vectors for each primitive in its own test suite. The
-/// known-answer tests here are Lit's own gate, run in this process before Lit
+/// known-answer tests here are IronVCS's own gate, run in this process before IronVCS
 /// performs any AES-GCM operation; they are not a substitute for a CMVP
 /// validation, which no pure-Rust module currently holds.
 use ic_core::traits::{Digest, Mac};
@@ -25,7 +25,7 @@ use zeroize::Zeroize;
 static FIPS_MODE_ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// FIPS 140-3 security level (1-4)
-/// Lit targets Level 1: Software-based cryptographic module
+/// IronVCS targets Level 1: Software-based cryptographic module
 ///
 /// FIPS 140-3 maintains the 4-level security hierarchy from 140-2:
 /// - Level 1: Basic security (software cryptography, approved algorithms)

@@ -54,7 +54,7 @@ impl CommandResponse for OpLogResponse {
 
 /// Path to the operation log file
 fn oplog_path(repo_root: &std::path::Path) -> std::path::PathBuf {
-    repo_root.join(".lit").join("oplog.json")
+    crate::core::layout::metadata_dir(repo_root).join("oplog.json")
 }
 
 /// Load the operation log

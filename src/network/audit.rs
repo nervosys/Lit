@@ -181,14 +181,12 @@ impl AuditLog {
 
     /// Get default log path
     fn default_log_path() -> Result<PathBuf, String> {
-        let home = dirs::home_dir().ok_or("Could not determine home directory")?;
-        Ok(home.join(".lit").join("audit.log"))
+        Ok(crate::core::layout::user_dir()?.join("audit.log"))
     }
 
     /// Get signing key path
     fn signing_key_path() -> Result<PathBuf, String> {
-        let home = dirs::home_dir().ok_or("Could not determine home directory")?;
-        Ok(home.join(".lit").join("audit.key"))
+        Ok(crate::core::layout::user_dir()?.join("audit.key"))
     }
 }
 

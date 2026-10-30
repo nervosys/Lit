@@ -1,6 +1,6 @@
 # Security Policy
 
-**Project**: Lit - Git Over Intranet  
+**Project**: IronVCS - Git Over Intranet  
 **Version**: 0.2.0  
 **Last Updated**: October 25, 2025
 
@@ -17,7 +17,7 @@
 
 ## Reporting a Vulnerability
 
-If you discover a security vulnerability in Lit, please report it responsibly:
+If you discover a security vulnerability in IronVCS, please report it responsibly:
 
 1. **DO NOT** open a public GitHub issue
 2. Email: security@lit-vcs.example.com
@@ -54,7 +54,7 @@ We will respond within **48 hours** and provide a timeline for fixes.
 
 #### ✅ Error Handling
 - **Sanitized Errors**: No file paths or internal state in error messages
-- **Secure Logging**: Detailed errors only in secure log files (LIT_DEBUG mode)
+- **Secure Logging**: Detailed errors only in secure log files (IRONVCS_DEBUG mode)
 
 ---
 
@@ -179,9 +179,9 @@ struct DualEncryptionKey {
 - [ ] Rotate passphrases quarterly (or after suspected exposure)
 - [ ] Store key file in secure location (not in repository!)
 - [ ] Maintain encrypted backups of key file
-- [ ] Verify audit log integrity regularly (`lit verify-audit`)
+- [ ] Verify audit log integrity regularly (`ironvcs verify-audit`)
 - [ ] Review network access logs for suspicious activity
-- [ ] Keep Lit updated to latest version
+- [ ] Keep IronVCS updated to latest version
 
 ### For Administrators
 

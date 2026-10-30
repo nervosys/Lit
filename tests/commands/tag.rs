@@ -9,7 +9,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -29,10 +29,10 @@ fn create_commit(
 
     let _cwd = super::test_helpers::CwdGuard::new(repo_path);
 
-    lit::commands::add::execute(vec![filename.to_string()]).unwrap();
-    lit::commands::commit::execute(message.to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec![filename.to_string()]).unwrap();
+    ironvcs::commands::commit::execute(message.to_string(), None).unwrap();
 
-    let commit_hash = fs::read_to_string(repo_path.join(".lit/refs/heads/main"))
+    let commit_hash = fs::read_to_string(repo_path.join(".ironvcs/refs/heads/main"))
         .unwrap()
         .trim()
         .to_string();
@@ -47,7 +47,7 @@ fn test_tag_create_lightweight() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::tag::execute(
+    let result = ironvcs::commands::tag::execute(
         Some("v1.0".to_string()),
         None,  // message
         false, // annotate
@@ -60,7 +60,7 @@ fn test_tag_create_lightweight() {
     assert!(result.is_ok(), "Creating lightweight tag should succeed");
 
     // Verify tag ref exists
-    let tag_ref = fs::read_to_string(temp.path().join(".lit/refs/tags/v1.0"));
+    let tag_ref = fs::read_to_string(temp.path().join(".ironvcs/refs/tags/v1.0"));
     assert!(tag_ref.is_ok(), "Tag ref file should exist");
 }
 
@@ -72,7 +72,7 @@ fn test_tag_create_annotated() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::tag::execute(
+    let result = ironvcs::commands::tag::execute(
         Some("v2.0".to_string()),
         Some("Release v2.0".to_string()), // message
         true,                             // annotate
@@ -93,7 +93,8 @@ fn test_tag_list_empty() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::tag::execute(None, None, false, false, false, false, true, None);
+    let result =
+        ironvcs::commands::tag::execute(None, None, false, false, false, false, true, None);
     assert!(result.is_ok(), "Listing tags should succeed");
 }
 
@@ -106,7 +107,7 @@ fn test_tag_list_after_create() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Create two tags
-    lit::commands::tag::execute(
+    ironvcs::commands::tag::execute(
         Some("v1.0".to_string()),
         None,
         false,
@@ -117,7 +118,7 @@ fn test_tag_list_after_create() {
         None,
     )
     .unwrap();
-    lit::commands::tag::execute(
+    ironvcs::commands::tag::execute(
         Some("v2.0".to_string()),
         None,
         false,
@@ -130,7 +131,8 @@ fn test_tag_list_after_create() {
     .unwrap();
 
     // List tags
-    let result = lit::commands::tag::execute(None, None, false, false, false, false, true, None);
+    let result =
+        ironvcs::commands::tag::execute(None, None, false, false, false, false, true, None);
     assert!(result.is_ok(), "Listing tags should succeed");
 }
 
@@ -143,7 +145,7 @@ fn test_tag_delete() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Create then delete
-    lit::commands::tag::execute(
+    ironvcs::commands::tag::execute(
         Some("v1.0".to_string()),
         None,
         false,
@@ -155,7 +157,7 @@ fn test_tag_delete() {
     )
     .unwrap();
 
-    let result = lit::commands::tag::execute(
+    let result = ironvcs::commands::tag::execute(
         Some("v1.0".to_string()),
         None,
         false,
@@ -169,7 +171,7 @@ fn test_tag_delete() {
 
     // Tag ref should be gone
     assert!(
-        !temp.path().join(".lit/refs/tags/v1.0").exists(),
+        !temp.path().join(".ironvcs/refs/tags/v1.0").exists(),
         "Tag ref should be deleted"
     );
 }
@@ -183,7 +185,7 @@ fn test_tag_duplicate_name_fails() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Create tag
-    lit::commands::tag::execute(
+    ironvcs::commands::tag::execute(
         Some("v1.0".to_string()),
         None,
         false,
@@ -196,7 +198,7 @@ fn test_tag_duplicate_name_fails() {
     .unwrap();
 
     // Try to create same tag again
-    let result = lit::commands::tag::execute(
+    let result = ironvcs::commands::tag::execute(
         Some("v1.0".to_string()),
         None,
         false,
@@ -217,7 +219,7 @@ fn test_tag_signed_creates_pq_signature() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::tag::execute(
+    let result = ironvcs::commands::tag::execute(
         Some("v3.0-signed".to_string()),
         Some("Signed release".to_string()),
         true,  // annotate

@@ -8,7 +8,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -25,18 +25,18 @@ fn test_push_to_local_remote() {
     let local = init_test_repo();
     let _cwd = super::test_helpers::CwdGuard::new(local.path());
     create_file(local.path(), "file.txt", "push content");
-    lit::commands::add::execute(vec!["file.txt".to_string()]).unwrap();
-    lit::commands::commit::execute("local commit".to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec!["file.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("local commit".to_string(), None).unwrap();
 
     // Add remote
     let remote_url = remote.path().to_str().unwrap().to_string();
-    lit::commands::remote::execute(Some(lit::RemoteCommands::Add {
+    ironvcs::commands::remote::execute(Some(ironvcs::RemoteCommands::Add {
         name: "origin".to_string(),
         url: remote_url,
     }))
     .unwrap();
 
-    let result = lit::commands::push::execute("origin".to_string(), "main".to_string(), false);
+    let result = ironvcs::commands::push::execute("origin".to_string(), "main".to_string(), false);
     assert!(result.is_ok(), "Push should succeed: {:?}", result.err());
     let resp = result.unwrap();
     assert!(resp.objects_transferred > 0, "Should transfer objects");
@@ -48,9 +48,10 @@ fn test_push_nonexistent_remote() {
     let _cwd = super::test_helpers::CwdGuard::new(local.path());
 
     create_file(local.path(), "x.txt", "data");
-    lit::commands::add::execute(vec!["x.txt".to_string()]).unwrap();
-    lit::commands::commit::execute("c1".to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec!["x.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("c1".to_string(), None).unwrap();
 
-    let result = lit::commands::push::execute("nonexistent".to_string(), "main".to_string(), false);
+    let result =
+        ironvcs::commands::push::execute("nonexistent".to_string(), "main".to_string(), false);
     assert!(result.is_err(), "Push to nonexistent remote should fail");
 }

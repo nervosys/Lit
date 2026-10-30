@@ -1,18 +1,20 @@
-# ![Lit — The Agentic-First Distributed Version Control System](https://raw.githubusercontent.com/nervosys/Lit/master/media/banner.png)
+# ![IronVCS — The Agentic-First Distributed Version Control System](https://raw.githubusercontent.com/nervosys/Lit/master/media/banner.png)
 
 **The world's first universal version control system designed for AI agents first and humans second.**
 
-Lit is a complete Git replacement written in Rust — 67 commands, 30 MCP tools, post-quantum cryptographic security, confined command execution, and structured machine-readable output. Every interface is designed for autonomous agent workflows, with human-friendly output available via a single flag.
+IronVCS is a complete Git replacement written in Rust — 67 commands, 30 MCP tools, post-quantum cryptographic security, confined command execution, and structured machine-readable output. Every interface is designed for autonomous agent workflows, with human-friendly output available via a single flag.
 
-Unlike Git, Lit is not limited to source code. Its pluggable content type system versions **CAD models, EDA schematics, manuscripts, databases, scientific datasets, media assets, geospatial data**, and any other domain content — with domain-appropriate diff, merge, and storage strategies. Arbitrary agent profiles let CAD designers, EDA engineers, technical writers, DBAs, and data scientists work alongside software agents in a unified versioned workspace. Datacenter deployment features enable cluster sharding, replication, health monitoring, and Prometheus-style metrics for production-scale operation.
+> **Formerly Lit.** The project was renamed from Lit to IronVCS in 3.0.0. The primary command is now `ironvcs`; `lit` remains available as an alias for the same binary, so existing scripts and muscle memory keep working.
 
-## Why Lit?
+Unlike Git, IronVCS is not limited to source code. Its pluggable content type system versions **CAD models, EDA schematics, manuscripts, databases, scientific datasets, media assets, geospatial data**, and any other domain content — with domain-appropriate diff, merge, and storage strategies. Arbitrary agent profiles let CAD designers, EDA engineers, technical writers, DBAs, and data scientists work alongside software agents in a unified versioned workspace. Datacenter deployment features enable cluster sharding, replication, health monitoring, and Prometheus-style metrics for production-scale operation.
+
+## Why IronVCS?
 
 Git was designed in 2005 for human developers using terminals. Every interface — output formatting, error messages, interactive prompts, conflict markers — assumes a human is reading and responding. AI agents must parse Git's freeform text output with fragile regex, work around interactive prompts, and translate `<<<<<<<` conflict markers into something actionable.
 
-**Lit inverts this.** Every command emits structured JSON by default. Errors include machine-actionable codes and remediation hints. Merge conflicts are structured objects, not text markers. Batch operations accept JSONL on stdin. Nothing ever prompts for input. Humans get the same power through a `--human` flag.
+**IronVCS inverts this.** Every command emits structured JSON by default. Errors include machine-actionable codes and remediation hints. Merge conflicts are structured objects, not text markers. Batch operations accept JSONL on stdin. Nothing ever prompts for input. Humans get the same power through a `--human` flag.
 
-|                         | Git                         | Lit                                      |
+|                         | Git                         | IronVCS                                      |
 | ----------------------- | --------------------------- | ---------------------------------------- |
 | **Designed for**        | Human developers            | AI agents (humans supported)             |
 | **Default output**      | Freeform text               | Structured JSON                          |
@@ -49,10 +51,10 @@ Git was designed in 2005 for human developers using terminals. Every interface �
 - **Agent task delegation** -- structured protocol for delegating work between agents
 - **Content-addressed federation** -- peer-to-peer repository sync with want-list negotiation
 - **4 transport protocols** — HTTPS, SSH, `lit://` (custom TCP), stdio pipe
-- **Self-hosted server** — `lit server serve` adds named accounts, four roles, expiring sessions, account lockout, TLS, a pre-authentication system use notification, and an HMAC-chained audit record for every authorization decision. Mapped requirement-by-requirement against NIST SP 800-171r3, gaps included, in [`docs/NIST_800-171.md`](docs/NIST_800-171.md)
+- **Self-hosted server** — `ironvcs server serve` adds named accounts, four roles, expiring sessions, account lockout, TLS, a pre-authentication system use notification, and an HMAC-chained audit record for every authorization decision. Mapped requirement-by-requirement against NIST SP 800-171r3, gaps included, in [`docs/NIST_800-171.md`](docs/NIST_800-171.md)
 - **Confined execution** — run a command against a copy of the working tree, through [`hv2-sandbox`](https://crates.io/crates/hv2-sandbox): namespaces, `pivot_root`, cgroup v2 and `no_new_privs` on Linux; job-object memory, process and CPU caps on Windows. Every run reports which controls the host actually enforced and, for the rest, why not — `--strict` refuses instead of under-confining. See [Sandbox](#sandbox)
 - **Intent → Commit → Converge** — agentic workflow replacing branch/PR with scoped intents, commit attachment, and trust-gated convergence
-- **Universal content types** — 100 built-in types making Lit a one-stop VCS for modern engineering: CAD & 3D modeling (STEP, IGES, STL, 3MF, DWG/DXF, SolidWorks, CATIA, Inventor, Fusion 360, Creo, Siemens NX, Solid Edge, Rhino, Parasolid, ACIS, JT, OBJ, FBX, glTF/GLB, USD, COLLADA, PLY, Blender, Alembic), EDA (KiCad, Gerber, Excellon, Altium, EAGLE, OrCAD, Verilog/SystemVerilog, VHDL, GDSII, OASIS, IPC-2581, Touchstone, LEF/DEF, SPICE), CAM (G-code, STEP-NC, APT, Mastercam), simulation/FEA/CFD (Nastran, Abaqus, ANSYS, LS-DYNA, OpenFOAM, COMSOL, Gmsh, VTK, CGNS, Exodus, Modelica, Simulink, FMU), AI/ML models (ONNX, SafeTensors, PyTorch, TensorFlow, Keras, GGUF/GGML, TensorRT, Core ML, TFLite, NumPy, checkpoints), plus manuscripts, databases, scientific data, media, geospatial, legal, and financial formats — each with domain-appropriate diff, merge, and storage strategies
+- **Universal content types** — 100 built-in types making IronVCS a one-stop VCS for modern engineering: CAD & 3D modeling (STEP, IGES, STL, 3MF, DWG/DXF, SolidWorks, CATIA, Inventor, Fusion 360, Creo, Siemens NX, Solid Edge, Rhino, Parasolid, ACIS, JT, OBJ, FBX, glTF/GLB, USD, COLLADA, PLY, Blender, Alembic), EDA (KiCad, Gerber, Excellon, Altium, EAGLE, OrCAD, Verilog/SystemVerilog, VHDL, GDSII, OASIS, IPC-2581, Touchstone, LEF/DEF, SPICE), CAM (G-code, STEP-NC, APT, Mastercam), simulation/FEA/CFD (Nastran, Abaqus, ANSYS, LS-DYNA, OpenFOAM, COMSOL, Gmsh, VTK, CGNS, Exodus, Modelica, Simulink, FMU), AI/ML models (ONNX, SafeTensors, PyTorch, TensorFlow, Keras, GGUF/GGML, TensorRT, Core ML, TFLite, NumPy, checkpoints), plus manuscripts, databases, scientific data, media, geospatial, legal, and financial formats — each with domain-appropriate diff, merge, and storage strategies
 - **Datacenter deployment** — cluster node management, consistent-hash sharding, configurable replication (sync/async/semi-sync), health monitoring, Prometheus-style metrics, connection pooling, and chunked large-object transfer
 - **Generic agent profiles** — 10 built-in profiles (SWE, CAD designer, EDA engineer, writer, DBA, reviewer, CI bot, security auditor, data scientist, orchestrator) with capabilities, trust levels, content type affinity, resource limits, and path-based access control
 - **Swarm coordination** — multi-agent registration, file leasing, and conflict-free concurrent access
@@ -82,33 +84,33 @@ Pre-built binaries for Linux, macOS, and Windows are available on the [Releases]
 
 ```bash
 # Initialize
-lit init
+ironvcs init
 # → {"status":"ok","command":"init","path":"/path/to/repo"}
 
 # Stage and commit
-lit add src/
-lit commit -m "implement feature X"
+ironvcs add src/
+ironvcs commit -m "implement feature X"
 # → {"status":"ok","command":"commit","hash":"abc123...","tree":"def456..."}
 
 # Check status
-lit status
+ironvcs status
 # → {"status":"ok","command":"status","branch":"main","staged":[],"modified":[],"clean":true}
 
 # Batch operations via JSONL stdin
 echo '{"op":"add","files":["src/a.rs"]}
-{"op":"commit","message":"fix bug"}' | lit batch
+{"op":"commit","message":"fix bug"}' | ironvcs batch
 ```
 
 ### For Humans
 
 ```bash
 # Use --human or -H for familiar output
-lit status --human
-lit log --human
-lit diff --human
+ironvcs status --human
+ironvcs log --human
+ironvcs diff --human
 
 # Or set globally
-export LIT_OUTPUT=human
+export IRONVCS_OUTPUT=human
 ```
 
 ## Commands (65+)
@@ -116,36 +118,36 @@ export LIT_OUTPUT=human
 ### Version Control
 
 ```bash
-lit init [--bare] [path]           # Initialize repository
-lit add <files...>                 # Stage files
-lit commit -m <message> [--intent <id>]  # Record changes (optionally attach to intent)
-lit status                         # Show working tree status
-lit log [--count N]                # Show commit history
-lit diff [--word-diff] [--stat]    # Show changes (structured hunks)
-lit show <object>                  # Inspect any object
-lit branch [name] [--delete]       # Manage branches
-lit checkout <target> [-b]         # Switch branches
-lit merge <branch>                 # Merge branches (3-way)
-lit resolve <file> --strategy=X    # Programmatic conflict resolution
-lit tag <name> [--sign]            # Create tags (with optional PQ signatures)
-lit stash [push|pop|apply|list|drop] # Stash work-in-progress
-lit reset [--soft|--mixed|--hard]  # Move HEAD
-lit revert <commit>                # Create inverse commit
-lit cherry-pick <commit>           # Apply specific commits
-lit rebase <base>                  # Replay commits
-lit blame <file>                   # Line-by-line authorship
-lit bisect <start|good|bad|reset>  # Binary search for bug-introducing commit
-lit reflog                         # Reference update history
+ironvcs init [--bare] [path]           # Initialize repository
+ironvcs add <files...>                 # Stage files
+ironvcs commit -m <message> [--intent <id>]  # Record changes (optionally attach to intent)
+ironvcs status                         # Show working tree status
+ironvcs log [--count N]                # Show commit history
+ironvcs diff [--word-diff] [--stat]    # Show changes (structured hunks)
+ironvcs show <object>                  # Inspect any object
+ironvcs branch [name] [--delete]       # Manage branches
+ironvcs checkout <target> [-b]         # Switch branches
+ironvcs merge <branch>                 # Merge branches (3-way)
+ironvcs resolve <file> --strategy=X    # Programmatic conflict resolution
+ironvcs tag <name> [--sign]            # Create tags (with optional PQ signatures)
+ironvcs stash [push|pop|apply|list|drop] # Stash work-in-progress
+ironvcs reset [--soft|--mixed|--hard]  # Move HEAD
+ironvcs revert <commit>                # Create inverse commit
+ironvcs cherry-pick <commit>           # Apply specific commits
+ironvcs rebase <base>                  # Replay commits
+ironvcs blame <file>                   # Line-by-line authorship
+ironvcs bisect <start|good|bad|reset>  # Binary search for bug-introducing commit
+ironvcs reflog                         # Reference update history
 ```
 
 ### Remote Operations
 
 ```bash
-lit remote add <name> <url>        # Add remote
-lit push <remote> <branch>         # Push to remote (--force available)
-lit pull <remote> <branch>         # Fetch and merge
-lit clone <url> [directory]        # Clone repository
-lit fetch <remote> [branch]        # Download without merging
+ironvcs remote add <name> <url>        # Add remote
+ironvcs push <remote> <branch>         # Push to remote (--force available)
+ironvcs pull <remote> <branch>         # Fetch and merge
+ironvcs clone <url> [directory]        # Clone repository
+ironvcs fetch <remote> [branch]        # Download without merging
 ```
 
 Supported transports: HTTPS, SSH, `lit://` (custom TCP), `file://`, USB/removable media, network shares.
@@ -153,30 +155,30 @@ Supported transports: HTTPS, SSH, `lit://` (custom TCP), `file://`, USB/removabl
 ### Agentic Commands
 
 ```bash
-lit batch                          # Execute JSONL operations from stdin
-lit serve --port 3000              # Launch HTTP REST API server
-lit serve --stdio                  # Launch stdio JSON pipe server
-lit serve --daemon                 # Launch lit:// TCP daemon
-lit mcp-serve --stdio              # Launch MCP tool server (stdio)
-lit mcp-serve --port 8385          # Launch MCP tool server (HTTP)
-lit tx <begin|commit|rollback>     # Atomic transaction mode
-lit snapshot -m <msg>              # Add-all + commit in one step
-lit search <query>                 # Full-text search across history
-lit watch                          # Emit filesystem change events as JSON
-lit ontology                       # Output command ontology for agent discovery
-lit schema [--command <id>]        # JSON Schema (draft 2020-12) from ontology
+ironvcs batch                          # Execute JSONL operations from stdin
+ironvcs serve --port 3000              # Launch HTTP REST API server
+ironvcs serve --stdio                  # Launch stdio JSON pipe server
+ironvcs serve --daemon                 # Launch lit:// TCP daemon
+ironvcs mcp-serve --stdio              # Launch MCP tool server (stdio)
+ironvcs mcp-serve --port 8385          # Launch MCP tool server (HTTP)
+ironvcs tx <begin|commit|rollback>     # Atomic transaction mode
+ironvcs snapshot -m <msg>              # Add-all + commit in one step
+ironvcs search <query>                 # Full-text search across history
+ironvcs watch                          # Emit filesystem change events as JSON
+ironvcs ontology                       # Output command ontology for agent discovery
+ironvcs schema [--command <id>]        # JSON Schema (draft 2020-12) from ontology
 ```
 
 ### Swarm Coordination
 
 ```bash
-lit swarm register <agent-id>      # Register an agent in the swarm
-lit swarm list                     # List registered agents
-lit swarm lease-acquire --agent <id> --path <file> --duration 300
+ironvcs swarm register <agent-id>      # Register an agent in the swarm
+ironvcs swarm list                     # List registered agents
+ironvcs swarm lease-acquire --agent <id> --path <file> --duration 300
                                    # Acquire exclusive file lease (seconds)
-lit swarm lease-release --agent <id> --path <file>
+ironvcs swarm lease-release --agent <id> --path <file>
                                    # Release a file lease
-lit swarm lease-list               # List all active leases
+ironvcs swarm lease-list               # List all active leases
 ```
 
 ### Sandbox
@@ -184,12 +186,12 @@ lit swarm lease-list               # List all active leases
 Run a command against a copy of the working tree, with the environment scrubbed:
 
 ```bash
-lit sandbox init [name]                    # Create sandbox from working tree
-lit sandbox run <name> -- <cmd>            # Run, confined as far as the host allows
-lit sandbox run <name> --strict -- <cmd>   # Refuse rather than under-confine
-lit sandbox run <name> --allow-network -- <cmd>
-lit sandbox list                           # List all sandboxes
-lit sandbox destroy <name>                 # Remove a sandbox
+ironvcs sandbox init [name]                    # Create sandbox from working tree
+ironvcs sandbox run <name> -- <cmd>            # Run, confined as far as the host allows
+ironvcs sandbox run <name> --strict -- <cmd>   # Refuse rather than under-confine
+ironvcs sandbox run <name> --allow-network -- <cmd>
+ironvcs sandbox list                           # List all sandboxes
+ironvcs sandbox destroy <name>                 # Remove a sandbox
 ```
 
 > **How much this confines depends on your host, and it tells you which.**
@@ -259,38 +261,38 @@ Environment hygiene, applied on every platform regardless:
 | Git config  | `GIT_CONFIG_NOSYSTEM=1`, so system config is not read     |
 | Credentials | Not inherited — no cloud tokens, SSH agent, or API keys in the environment |
 
-Note that `LIT_AIRGAPPED=1` above is honoured by Lit and by nothing else — it is
+Note that `IRONVCS_AIRGAPPED=1` above is honoured by IronVCS and by nothing else — it is
 not a network fence. Network denial, where it is enforced at all, comes from the
 sandbox backend and appears in `controls_enforced`.
 
 ### Identity & Trust
 
 ```bash
-lit did generate [--method ed25519|ml-dsa-87]  # Generate DID identity
-lit did show                                   # Show current identity
-lit did resolve <did>                          # Resolve a DID to its document
-lit ucan issue <audience> --resource <r> --action <a>  # Issue UCAN token
-lit ucan list [audience]                       # List UCAN tokens
-lit ucan revoke <cid>                          # Revoke a UCAN token
-lit trust show <did>                           # Show agent trust score
-lit trust list                                 # List all tracked agents
-lit trust history <did>                        # Show trust event history
+ironvcs did generate [--method ed25519|ml-dsa-87]  # Generate DID identity
+ironvcs did show                                   # Show current identity
+ironvcs did resolve <did>                          # Resolve a DID to its document
+ironvcs ucan issue <audience> --resource <r> --action <a>  # Issue UCAN token
+ironvcs ucan list [audience]                       # List UCAN tokens
+ironvcs ucan revoke <cid>                          # Revoke a UCAN token
+ironvcs trust show <did>                           # Show agent trust score
+ironvcs trust list                                 # List all tracked agents
+ironvcs trust history <did>                        # Show trust event history
 ```
 
 ### Issues & Pull Requests
 
 ```bash
-lit issue create <title> [--body <b>] [--label <l>]    # Create issue
-lit issue list [--state open|closed|all]                # List issues
-lit issue show <id>                                     # Show issue
-lit issue close <id>                                    # Close issue
-lit issue comment <id> <body>                           # Comment on issue
-lit pr create <title> --head <branch> [--base main]     # Create PR
-lit pr list [--state open|merged|closed|all]             # List PRs
-lit pr show <id>                                         # Show PR
-lit pr merge <id>                                        # Merge PR
-lit pr close <id>                                        # Close PR
-lit pr comment <id> <body>                               # Comment on PR
+ironvcs issue create <title> [--body <b>] [--label <l>]    # Create issue
+ironvcs issue list [--state open|closed|all]                # List issues
+ironvcs issue show <id>                                     # Show issue
+ironvcs issue close <id>                                    # Close issue
+ironvcs issue comment <id> <body>                           # Comment on issue
+ironvcs pr create <title> --head <branch> [--base main]     # Create PR
+ironvcs pr list [--state open|merged|closed|all]             # List PRs
+ironvcs pr show <id>                                         # Show PR
+ironvcs pr merge <id>                                        # Merge PR
+ironvcs pr close <id>                                        # Close PR
+ironvcs pr comment <id> <body>                               # Comment on PR
 ```
 
 ### Intent → Commit → Converge
@@ -298,30 +300,30 @@ lit pr comment <id> <body>                               # Comment on PR
 Declare scoped intents, attach commits, and converge work — replacing the branch → PR → merge ceremony:
 
 ```bash
-lit intent create <title> --agent <id> --scope <paths...>  # Declare a scoped unit of work
-lit intent list [--status active] [--agent <id>]           # List intents
-lit intent show <intent-id>                                # Show intent details
-lit intent close <intent-id>                               # Abandon an intent
-lit commit -m <msg> --intent <intent-id>                   # Attach commit to intent
-lit converge <intent-id> [--strategy auto|squash|rebase|accumulate]
+ironvcs intent create <title> --agent <id> --scope <paths...>  # Declare a scoped unit of work
+ironvcs intent list [--status active] [--agent <id>]           # List intents
+ironvcs intent show <intent-id>                                # Show intent details
+ironvcs intent close <intent-id>                               # Abandon an intent
+ironvcs commit -m <msg> --intent <intent-id>                   # Attach commit to intent
+ironvcs converge <intent-id> [--strategy auto|squash|rebase|accumulate]
                                                            # Merge intent into mainline
-lit converge <intent-id> --dry-run                         # Preview convergence
-lit converge <intent-id> --verify                          # Verify commit objects first
+ironvcs converge <intent-id> --dry-run                         # Preview convergence
+ironvcs converge <intent-id> --verify                          # Verify commit objects first
 ```
 
 Intents auto-acquire swarm leases for their scope, detect scope conflicts with other active intents, and support hierarchical decomposition (parent/child intents). The `accumulate` strategy waits for all child intents to converge before merging the parent.
 
 ### Content Type Registry
 
-Register, detect, and manage content types for domain-specific versioning. 100 built-in types make Lit a one-stop VCS for modern engineering — covering CAD, 3D modeling, EDA, CAM, simulation (FEA/CFD), AI/ML models, manuscripts, databases, scientific data, media, geospatial, and more — each with appropriate diff, merge, and storage strategies:
+Register, detect, and manage content types for domain-specific versioning. 100 built-in types make IronVCS a one-stop VCS for modern engineering — covering CAD, 3D modeling, EDA, CAM, simulation (FEA/CFD), AI/ML models, manuscripts, databases, scientific data, media, geospatial, and more — each with appropriate diff, merge, and storage strategies:
 
 ```bash
-lit content-type list                            # List all registered content types
-lit content-type list --domain cad               # Filter by domain
-lit content-type show cad/step                   # Show STEP CAD type details
-lit content-type show db/sqlite                  # Show SQLite database type
-lit content-type detect model.step circuit.kicad_pcb  # Auto-detect file types
-lit content-type register custom/my-format \     # Register custom type
+ironvcs content-type list                            # List all registered content types
+ironvcs content-type list --domain cad               # Filter by domain
+ironvcs content-type show cad/step                   # Show STEP CAD type details
+ironvcs content-type show db/sqlite                  # Show SQLite database type
+ironvcs content-type detect model.step circuit.kicad_pcb  # Auto-detect file types
+ironvcs content-type register custom/my-format \     # Register custom type
     --name "My Format" --domain scientific \
     --extensions h5x,hdf --diff-strategy structural \
     --merge-strategy schema-aware --storage-tier chunked
@@ -340,17 +342,17 @@ Each content type specifies:
 Cluster management, sharding, replication, health monitoring, and Prometheus-style metrics for production datacenter deployments:
 
 ```bash
-lit datacenter status                             # Show cluster overview
-lit datacenter register-node node-1 \             # Register a cluster node
+ironvcs datacenter status                             # Show cluster overview
+ironvcs datacenter register-node node-1 \             # Register a cluster node
     --name "us-east-primary" --endpoint 10.0.1.1:9418 \
     --region us-east-1 --role primary
-lit datacenter configure \                        # Configure cluster settings
+ironvcs datacenter configure \                        # Configure cluster settings
     --replication-factor 3 --shard-strategy consistent-hash \
     --replication-mode semi-sync --write-concern 2 \
     --metrics-enabled true --metrics-port 9090
-lit datacenter health                             # Run health checks on all nodes
-lit datacenter metrics                            # Collect Prometheus-style metrics
-lit datacenter remove-node node-1                 # Drain and remove a node
+ironvcs datacenter health                             # Run health checks on all nodes
+ironvcs datacenter metrics                            # Collect Prometheus-style metrics
+ironvcs datacenter remove-node node-1                 # Drain and remove a node
 ```
 
 **Features:**
@@ -368,18 +370,18 @@ lit datacenter remove-node node-1                 # Drain and remove a node
 Domain-specific agent profiles with capabilities, trust levels, content type affinity, and resource limits — enabling arbitrary agents beyond software engineering:
 
 ```bash
-lit agent-profile list                            # List all profiles
-lit agent-profile list --domain cad               # Filter by domain
-lit agent-profile show cad-designer               # Show CAD designer profile
-lit agent-profile capabilities                    # List all capabilities across domains
-lit agent-profile capabilities --domain eda       # EDA-specific capabilities
-lit agent-profile register my-bot \               # Register custom profile
+ironvcs agent-profile list                            # List all profiles
+ironvcs agent-profile list --domain cad               # Filter by domain
+ironvcs agent-profile show cad-designer               # Show CAD designer profile
+ironvcs agent-profile capabilities                    # List all capabilities across domains
+ironvcs agent-profile capabilities --domain eda       # EDA-specific capabilities
+ironvcs agent-profile register my-bot \               # Register custom profile
     --name "My Custom Agent" --domain devops \
     --capabilities read,write,deploy,test \
     --trust-level elevated \
     --content-types config/terraform,config/kubernetes \
     --allowed-paths 'infra/**,deploy/**'
-lit agent-profile remove my-bot                   # Remove custom profile
+ironvcs agent-profile remove my-bot                   # Remove custom profile
 ```
 
 **Built-in profiles (10):**
@@ -406,43 +408,43 @@ Each profile enforces:
 ### Events & Delegation
 
 ```bash
-lit subscribe add <event-types...> [--branch <b>]  # Subscribe to events
-lit subscribe list                                  # List subscriptions
-lit subscribe remove <id>                           # Remove subscription
-lit subscribe events [--event-type <t>] [--limit N] # Read recent events
-lit delegate create <to> <title> [--priority high]  # Delegate task to agent
-lit delegate accept <task-id>                        # Accept delegated task
-lit delegate complete <task-id> <result>              # Complete task
-lit delegate list [--agent <did>] [--status <s>]      # List tasks
-lit delegate show <task-id>                            # Show task details
+ironvcs subscribe add <event-types...> [--branch <b>]  # Subscribe to events
+ironvcs subscribe list                                  # List subscriptions
+ironvcs subscribe remove <id>                           # Remove subscription
+ironvcs subscribe events [--event-type <t>] [--limit N] # Read recent events
+ironvcs delegate create <to> <title> [--priority high]  # Delegate task to agent
+ironvcs delegate accept <task-id>                        # Accept delegated task
+ironvcs delegate complete <task-id> <result>              # Complete task
+ironvcs delegate list [--agent <did>] [--status <s>]      # List tasks
+ironvcs delegate show <task-id>                            # Show task details
 ```
 
 ### Federation
 
 ```bash
-lit peer add <did> --endpoint <url> --public-key <hex>  # Add peer
-lit peer remove <did>                                    # Remove peer
-lit peer list                                            # List all peers
-lit peer show <did>                                      # Show peer details
-lit peer sync <did>                                      # Sync with peer
+ironvcs peer add <did> --endpoint <url> --public-key <hex>  # Add peer
+ironvcs peer remove <did>                                    # Remove peer
+ironvcs peer list                                            # List all peers
+ironvcs peer show <did>                                      # Show peer details
+ironvcs peer sync <did>                                      # Sync with peer
 ```
 
 ### Large File Storage
 
 ```bash
-lit lfs track <patterns...>        # Track file patterns (e.g., "*.bin")
-lit lfs migrate [--threshold N]    # Migrate existing large files to LFS
+ironvcs lfs track <patterns...>        # Track file patterns (e.g., "*.bin")
+ironvcs lfs migrate [--threshold N]    # Migrate existing large files to LFS
 ```
 
 ### Maintenance & Migration
 
 ```bash
-lit verify                         # Full repository integrity check
-lit gc                             # Garbage collection — pack loose objects
-lit import-git <source>            # Import from Git repository
-lit export-git <destination>       # Export to Git format
-lit rotate-key                     # Rotate encryption passphrase
-lit config [get|set|show]          # Manage configuration settings
+ironvcs verify                         # Full repository integrity check
+ironvcs gc                             # Garbage collection — pack loose objects
+ironvcs import-git <source>            # Import from Git repository
+ironvcs export-git <destination>       # Export to Git format
+ironvcs rotate-key                     # Rotate encryption passphrase
+ironvcs config [get|set|show]          # Manage configuration settings
 ```
 
 ## Structured Errors
@@ -455,7 +457,7 @@ All commands return typed `LitError` values with machine-actionable codes, not f
   "command": "commit",
   "code": "REPO_NOT_FOUND",
   "message": "Not a lit repository (or any parent up to /)",
-  "suggestions": ["Run 'lit init' to create a new repository"]
+  "suggestions": ["Run 'ironvcs init' to create a new repository"]
 }
 ```
 
@@ -463,17 +465,17 @@ Error codes: `ENCRYPTION_ERROR`, `IO_ERROR`, `CONFIG_ERROR`, `NETWORK_ERROR`, `R
 
 ## Ontology & JSON Schema
 
-Lit ships a built-in ontology — a typed knowledge graph of every command, type, relationship, and classification in the system. Agents use this for self-discovery, SDK generation, and input validation.
+IronVCS ships a built-in ontology — a typed knowledge graph of every command, type, relationship, and classification in the system. Agents use this for self-discovery, SDK generation, and input validation.
 
 ```bash
 # Machine-readable ontology (JSON)
-lit ontology
+ironvcs ontology
 
 # Full JSON Schema (draft 2020-12) — all types and command interfaces
-lit schema
+ironvcs schema
 
 # Single command schema
-lit schema --command commit
+ironvcs schema --command commit
 # → {"$schema": "https://json-schema.org/draft/2020-12/schema",
 #    "input": {"properties": {"message": {"type": "string"}, ...}}}
 ```
@@ -486,19 +488,19 @@ Four server modes for different integration patterns:
 
 ```bash
 # HTTP REST API — for agent swarms and CI/CD
-lit serve --port 3000 --token $LIT_TOKEN
+ironvcs serve --port 3000 --token $IRONVCS_TOKEN
 
 # stdio JSON pipe — for direct process integration
-lit serve --stdio
+ironvcs serve --stdio
 
 # lit:// TCP daemon — for custom protocol clients
-lit serve --daemon --port 9418
+ironvcs serve --daemon --port 9418
 ```
 
 ```bash
 # Example: agent commits via REST
 curl -X POST http://localhost:3000/api/v1/commit \
-  -H "Authorization: Bearer $LIT_TOKEN" \
+  -H "Authorization: Bearer $IRONVCS_TOKEN" \
   -d '{"message":"implement feature X","author":"agent-7","sign":true}'
 ```
 
@@ -506,11 +508,11 @@ All server endpoints enforce per-IP rate limiting (100 requests per 60-second sl
 
 ## MCP Server
 
-Lit exposes itself as an MCP (Model Context Protocol) tool server, enabling LLM agents to interact with repositories directly through tool calls:
+IronVCS exposes itself as an MCP (Model Context Protocol) tool server, enabling LLM agents to interact with repositories directly through tool calls:
 
 ```bash
-lit mcp-serve --stdio      # For stdio-based MCP clients (VS Code, Claude Desktop)
-lit mcp-serve --port 8385  # For HTTP-based MCP clients
+ironvcs mcp-serve --stdio      # For stdio-based MCP clients (VS Code, Claude Desktop)
+ironvcs mcp-serve --port 8385  # For HTTP-based MCP clients
 ```
 
 **Tools (30):** `lit_status`, `lit_diff`, `lit_log`, `lit_show`, `lit_blame`, `lit_reflog`, `lit_add`, `lit_commit`, `lit_snapshot`, `lit_branch`, `lit_checkout`, `lit_merge`, `lit_resolve`, `lit_rebase`, `lit_cherry_pick`, `lit_revert`, `lit_reset`, `lit_stash`, `lit_tag`, `lit_push`, `lit_pull`, `lit_fetch`, `lit_clone`, `lit_search`, `lit_verify`, `lit_gc`, `lit_init`, `lit_config`, `lit_ontology`, `lit_schema`.
@@ -543,7 +545,7 @@ enabled = false               # block all network protocols
 strict_mode = false           # USB-only (no network shares)
 ```
 
-Configuration priority: CLI flags > environment variables (`LIT_*`) > repo-local > user global > system > defaults.
+Configuration priority: CLI flags > environment variables (`IRONVCS_*`; the older `LIT_*` names are still read) > repo-local > user global > system > defaults.
 
 ## Cryptographic Security
 
@@ -560,7 +562,7 @@ Configuration priority: CLI flags > environment variables (`LIT_*`) > repo-local
 
 Every one of those is implemented by [IronCrypto](https://github.com/nervosys/IronCrypto),
 the IronSecurity stack: pure Rust, no C, no build scripts, and no third-party
-dependency inside the library. Lit keeps two hashes from elsewhere and says why
+dependency inside the library. IronVCS keeps two hashes from elsewhere and says why
 in `Cargo.toml` — BLAKE3, because it is half of every object ID already written,
 and SHA-1, because a Git object ID is a SHA-1 digest and `import-git` cannot
 interoperate without computing one.
@@ -570,7 +572,7 @@ each implementation agrees with the vectors NIST publishes, which is evidence
 it is implemented correctly and is *not* evidence of CAVP validation — no
 pure-Rust cryptographic library holds one. A system that must demonstrate
 validated cryptography needs a validated module in the path; see
-[SELF_HOSTING.md](docs/SELF_HOSTING.md). TLS is a separate matter again: Lit
+[SELF_HOSTING.md](docs/SELF_HOSTING.md). TLS is a separate matter again: IronVCS
 terminates it through `tiny_http`'s `rustls`, not through IronCrypto.
 
 FIPS Known Answer Tests (SHA-256, SHA-512, SHA3-512, HMAC-SHA-256, RNG health) execute automatically on every startup when `fips_mode = true`.
@@ -579,7 +581,7 @@ See [ENCRYPTION.md](docs/ENCRYPTION.md), [FIPS_140-3_COMPLIANCE.md](docs/FIPS_14
 
 ## Transport Protocols
 
-Lit auto-detects the transport from the URL and dispatches to the appropriate backend:
+IronVCS auto-detects the transport from the URL and dispatches to the appropriate backend:
 
 | Protocol    | URL Format                         | Use Case                              |
 | ----------- | ---------------------------------- | ------------------------------------- |
@@ -590,28 +592,28 @@ Lit auto-detects the transport from the URL and dispatches to the appropriate ba
 | **Local**   | `/path/to/repo` or `C:\repos\proj` | Bare path — no protocol prefix needed |
 | **UNC**     | `\\server\share\repo`              | Windows network shares (SMB/CIFS)     |
 | **USB**     | `E:\repos\proj` or `/media/usb/..` | Removable media (auto-detected)       |
-| **stdio**   | `lit serve --stdio`                | JSON pipe for direct process control  |
+| **stdio**   | `ironvcs serve --stdio`                | JSON pipe for direct process control  |
 
 ## Operating Modes
 
-Lit supports four operating modes that can be combined (e.g., sandbox + airgap):
+IronVCS supports four operating modes that can be combined (e.g., sandbox + airgap):
 
 ### Standard Mode
 
 Full distributed VCS with all network and local transports enabled. Push, pull,
 fetch, and clone work over HTTPS, SSH, `lit://`, and local paths.
 
-Every one of those transports speaks to a `lit serve` instance or to a Lit
-repository on a filesystem. **Lit does not speak Git's wire protocol**, so a
+Every one of those transports speaks to an `ironvcs serve` instance or to an IronVCS
+repository on a filesystem. **IronVCS does not speak Git's wire protocol**, so a
 GitHub or GitLab URL is not a clone source — bring a Git repository in with
-`lit import-git` instead, and see `docs/SELF_HOSTING.md` for standing up the
+`ironvcs import-git` instead, and see `docs/SELF_HOSTING.md` for standing up the
 server these URLs point at.
 
 ```bash
-lit clone https://lit.example.com/myrepo     # HTTPS to a `lit serve`
-lit clone ssh://server/srv/repos/project     # SSH
-lit clone lit://192.168.1.10:9418/repo       # Custom TCP
-lit clone /opt/repos/project                 # Local path
+ironvcs clone https://lit.example.com/myrepo     # HTTPS to an `ironvcs serve`
+ironvcs clone ssh://server/srv/repos/project     # SSH
+ironvcs clone lit://192.168.1.10:9418/repo       # Custom TCP
+ironvcs clone /opt/repos/project                 # Local path
 ```
 
 ### Local-Only Mode
@@ -619,13 +621,13 @@ lit clone /opt/repos/project                 # Local path
 Operate without any remote configuration — purely local version control. All commands that don't involve a remote work identically. Useful for solo development, offline work, or repositories that never need to synchronize.
 
 ```bash
-lit init myproject && cd myproject
-lit add . && lit commit -m "initial commit"
-lit branch feature && lit checkout feature
-lit log --human
+ironvcs init myproject && cd myproject
+ironvcs add . && ironvcs commit -m "initial commit"
+ironvcs branch feature && ironvcs checkout feature
+ironvcs log --human
 ```
 
-Local-only repos can add remotes later via `lit remote add` with any supported transport.
+Local-only repos can add remotes later via `ironvcs remote add` with any supported transport.
 
 ### Airgap Mode
 
@@ -640,9 +642,9 @@ Complete network isolation for classified and air-gapped environments. All TCP-b
 | HTTPS / SSH / lit | Blocked | Blocked       |
 
 ```bash
-lit --airgapped clone file:///media/usb/repo.lit
-lit config set airgap.enabled true
-lit config set airgap.strict_mode true   # USB-only, no network shares
+ironvcs --airgapped clone file:///media/usb/repo.lit
+ironvcs config set airgap.enabled true
+ironvcs config set airgap.strict_mode true   # USB-only, no network shares
 ```
 
 Removable media is auto-detected via `GetDriveTypeW` on Windows and mount-point heuristics (`/media/`, `/mnt/`, `/Volumes/`) on Linux/macOS.
@@ -654,9 +656,9 @@ See [AIRGAP.md](docs/AIRGAP.md) for complete documentation.
 Run untrusted code in process-isolated environments with filesystem, environment, and network fences:
 
 ```bash
-lit sandbox init demo
-lit sandbox run demo -- python3 -m pytest tests/
-lit sandbox destroy demo
+ironvcs sandbox init demo
+ironvcs sandbox run demo -- python3 -m pytest tests/
+ironvcs sandbox destroy demo
 ```
 
 Every sandboxed process gets:
@@ -664,7 +666,7 @@ Every sandboxed process gets:
 - **Cleared environment** — `env_clear()` strips all host variables
 - **Redirected HOME/TEMP** — point into the sandbox directory
 - **Restricted PATH** — system binaries only, no user-installed tools
-- **Forced airgap** — `LIT_AIRGAPPED=1` blocks all network protocols
+- **Forced airgap** — `IRONVCS_AIRGAPPED=1` blocks all network protocols
 - **No credentials** — no cloud tokens, SSH keys, or API keys present
 - **Symlink protection** — symlinks are skipped during sandbox copy to prevent escape
 
@@ -696,8 +698,8 @@ fips_mode = false
 cache_timeout_secs = 900
 ```
 
-The passphrase is read from `LIT_PASSPHRASE`, `LIT_PASSPHRASE_FILE`, or the
-cache — never by prompting, since Lit is zero-prompt by design. The key file is
+The passphrase is read from `IRONVCS_PASSPHRASE`, `IRONVCS_PASSPHRASE_FILE`, or the
+cache — never by prompting, since IronVCS is zero-prompt by design. The key file is
 created on first use. Without a passphrase the repository stays locked and
 commands fail rather than falling back to plaintext.
 
@@ -708,7 +710,7 @@ To switch encryption on for a repository that already has commits, write the
 config and then migrate its existing content:
 
 ```bash
-lit migrate-encryption
+ironvcs migrate-encryption
 ```
 
 That encrypts the loose objects and the index, and expands any pack into
@@ -752,13 +754,13 @@ cargo test --test network_integration_test -- --test-threads=1   # 14 network te
 ```
 
 The unit tests live in the library. `--bin lit` has none of its own: the CLI
-imports from `lit::` rather than re-declaring its modules, so nothing is
+imports from `ironvcs::` rather than re-declaring its modules, so nothing is
 compiled or tested twice.
 
 The benchmarks assert wall-clock budgets written for an optimized build, so the
 budgets are enforced only when the suite is built with `--release`. A plain
 `cargo test` still runs them and prints each timing, but will not fail on the
-timing of an unoptimized build. Set `LIT_BENCH_SCALE=<n>` to widen the budgets
+timing of an unoptimized build. Set `IRONVCS_BENCH_SCALE=<n>` to widen the budgets
 for a release run on a slow or heavily loaded machine.
 
 ## Documentation

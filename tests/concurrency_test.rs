@@ -36,7 +36,7 @@ fn test_concurrent_index_writes_are_isolated() {
                 // Wait for all threads to be ready
                 barrier.wait();
 
-                let mut index = lit::storage::Index::new();
+                let mut index = ironvcs::storage::Index::new();
                 for i in 0..entries_per_thread {
                     index.add(
                         format!("thread_{}/file_{}.txt", t, i),
@@ -47,7 +47,7 @@ fn test_concurrent_index_writes_are_isolated() {
                 index.save(tmp.path()).unwrap();
 
                 // Reload and verify
-                let loaded = lit::storage::Index::load(tmp.path()).unwrap();
+                let loaded = ironvcs::storage::Index::load(tmp.path()).unwrap();
                 assert_eq!(
                     loaded.entries.len(),
                     entries_per_thread,
@@ -93,7 +93,7 @@ fn test_concurrent_index_save_load_same_repo() {
                 barrier.wait();
                 let mut successful_loads = 0u32;
                 for r in 0..rounds {
-                    let mut index = lit::storage::Index::new();
+                    let mut index = ironvcs::storage::Index::new();
                     let key = format!("t{}_r{}.txt", t, r);
                     index.add(
                         key.clone(),
@@ -105,7 +105,7 @@ fn test_concurrent_index_save_load_same_repo() {
                     // Load may fail transiently when another thread is
                     // mid-write (partial file), which is expected for
                     // unsynchronised file access.  We track success rate.
-                    if lit::storage::Index::load(&repo).is_ok() {
+                    if ironvcs::storage::Index::load(&repo).is_ok() {
                         successful_loads += 1;
                     }
                 }
@@ -127,7 +127,7 @@ fn test_concurrent_index_save_load_same_repo() {
 
     // After all threads finish, the file should be in a valid state
     // (last writer wins with a complete write)
-    let final_index = lit::storage::Index::load(&repo_path).unwrap();
+    let final_index = ironvcs::storage::Index::load(&repo_path).unwrap();
     assert!(
         !final_index.entries.is_empty(),
         "Final index should have at least one entry"
@@ -155,14 +155,14 @@ fn test_concurrent_object_writes_same_repo() {
             let barrier = Arc::clone(&barrier);
             let repo = repo_path.clone();
             thread::spawn(move || {
-                let store = lit::storage::ObjectStore::new(&repo);
+                let store = ironvcs::storage::ObjectStore::new(&repo);
                 barrier.wait();
 
                 let mut hashes = Vec::new();
                 for i in 0..objects_per_thread {
                     let content = format!("thread {} object {}", t, i).into_bytes();
-                    let blob = lit::core::Blob::new(content);
-                    let obj = lit::core::Object::Blob(blob);
+                    let blob = ironvcs::core::Blob::new(content);
+                    let obj = ironvcs::core::Object::Blob(blob);
                     let hash = store.write(&obj).unwrap();
                     hashes.push(hash);
                 }
@@ -171,7 +171,7 @@ fn test_concurrent_object_writes_same_repo() {
         })
         .collect();
 
-    let all_hashes: Vec<lit::core::ObjectHash> = handles
+    let all_hashes: Vec<ironvcs::core::ObjectHash> = handles
         .into_iter()
         .flat_map(|h| h.join().expect("Thread panicked"))
         .collect();
@@ -179,7 +179,7 @@ fn test_concurrent_object_writes_same_repo() {
     assert_eq!(all_hashes.len(), threads * objects_per_thread);
 
     // Verify every object is readable
-    let store = lit::storage::ObjectStore::new(&repo_path);
+    let store = ironvcs::storage::ObjectStore::new(&repo_path);
     for hash in &all_hashes {
         assert!(
             store.exists(hash),
@@ -197,15 +197,15 @@ fn test_concurrent_object_read_after_write() {
     let tmp = TempDir::new().unwrap();
     init_repo(tmp.path());
 
-    let store = lit::storage::ObjectStore::new(tmp.path());
+    let store = ironvcs::storage::ObjectStore::new(tmp.path());
     let num_objects = 30;
 
     // Write phase
     let mut hashes = Vec::new();
     for i in 0..num_objects {
         let content = format!("blob content {}", i).into_bytes();
-        let blob = lit::core::Blob::new(content);
-        let obj = lit::core::Object::Blob(blob);
+        let blob = ironvcs::core::Blob::new(content);
+        let obj = ironvcs::core::Object::Blob(blob);
         let hash = store.write(&obj).unwrap();
         hashes.push(hash);
     }
@@ -222,7 +222,7 @@ fn test_concurrent_object_read_after_write() {
             let repo = repo_path.clone();
             let hashes = Arc::clone(&hashes);
             thread::spawn(move || {
-                let store = lit::storage::ObjectStore::new(&repo);
+                let store = ironvcs::storage::ObjectStore::new(&repo);
                 barrier.wait();
 
                 for hash in hashes.iter() {
@@ -259,18 +259,18 @@ fn test_concurrent_object_write_same_content() {
             let barrier = Arc::clone(&barrier);
             let repo = repo_path.clone();
             thread::spawn(move || {
-                let store = lit::storage::ObjectStore::new(&repo);
+                let store = ironvcs::storage::ObjectStore::new(&repo);
                 barrier.wait();
 
                 let content = b"identical content across all threads".to_vec();
-                let blob = lit::core::Blob::new(content);
-                let obj = lit::core::Object::Blob(blob);
+                let blob = ironvcs::core::Blob::new(content);
+                let obj = ironvcs::core::Object::Blob(blob);
                 store.write(&obj).unwrap()
             })
         })
         .collect();
 
-    let hashes: Vec<lit::core::ObjectHash> = handles
+    let hashes: Vec<ironvcs::core::ObjectHash> = handles
         .into_iter()
         .map(|h| h.join().expect("Thread panicked"))
         .collect();
@@ -285,10 +285,10 @@ fn test_concurrent_object_write_same_content() {
     }
 
     // Verify content is intact
-    let store = lit::storage::ObjectStore::new(&repo_path);
+    let store = ironvcs::storage::ObjectStore::new(&repo_path);
     let obj = store.read(first).unwrap();
     match obj {
-        lit::core::Object::Blob(blob) => {
+        ironvcs::core::Object::Blob(blob) => {
             assert_eq!(blob.content, b"identical content across all threads");
         }
         _ => panic!("Expected a Blob"),
@@ -317,7 +317,7 @@ fn test_concurrent_ref_writes_different_branches() {
                 barrier.wait();
                 let branch = format!("heads/branch-{}", t);
                 let hash = format!("{:0>128x}", t); // 128-char hex hash
-                lit::core::write_ref(&repo, &branch, &hash).unwrap();
+                ironvcs::core::write_ref(&repo, &branch, &hash).unwrap();
             })
         })
         .collect();
@@ -327,7 +327,7 @@ fn test_concurrent_ref_writes_different_branches() {
     }
 
     // Verify all branches exist
-    let refs = lit::core::list_refs(&repo_path, "heads").unwrap();
+    let refs = ironvcs::core::list_refs(&repo_path, "heads").unwrap();
     assert_eq!(
         refs.len(),
         threads,
@@ -357,7 +357,7 @@ fn test_concurrent_ref_write_same_branch() {
             let hashes = Arc::clone(&expected_hashes_arc);
             thread::spawn(move || {
                 barrier.wait();
-                lit::core::write_ref(&repo, "heads/contested", &hashes[t]).unwrap();
+                ironvcs::core::write_ref(&repo, "heads/contested", &hashes[t]).unwrap();
             })
         })
         .collect();
@@ -367,7 +367,7 @@ fn test_concurrent_ref_write_same_branch() {
     }
 
     // The value should be one of the written hashes
-    let value = lit::core::read_ref(&repo_path, "heads/contested").unwrap();
+    let value = ironvcs::core::read_ref(&repo_path, "heads/contested").unwrap();
     assert!(
         expected_hashes.contains(&value),
         "Final ref value '{}' should be one of the expected hashes",
@@ -395,12 +395,12 @@ fn test_concurrent_mixed_workload() {
             let barrier = Arc::clone(&barrier);
             let repo = repo_path.clone();
             thread::spawn(move || {
-                let store = lit::storage::ObjectStore::new(&repo);
+                let store = ironvcs::storage::ObjectStore::new(&repo);
                 barrier.wait();
                 for i in 0..10 {
                     let content = format!("mixed-obj-{}-{}", t, i).into_bytes();
-                    let blob = lit::core::Blob::new(content);
-                    let obj = lit::core::Object::Blob(blob);
+                    let blob = ironvcs::core::Blob::new(content);
+                    let obj = ironvcs::core::Object::Blob(blob);
                     store.write(&obj).unwrap();
                 }
             })
@@ -415,7 +415,7 @@ fn test_concurrent_mixed_workload() {
             thread::spawn(move || {
                 barrier.wait();
                 for i in 0..10 {
-                    let mut index = lit::storage::Index::new();
+                    let mut index = ironvcs::storage::Index::new();
                     index.add(
                         format!("mixed_t{}_f{}.txt", t, i),
                         format!("hash_{}_{}", t, i),
@@ -437,7 +437,7 @@ fn test_concurrent_mixed_workload() {
                 for i in 0..10 {
                     let branch = format!("heads/mixed-{}-{}", t, i);
                     let hash = format!("{:0>128}", format!("mix{}_{}", t, i));
-                    let _ = lit::core::write_ref(&repo, &branch, &hash);
+                    let _ = ironvcs::core::write_ref(&repo, &branch, &hash);
                 }
             })
         })
@@ -455,20 +455,20 @@ fn test_concurrent_mixed_workload() {
     }
 
     // Sanity checks
-    let store = lit::storage::ObjectStore::new(&repo_path);
+    let store = ironvcs::storage::ObjectStore::new(&repo_path);
     let objects = store.list().unwrap();
     assert!(
         !objects.is_empty(),
         "Some objects should exist after mixed workload"
     );
 
-    let index = lit::storage::Index::load(&repo_path).unwrap();
+    let index = ironvcs::storage::Index::load(&repo_path).unwrap();
     assert!(
         !index.entries.is_empty(),
         "Index should have entries after mixed workload"
     );
 
-    let refs = lit::core::list_refs(&repo_path, "heads").unwrap();
+    let refs = ironvcs::core::list_refs(&repo_path, "heads").unwrap();
     assert!(
         !refs.is_empty(),
         "Some refs should exist after mixed workload"
@@ -495,14 +495,14 @@ fn test_stress_object_store_high_contention() {
             let barrier = Arc::clone(&barrier);
             let repo = repo_path.clone();
             thread::spawn(move || {
-                let store = lit::storage::ObjectStore::new(&repo);
+                let store = ironvcs::storage::ObjectStore::new(&repo);
                 barrier.wait();
 
                 let mut hashes = Vec::with_capacity(objects_per_thread);
                 for i in 0..objects_per_thread {
                     let content = format!("stress_{}_{}", t, i).into_bytes();
-                    let blob = lit::core::Blob::new(content);
-                    let obj = lit::core::Object::Blob(blob);
+                    let blob = ironvcs::core::Blob::new(content);
+                    let obj = ironvcs::core::Object::Blob(blob);
                     hashes.push(store.write(&obj).unwrap());
                 }
                 hashes
@@ -510,7 +510,7 @@ fn test_stress_object_store_high_contention() {
         })
         .collect();
 
-    let all_hashes: Vec<lit::core::ObjectHash> = handles
+    let all_hashes: Vec<ironvcs::core::ObjectHash> = handles
         .into_iter()
         .flat_map(|h| h.join().expect("Thread panicked"))
         .collect();
@@ -518,7 +518,7 @@ fn test_stress_object_store_high_contention() {
     assert_eq!(all_hashes.len(), threads * objects_per_thread);
 
     // Verify all objects exist and are readable
-    let store = lit::storage::ObjectStore::new(&repo_path);
+    let store = ironvcs::storage::ObjectStore::new(&repo_path);
     let mut verified = 0;
     for hash in &all_hashes {
         assert!(store.exists(hash), "Object {} must exist", hash.short());

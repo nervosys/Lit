@@ -1,4 +1,4 @@
-//! SSH transport for remote Lit repositories
+//! SSH transport for remote IronVCS repositories
 //!
 //! Communicates with a remote `lit serve --stdio` instance over SSH.
 //! The SSH client spawns the system `ssh` command and communicates

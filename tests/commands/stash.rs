@@ -9,7 +9,7 @@ use tempfile::TempDir;
 fn init_test_repo() -> TempDir {
     let temp = TempDir::new().unwrap();
     let repo_path = temp.path().to_str().unwrap().to_string();
-    lit::commands::init::execute(false, Some(repo_path)).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
     temp
 }
 
@@ -24,8 +24,8 @@ fn create_commit(repo_path: &std::path::Path, filename: &str, content: &str, mes
 
     let _cwd = super::test_helpers::CwdGuard::new(repo_path);
 
-    lit::commands::add::execute(vec![filename.to_string()]).unwrap();
-    lit::commands::commit::execute(message.to_string(), None).unwrap();
+    ironvcs::commands::add::execute(vec![filename.to_string()]).unwrap();
+    ironvcs::commands::commit::execute(message.to_string(), None).unwrap();
 }
 
 #[test]
@@ -39,7 +39,7 @@ fn test_stash_push() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::stash::execute(Some(lit::StashCommands::Push {
+    let result = ironvcs::commands::stash::execute(Some(ironvcs::StashCommands::Push {
         message: Some("WIP: test stash".to_string()),
     }));
     assert!(
@@ -59,7 +59,7 @@ fn test_stash_push_default() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // None command defaults to push
-    let result = lit::commands::stash::execute(None);
+    let result = ironvcs::commands::stash::execute(None);
     assert!(result.is_ok(), "Stash with no subcommand should push");
 }
 
@@ -71,7 +71,7 @@ fn test_stash_list_empty() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::stash::execute(Some(lit::StashCommands::List));
+    let result = ironvcs::commands::stash::execute(Some(ironvcs::StashCommands::List));
     assert!(result.is_ok(), "Stash list should succeed on empty stash");
 }
 
@@ -85,13 +85,13 @@ fn test_stash_push_and_list() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Push a stash
-    lit::commands::stash::execute(Some(lit::StashCommands::Push {
+    ironvcs::commands::stash::execute(Some(ironvcs::StashCommands::Push {
         message: Some("test stash entry".to_string()),
     }))
     .unwrap();
 
     // List should show the entry
-    let result = lit::commands::stash::execute(Some(lit::StashCommands::List));
+    let result = ironvcs::commands::stash::execute(Some(ironvcs::StashCommands::List));
     assert!(result.is_ok(), "Stash list should succeed");
 }
 
@@ -105,13 +105,13 @@ fn test_stash_push_and_pop() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Push
-    lit::commands::stash::execute(Some(lit::StashCommands::Push {
+    ironvcs::commands::stash::execute(Some(ironvcs::StashCommands::Push {
         message: Some("pop test".to_string()),
     }))
     .unwrap();
 
     // Pop
-    let result = lit::commands::stash::execute(Some(lit::StashCommands::Pop));
+    let result = ironvcs::commands::stash::execute(Some(ironvcs::StashCommands::Pop));
     assert!(
         result.is_ok(),
         "Stash pop should succeed: {:?}",
@@ -127,7 +127,7 @@ fn test_stash_pop_empty_fails() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = lit::commands::stash::execute(Some(lit::StashCommands::Pop));
+    let result = ironvcs::commands::stash::execute(Some(ironvcs::StashCommands::Pop));
     assert!(result.is_err(), "Pop on empty stash should fail");
 }
 
@@ -141,13 +141,14 @@ fn test_stash_drop() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Push
-    lit::commands::stash::execute(Some(lit::StashCommands::Push {
+    ironvcs::commands::stash::execute(Some(ironvcs::StashCommands::Push {
         message: Some("drop test".to_string()),
     }))
     .unwrap();
 
     // Drop
-    let result = lit::commands::stash::execute(Some(lit::StashCommands::Drop { index: None }));
+    let result =
+        ironvcs::commands::stash::execute(Some(ironvcs::StashCommands::Drop { index: None }));
     assert!(
         result.is_ok(),
         "Stash drop should succeed: {:?}",
