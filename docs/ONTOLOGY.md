@@ -708,7 +708,7 @@ CLI flags > Environment variables > Repo config > Global config > System config 
 [core]
 default_branch = "main"
 default_output = "json"          # json | human | msgpack
-auto_sign = true                 # ML-DSA-87 auto-sign commits
+auto_sign = true                 # accepted and NOT implemented: commits are not signed
 
 [agent]
 default_output = "json"

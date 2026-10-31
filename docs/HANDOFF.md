@@ -454,15 +454,90 @@ So the mapping is no longer only reviewed. `TOOL_COMMANDS` is lifted out of
 Neither test is clever. Both would have caught a defect that careful reading
 did not, twice, in one sitting.
 
-**The remaining exposure, stated plainly.** These two tests cover the mapping
-and the selectors. They do not cover the general property — that every
-parameter a tool advertises is a key its handler reads, and vice versa —
-because the handler is a `match` arm and nothing can introspect it from a test.
-The four known instances of that general property were found by driving the
-server, and `ironvcs_commit`'s `intent` and `ironvcs_init`'s `compat-layout`
-remain advertised and unread. **Assume there are more, and that reading will
-not find them.** The cheap habit that does: for each tool, send exactly what
-`tools/list` advertises and check the response describes what was asked.
+**What I said could not be tested, and was wrong about.** I wrote here that
+the general property — every parameter a tool advertises is a key its handler
+reads — could not be covered by a test, "because the handler is a `match` arm
+and nothing can introspect it from a test". That reasoning was right about
+runtime and wrong about the test. The arm's *source text* is available to a
+test through `include_str!`, and a throwaway Python script over exactly that
+text is what found the next instance a day later. So the script is now a test:
+`handler_conformance_tests` in `src/commands/mcp_serve.rs` reads the published
+schemas from `get_mcp_tools()` and the accessor calls from the source, and
+fails on any argument advertised and unread, or read and unadvertised.
+
+It is text matching, not analysis: it knows the four accessors and the three
+fixed-key readers, and three handlers that read an argument some other way are
+named in `READS_ANYWAY` with the reason. A third test,
+`the_scanner_can_still_see_the_handlers`, asserts the scanner finds all eight
+arguments of the `ironvcs_tag` arm — without it, a refactor that renames the
+accessors would make every tool read nothing and both conformance tests pass
+vacuously. That failure mode is the one worth guarding, because a decorative
+test is worse than no test: it reports the property as held.
+
+**Two claims in the old version of this paragraph were false**, and are worth
+recording as a caution about writing down an open item from memory rather than
+from the binary. `ironvcs_commit`'s `intent` and `ironvcs_init`'s
+`compat-layout` were said to "remain advertised and unread". Neither is
+advertised: `tools/list` gives `ironvcs_commit` exactly `{message, author}` and
+`ironvcs_init` exactly `{bare, path}`. And both are read on the CLI —
+`--compat-layout` reaches `layout_for_new`, and `--intent` reaches
+`intent::attach_commit`. The real gap is narrower and in the other direction:
+the MCP surface is smaller than the CLI, so an agent working through MCP cannot
+attach a commit to an intent or create a compat-layout repository at all. That
+is a missing capability, not a false claim, and it is recorded as one.
+
+### Two more ways one contract gets derived twice
+
+**A renamed parameter rewired a caller in silence.** `branch::execute`'s third
+parameter changed from `list` to `all` when `--all` was implemented. The MCP
+handler still computed `let list = name.is_none() && !delete` and passed it
+positionally. Both are `bool`, so the compiler had nothing to say, and the
+tool began answering "do you want remote-tracking refs?" with "is this a list
+request?" — which is `true` for every ordinary call. The advertised `all` was
+read by nobody. An agent asking what branches exist was told about refs the
+repository does not have, with no way to turn it off.
+
+Two same-typed `bool` parameters in positional order is the trap, and the
+general fix is not attention — it is to stop having adjacent same-typed
+parameters that mean different things. Until that refactor, the conformance
+test catches the specific case where the unread argument is one the schema
+advertises, which is the case that lies to agents.
+
+**"All 58 MCP argument reads" was one of two surfaces.** Last round's commit
+said the tool now refuses wrongly typed arguments instead of quietly doing
+something else. That was true of `mcp_serve.rs` and false of the tool: every
+argument read in `batch.rs` had the identical
+`.and_then(|v| v.as_bool()).unwrap_or(false)` shape, so
+`{"command":"branch","args":{"all":"true"}}` still read `false` and reported
+success. I had counted the instances in the file I was editing and written the
+number as though it were the surface.
+
+The lesson is about how to scope a claim. "58 reads" sounds like a census and
+reads like one; what it actually described was one file. When the next audit
+turns up a pattern, the thing to grep for is the *shape* across the whole
+crate, not the instances in the file that prompted it — and the claim should
+name the file it covers, or cover everything.
+
+### What `batch` looked like under the binary
+
+Worth recording as a method note rather than a bug list. `batch` had four
+defects and all four came out of four one-line invocations, none of which
+needed any knowledge of the code:
+
+* Run it with a failing operation in the middle and read what it says about
+  the others — `"Skipped due to atomic rollback"`, with the earlier commit
+  still `HEAD`.
+* Run `--dry-run` over operations that are obviously invalid — an unknown
+  command, a missing required field, a field of the wrong type — and see
+  whether it notices. It reported `succeeded: 3, failed: 0`.
+* Send one more line than the response counts. Three lines in, `total: 2`.
+* Copy the example out of the README and run it. `"Operation failed"`, no
+  suggestions.
+
+The last of those is the cheapest test in this document and found a defect in
+two docs and the error contract at once. It is worth running against every
+documented example in `README.md` and `docs/` before the next tag, because
+nothing else checks that a documented example is a working one.
 
 ### Loose ends
 

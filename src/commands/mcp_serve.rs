@@ -613,7 +613,11 @@ pub(crate) const TOOL_COMMANDS: &[(&str, &str, &str)] = &[
         "Garbage collection — pack loose objects into pack files",
     ),
     // Init & config
-    ("ironvcs_init", "init", "Initialize a new Lit repository"),
+    (
+        "ironvcs_init",
+        "init",
+        "Initialize a new IronVCS repository",
+    ),
     (
         "ironvcs_config",
         "config",
@@ -880,8 +884,17 @@ fn call_tool(
         "ironvcs_branch" => {
             let name = text(args, tool, "name")?.map(str::to_string);
             let delete = flag(args, tool, "delete")?;
-            let list = name.is_none() && !delete;
-            let resp = commands::branch::execute(name, delete, list)?;
+            // `execute`'s third parameter is `all`, not `list`. It was
+            // `list` when this arm was written, and when the signature
+            // changed the local name stayed -- both are `bool`, so nothing
+            // failed to compile. The result: `{}` passed `all = true` and
+            // listed remote-tracking refs as though they were local
+            // branches, the advertised `all` was never read, and
+            // `{"all":false}` could not turn it off. Verified by driving the
+            // stdio server against a repository with one local branch and
+            // one `refs/remotes/origin/master`.
+            let all = flag(args, tool, "all")?;
+            let resp = commands::branch::execute(name, delete, all)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_checkout" => {
@@ -1115,7 +1128,10 @@ fn read_resource(uri: &str) -> Result<String, crate::errors::LitError> {
             serde_json::to_string_pretty(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs://branches" => {
-            let resp = commands::branch::execute(None, false, true)?;
+            // `false` for `all`: this resource answers the same question as
+            // `branch` with no arguments, and listing remote-tracking refs
+            // here would describe branches the repository does not have.
+            let resp = commands::branch::execute(None, false, false)?;
             serde_json::to_string_pretty(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs://log" => {
@@ -1223,6 +1239,167 @@ mod strict_argument_tests {
                 "this refusal reaches an agent as only \"Operation failed\": {err:?}"
             );
         }
+    }
+}
+
+/// Does the published schema match the handler?
+///
+/// `published_schema_tests` checks the tool -> ontology mapping. This checks
+/// the property I had recorded as uncheckable: that every parameter a tool
+/// advertises is a key its handler actually reads. The handler is a `match`
+/// arm, so nothing can introspect it at runtime -- but its *source text* is
+/// available with `include_str!`, and a script over exactly that text is what
+/// found `ironvcs_branch` passing its local `list` flag into `execute`'s
+/// `all` parameter. Both are `bool`, so nothing failed to compile; the tool
+/// listed remote-tracking refs for every call and the advertised `all` was
+/// never read.
+///
+/// This is text matching, not analysis. It knows only the four accessors and
+/// the three fixed-key readers. A handler that reads an argument some other
+/// way has to be named in `READS_ANYWAY` below, with the reason -- which is
+/// the point: the exception becomes visible instead of silent.
+#[cfg(test)]
+mod handler_conformance_tests {
+    use super::*;
+
+    const SOURCE: &str = include_str!("mcp_serve.rs");
+
+    /// Arguments a handler reads by some means this scanner cannot see, and
+    /// why that is deliberate.
+    const READS_ANYWAY: &[(&str, &str)] = &[
+        // Deserialized straight into `Vec<String>` rather than through an
+        // accessor, because the accessors handle scalars only.
+        ("ironvcs_add", "files"),
+        // Passed through as an opaque `serde_json::Value`.
+        ("ironvcs_snapshot", "metadata"),
+        // Read with `as_str()` because an absent value means "the whole
+        // ontology" rather than a default.
+        ("ironvcs_schema", "command"),
+    ];
+
+    /// The body of one `match` arm of `call_tool`, as source text.
+    fn arm(tool: &str) -> &'static str {
+        let open = format!("        \"{tool}\" => {{");
+        let start = SOURCE
+            .find(&open)
+            .unwrap_or_else(|| panic!("{tool} is published but has no handler arm"));
+        let rest = &SOURCE[start + open.len()..];
+        // Arms end where the next one begins, or at the catch-all.
+        let end = rest
+            .find("\n        \"ironvcs_")
+            .or_else(|| rest.find("\n        _ => Err("))
+            .expect("call_tool has a catch-all arm");
+        &rest[..end]
+    }
+
+    /// Argument names the arm reads, as far as the text shows.
+    fn reads(tool: &str) -> Vec<String> {
+        let body = arm(tool);
+        let mut found = Vec::new();
+        for (_, after) in body
+            .match_indices(", tool, \"")
+            .map(|(i, m)| (i, &body[i + m.len()..]))
+        {
+            if let Some(close) = after.find('"') {
+                found.push(after[..close].to_string());
+            }
+        }
+        // The fixed-key readers name their key internally.
+        for (needle, key) in [
+            ("optional_index(args", "index"),
+            ("optional_id(args", "id"),
+            ("subcommand(args", "command"),
+        ] {
+            if body.contains(needle) {
+                found.push(key.to_string());
+            }
+        }
+        for (t, key) in READS_ANYWAY {
+            if *t == tool {
+                found.push((*key).to_string());
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn every_advertised_argument_is_one_the_handler_reads() {
+        let mut unread: Vec<String> = Vec::new();
+        for tool in get_mcp_tools() {
+            let read = reads(&tool.name);
+            let advertised = tool
+                .input_schema
+                .get("properties")
+                .and_then(|p| p.as_object())
+                .cloned()
+                .unwrap_or_default();
+            for name in advertised.keys() {
+                if !read.iter().any(|r| r == name) {
+                    unread.push(format!("{}.{}", tool.name, name));
+                }
+            }
+        }
+        assert!(
+            unread.is_empty(),
+            "these arguments are advertised by `tools/list` and never read by the handler, so \
+             a conforming caller that sends one is told it was honoured: {unread:?}"
+        );
+    }
+
+    /// The other direction. An argument a handler reads but never advertises
+    /// is not a lie, but it is unreachable from the schema: no conforming
+    /// caller would send it. `ironvcs_checkout` reads `create` as a
+    /// deliberate alias for the advertised `b`, which is why this test lists
+    /// the exceptions rather than forbidding them outright.
+    #[test]
+    fn an_unadvertised_argument_is_a_deliberate_alias() {
+        const ALIASES: &[(&str, &str)] = &[
+            // Kept because it is what the handler read before `b` was wired
+            // up, and something may still be sending it.
+            ("ironvcs_checkout", "create"),
+            // `subcommand` accepts `action` as well as `command`, for the
+            // same reason.
+            ("ironvcs_stash", "action"),
+            ("ironvcs_config", "action"),
+            ("ironvcs_undo", "action"),
+        ];
+        let mut extra: Vec<String> = Vec::new();
+        for tool in get_mcp_tools() {
+            let advertised = tool
+                .input_schema
+                .get("properties")
+                .and_then(|p| p.as_object())
+                .cloned()
+                .unwrap_or_default();
+            for name in reads(&tool.name) {
+                let known = advertised.contains_key(&name)
+                    || ALIASES.iter().any(|(t, a)| *t == tool.name && *a == name);
+                if !known {
+                    extra.push(format!("{}.{}", tool.name, name));
+                }
+            }
+        }
+        assert!(
+            extra.is_empty(),
+            "these arguments are read by a handler and advertised by no schema, so no \
+             conforming caller can reach them; add an alias entry with the reason, or \
+             advertise them: {extra:?}"
+        );
+    }
+
+    /// The scanner is only worth having if it can see a real handler. If a
+    /// refactor renames the accessors or changes the arm layout, every tool
+    /// reads nothing and both tests above pass vacuously.
+    #[test]
+    fn the_scanner_can_still_see_the_handlers() {
+        let seen = reads("ironvcs_tag");
+        assert!(
+            seen.len() >= 8,
+            "the scanner found {} arguments in the `ironvcs_tag` arm, which reads eight; it \
+             has stopped matching the source and the conformance tests above now pass \
+             vacuously: {seen:?}",
+            seen.len()
+        );
     }
 }
 

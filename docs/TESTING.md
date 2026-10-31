@@ -134,7 +134,7 @@ cargo test --test performance_benchmarks --release -- --nocapture
 3. **Add valid intranet remote:**
    ```bash
    ironvcs remote add origin ironvcs://192.168.1.100/repo.lit
-   ironvcs remote -v
+   ironvcs remote list -v
    ```
 
    Expected: Shows the configured remote

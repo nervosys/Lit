@@ -605,6 +605,68 @@ impl LitError {
                      argument",
                 ]
             }
+            // `--token` is checked only by the HTTP form of `serve`. Under
+            // `--stdio` or `--daemon` it used to be dropped, so an operator
+            // who passed it -- or merely exported IRONVCS_API_TOKEN, which
+            // the flag also reads -- got an unauthenticated endpoint and no
+            // warning. The refusal is only useful if it says which
+            // transports do check it.
+            LitError::General(msg) if msg.contains("does not check a bearer token") => {
+                vec![
+                    "Only the default HTTP transport checks `--token`; `--stdio` and \
+                     `--daemon` have no authentication of their own",
+                    "`--stdio` is meant to be wrapped by SSH, which authenticates the \
+                     connection before the process starts",
+                    "`--daemon` binds loopback only; to expose it, put a reverse proxy in \
+                     front and authenticate there",
+                    "`--token` also reads IRONVCS_API_TOKEN, so a token in the environment \
+                     is enough to trigger this",
+                ]
+            }
+            LitError::General(msg) if msg.contains("name different transports; pass one") => {
+                vec![
+                    "`--stdio` is the default, so pass neither flag for stdio, or `--port` \
+                     alone for HTTP",
+                    "The two were not refused before: `--stdio --port 8080` served HTTP and \
+                     reported success, ignoring one of the two flags it was given",
+                ]
+            }
+            // A batch line that cannot be parsed now refuses the whole
+            // batch, so this is the one message a caller gets -- and the
+            // documented-but-wrong `op` spelling made it the likely one.
+            // Without these it was "Operation failed" and an empty
+            // suggestions array.
+            LitError::General(msg) | LitError::IO(msg)
+                if msg.contains("is not a readable operation") =>
+            {
+                vec![
+                    "Each line is one JSON object with a `command` field and an `args` object: \
+                     {\"command\": \"add\", \"args\": {\"files\": [\"a.txt\"]}}",
+                    "The field is `command`, not `op` -- README.md and docs/DESIGN.md showed \
+                     `op` until 3.0.0, and a line spelled that way has no command at all",
+                    "A line that cannot be read refuses the whole batch rather than being \
+                     skipped, because a skipped line used to leave the summary reporting \
+                     success for a batch that had silently lost an operation",
+                ]
+            }
+            LitError::General(msg) if msg.contains("is not a batch command") => {
+                vec![
+                    "The message lists every accepted command; `batch --dry-run` checks a \
+                     whole stream of them without running any",
+                    "A batch command is not the same set as the CLI subcommands: only add, \
+                     commit, status, branch, checkout, log and snapshot can appear in a batch",
+                ]
+            }
+            LitError::General(msg) | LitError::IO(msg)
+                if msg.contains("longer than the") && msg.contains("byte limit") =>
+            {
+                vec![
+                    "One operation per line, and each line is read under a fixed cap so a \
+                     single unbounded line cannot exhaust memory",
+                    "An oversized line refuses the batch rather than being skipped, for the \
+                     same reason an unparseable one does",
+                ]
+            }
             LitError::General(msg) if msg.contains("is required and was not sent") => {
                 vec![
                     "A required argument was missing; the message names which one",

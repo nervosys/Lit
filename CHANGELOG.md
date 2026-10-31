@@ -30,6 +30,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `schema` has an ontology entry, so it is discoverable and its MCP tool
   advertises its `command` argument rather than an empty schema.
 - `ironvcs_undo` MCP tool, exposing `undo list`, `undo revert` and `undo redo`.
+- **`handler_conformance_tests`**, which checks that every argument an MCP tool
+  advertises is a key its handler reads, and that every key a handler reads is
+  advertised or named as a deliberate alias. I had recorded this property as
+  impossible to test, "because the handler is a `match` arm and nothing can
+  introspect it from a test" -- right about runtime, wrong about the test: the
+  arm's source text is available through `include_str!`. A throwaway script
+  over exactly that text is what found the `branch` defect, so the script is
+  now a test. A third test asserts the scanner still finds all eight arguments
+  of the `ironvcs_tag` arm, because without it a rename of the accessors would
+  make every tool read nothing and the other two would pass vacuously.
+- **`batch_command_list_tests`**, checking the published `BATCH_COMMANDS` list
+  against the dispatcher's own match arms in both directions, that a dry run
+  refuses the three cases it used to accept, and that a wrongly typed argument
+  is refused rather than defaulted or called missing.
+- `batch --help` now lists the seven commands a batch may contain and states
+  that `--atomic` does not roll back. The accepted set previously existed only
+  in the source; no document listed it.
 
 - **`undo` works.** It had existed for a long time and done nothing:
   `record_operation` had no caller, so `undo list` was empty in every
@@ -160,6 +177,173 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `~/.litconfig.toml` still read; the new name wins if both exist.
 
 ### Fixed
+
+- **`agent.auto_sign` was documented as signing every commit and did
+  nothing.** README.md, docs/DESIGN.md and docs/ONTOLOGY.md all described the
+  key as signing all commits with post-quantum signatures; docs/ONTOLOGY.md
+  named the algorithm. No code outside `config.rs` reads the field, so no
+  behaviour could depend on it, and a repository with
+  `[agent] auto_sign = true` produced a commit with no signature in the
+  response and none in the stored object. Commit signing is not implemented at
+  all -- `crypto::signatures` is reached only from `tag` and from object
+  storage.
+
+  This is a security claim, and silence is the wrong failure mode for one: a
+  user who sets the key believes their history is signed. Implementing commit
+  signing changes the commit object format, which is not a change to make
+  inside a bug-fix round, so the key now **warns on load** that commits are
+  not signed and points at `tag --sign`, and the four documents say what is
+  true. Warned rather than refused because the key has never done anything, so
+  no existing configuration depends on its behaviour and failing startup over
+  it would be worse than saying so. **Deciding whether to implement commit
+  signing is still open**, and it is a format decision.
+
+- **docs/AIRGAP.md told high-security users to run `commit --sign`**, which
+  has never been a flag -- `error: unexpected argument '--sign' found`. It now
+  shows the tag form, which works. docs/CRYPTOGRAPHY.md's "enable ML-DSA
+  signing for all commits" advice had the same problem and is corrected to
+  name tags.
+
+- **Six flags the documentation shows do not exist.** Each was confirmed by
+  running it; all six returned `error: unexpected argument`.
+
+  | documented | where | the real spelling |
+  |---|---|---|
+  | `remote -v` | QUICKSTART, EXAMPLES, TESTING (5 places) | `remote list -v` |
+  | `tag -a -s -m` | QUICKSTART, EXAMPLES | `--sign` (long-only) |
+  | `reset --mixed` | README | mixed is the default; there is no flag |
+  | `serve --auth-token` | DESIGN | `--token` |
+  | `ucan issue --expiry` | FEDERATION | `--duration` |
+  | `log --encrypted` | KEY_DISTRIBUTION | no such flag |
+
+  Each replacement was also confirmed by running it. Nothing checks that a
+  documented invocation parses, which is why six accumulated; the cheapest
+  guard would be a test that extracts fenced `ironvcs ...` lines from the docs
+  and runs each through clap's parser without executing it. That is not
+  written yet and is the single highest-value test left undone.
+
+- **README.md documented five Prometheus metric names that do not exist.**
+  The list gave `lit_objects_total`, `lit_objects_size_bytes` and
+  `lit_cluster_nodes_healthy`; the code emits `ironvcs_`-prefixed names. An
+  operator writing scrape rules from the README would have matched nothing.
+  Corrected, with the fact that there is no scrape endpoint at all stated in
+  the same line -- `metrics-port` is stored and never listened on.
+
+- **`ironvcs_branch` listed remote-tracking refs as local branches, always,
+  and its advertised `all` did nothing.** `branch::execute`'s third parameter
+  was renamed from `list` to `all` earlier in this release; the MCP handler's
+  local `let list = name.is_none() && !delete` stayed. Both are `bool`, so
+  nothing failed to compile, and the tool passed "am I a list request" into
+  "do you want remotes". Driven against a repository with one local branch and
+  one `refs/remotes/origin/master`: `{}`, `{"all":true}` and `{"all":false}`
+  all returned both refs, while the CLI returned one. So an agent asking what
+  branches exist was told about branches the repository does not have, and
+  could not turn it off. The `ironvcs://branches` resource had the same `true`
+  hardcoded and now passes `false`, which is what "the branches" means.
+
+  This was a regression introduced in this release by the commit that added
+  `--all`. It is the fifth instance of two pieces of code deriving one
+  contract separately, and the first one a test caught -- see
+  `handler_conformance_tests` under Added.
+
+- **`peer sync` reported a sync it never attempted.** Against a peer whose
+  endpoint was a closed port, and which `peer list` itself reported
+  `"reachable": false`, it returned `{"status":"ok","action":"sync",
+  "message":"Sync with <did> -- 0 objects wanted"}`. No socket is opened
+  anywhere on that path: the want list is computed from the local repository
+  and the peer record is loaded only for an existence check, then discarded.
+  It now reports `action: "sync-plan"`, `peer_contacted: false`,
+  `transferred: 0`, the peer's last known reachability, and says in the message
+  that object exchange is not implemented.
+
+- **`serve --token` was silently dropped for two of its three transports.**
+  Only the default HTTP form checks a bearer token; `execute_stdio` and
+  `execute_daemon` take none and have no authentication of their own. Because
+  `--token` also reads `IRONVCS_API_TOKEN`, exporting that variable once and
+  running `serve --daemon` served an unauthenticated TCP daemon with no
+  warning. The combination is now refused, with suggestions naming which
+  transport checks the token and what to do instead for the other two.
+
+- **`commit --intent` did not report whether the attachment worked.**
+  `attach_commit`'s result was discarded with `let _ =`, so
+  `commit -m x --intent does-not-exist` returned an ordinary `status: ok`
+  commit response that never mentioned the intent -- verified with `intent
+  list` showing none. The commit being genuinely real is what made the silence
+  convincing: an agent that asked to commit *and* link was told only about the
+  half that worked. Both reasons the attachment can fail are knowable before
+  anything is written, so the check moved ahead of the commit; a request that
+  cannot be honoured in full is refused before it is half-done.
+
+- **`mcp-serve --stdio` was accepted and discarded** (`let _ = stdio`), so
+  `--stdio --port 8080` served HTTP and reported success, ignoring one of the
+  two flags it was given. The combination is now refused.
+
+- **`batch --atomic` named a rollback that does not exist.** Remaining
+  operations were marked `"Skipped due to atomic rollback"`; nothing is rolled
+  back and there is no code on that path that could. Run as
+  `[add, commit, checkout(no target), add]`, the add and the commit stayed
+  applied and the commit was still `HEAD` afterwards, while the response said
+  `status: ok`. The per-operation message now says that the earlier operations
+  were applied and have **not** been rolled back, and carries
+  `rolled_back: false`. The flag's own help text claimed atomicity and now
+  says it stops at the first failure.
+
+- **`batch --dry-run` validated nothing.** Every parsed line was marked `"ok"`
+  without calling anything, so an unknown command, a `commit` with no
+  `message`, and a `checkout` whose `target` was the number `12345` came back
+  together as `succeeded: 3, failed: 0`. A dry run that cannot fail answers no
+  question worth asking -- and it is the one feature whose entire purpose is
+  to predict whether the real run will work. `--dry-run` and the real path now
+  go through one `validate` function, so they cannot disagree about what a
+  valid operation is.
+
+- **A batch in which every operation failed exited 0 and reported
+  `status: "ok"`.** So `ironvcs batch < ops.jsonl && deploy` ran the deploy
+  after a batch that did nothing it was asked to. The per-operation results
+  were accurate and carried `failed: N`; nothing that reads an exit code or
+  the top-level status could see it. `batch` now exits non-zero when any
+  operation failed, and still prints the full per-operation results first,
+  because those are the useful part. The JSON `status` field still reads
+  `"ok"`, which is deliberate: it reports that the batch ran, and the outcome
+  of the work is `failed` plus the exit code. If that distinction turns out to
+  mislead, the field is the thing to change, not the exit code.
+
+- **A malformed line in a batch was dropped silently.** Three lines in, with
+  the middle one unparseable, gave `total: 2, succeeded: 2, status: ok` -- an
+  operation vanished and the summary never mentioned it. A batch is a unit; a
+  line that cannot be read now refuses the whole batch, naming the line number
+  and the accepted commands. The same applies to a line over the size cap,
+  which was also skipped; the cap itself is unchanged, so an unbounded line
+  still cannot exhaust memory.
+
+- **Every argument read in `batch` was lax**, in exactly the way all 58 MCP
+  reads were earlier in this release -- the same
+  `.and_then(|v| v.as_bool()).unwrap_or(false)` shape, in a second file.
+  `{"command":"branch","args":{"all":"true"}}` read `all` as `false`; a
+  wrongly typed required argument was reported as *missing*, so a caller would
+  add the argument it had already sent and be refused again. All reads are now
+  strict and name the argument and the expected type.
+
+- **The documented batch examples could not work.** README.md and
+  docs/DESIGN.md both showed `{"op": ...}` with arguments at the top level;
+  the code reads `command` with arguments nested under `args`. DESIGN.md also
+  gave `branch` a `create` field that only `checkout` has. Copying either
+  example hit the silent-drop path above and produced `"Operation failed"`
+  with an empty `suggestions` array. Both examples are corrected and the
+  parse failure now explains the shape, including that the field is `command`
+  and not `op`.
+
+- **The `ironvcs_init` MCP tool described itself as initializing "a new Lit
+  repository"** -- the one remaining stale product name in agent-facing text.
+  `docs/DESIGN.md` also still explained the name "Lit" in the present tense
+  directly beneath an IronVCS heading.
+
+- **A test assertion could never match the string it named.**
+  `tests/network_integration_test.rs` asserted
+  `err.contains("not appear to be a Lit repository")` in three places, while
+  the emitted message says "an IronVCS repository". The assertions passed on
+  one of their two other disjuncts, so they were green while pinning nothing
+  of what they claimed to pin.
 
 - **`ironvcs_diff` answered a different question than the one asked.** The
   ontology advertises `ref1` and `ref2`; the handler passed `None` for both, so
@@ -774,20 +958,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and then the write paths have to ask. Until both exist, two agents can hold
   what they each believe is an exclusive lease.
 
-- **Two MCP arguments are still advertised and not implemented.**
-  `ironvcs_commit` does not take `intent` and `ironvcs_init` does not take
-  `compat-layout`, though both exist on the CLI. These are gaps rather than
-  false claims -- the handler simply does not read them, and the ontology's
-  parameter list is what generates the schema, so an agent that sends either
-  now gets a refusal rather than silence. Worth closing, but nothing is
-  misreported in the meantime.
+- **Two CLI features have no MCP equivalent.** `commit --intent` and
+  `init --compat-layout` both work on the CLI and neither is reachable through
+  the MCP server: `tools/list` gives `ironvcs_commit` exactly
+  `{message, author}` and `ironvcs_init` exactly `{bare, path}`. So an agent
+  working through MCP cannot attach a commit to an intent or create a
+  compat-layout repository at all. (An earlier draft of this entry said both
+  were "advertised and not implemented", which was wrong in both directions --
+  they are advertised nowhere and implemented on the CLI. It was written from
+  memory rather than from `tools/list`.)
 
-- **`batch` accepts seven operations and documents none of them.** An agent
-  has to guess which operations a batch may contain. Nothing lies about it;
-  nothing describes it either.
+- **`commit --intent` does not report whether the attachment worked.** The
+  commit itself is recorded correctly, and `attach_commit`'s result is then
+  discarded with `let _ =`, so naming an intent that does not exist produces
+  an ordinary success response with no mention of the intent. The commit is
+  real; the attachment may not be, and nothing says which.
+
+- **`batch` is still not atomic, and `--atomic` is still the only name it
+  has.** The documentation gap is closed -- the seven commands and their
+  arguments are in `batch --help`, the response no longer claims a rollback,
+  and `--dry-run` checks what it says it checks. What remains is the feature:
+  stopping at the first failure is not a transaction, and making it one needs
+  the same storage `tx` is waiting on. Until then the flag's contract is
+  "stop early", which is what it now says. A caller that needs all-or-nothing
+  has to compose it from `snapshot` and `undo`.
+
+- **`batch` has no MCP tool.** It is in the ontology and on the CLI, and
+  `TOOL_COMMANDS` has no entry for it, so the one interface built for agents
+  cannot reach the one command built for batching agent work. This is a
+  missing capability, not a false claim -- nothing advertises it over MCP.
 
 - **`clone` has no `--branch`, `--rev` or `--depth`.** A clone is always the
   whole default branch, which makes a shallow or pinned checkout impossible.
+
+- **A discarded-`Result` audit is recorded and mostly unverified.** The
+  `commit --intent` defect above is one instance of a shape that an
+  enumeration found roughly two dozen more candidates for: a fallible call
+  whose failure is dropped with `let _ =`, `.ok()`, or `unwrap_or_default()`,
+  while the command reports success. Most are legitimate -- cleanup on a path
+  that is already failing, display fallbacks, transport writes -- and the
+  enumeration separated those out. The candidates worth driving first, in the
+  order I would do it:
+
+  1. `clean.rs:90` -- `let _ = delete_ref(...)`, while the response lists every
+     name in `removed` and says "Removed N empty branch(es)". A failed delete
+     is still reported as removed.
+  2. `server/auth.rs:637,644` -- `let _ = self.save()` after resetting or
+     recording failed login attempts. A lockout that was not persisted is lost
+     on restart, and the login outcome is returned as normal either way.
+  3. `swarm.rs:140` and `intent.rs:170-180` -- a corrupt lease file skips the
+     conflict check and the lease is granted anyway, which is adjacent to the
+     advisory-lease item above.
+  4. `ai.rs:310` -- `.unwrap_or("Failed to generate text")`, which can return
+     that literal string *as* the generated commit message.
+  5. `push.rs:29` -- a read error on the remote branch ref is treated as
+     "branch absent", and the fast-forward check is then skipped entirely.
+
+  **None of these five has been driven.** They are reading, and reading has
+  been wrong about consequences every time this release: a delegated audit
+  last round reported a `rebase` call as history-rewriting, and running it
+  showed a rebase that found nothing to do. Treat the list as places to point
+  the binary at, not as findings.
 
 - **The `ic-kdf` pin is still 0.2.24**, carrying the PBKDF2 regression
   described in the 2.0.0 entry: 614 ms against 298 ms for the 600,000

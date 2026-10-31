@@ -589,12 +589,18 @@ enum Commands {
 
     // --- Phase 2: Agentic Features ---
     /// Execute multiple operations from JSONL stdin
+    ///
+    /// One JSON object per line, each with a `command` field and an `args`
+    /// object. Accepted commands: add, commit, status, branch, checkout,
+    /// log, snapshot. A line that cannot be read refuses the whole batch.
     Batch {
-        /// Stop on first failure
+        /// Stop at the first failure. Does NOT roll back: operations already
+        /// applied stay applied, and the response says so per operation.
         #[arg(long)]
         atomic: bool,
 
-        /// Validate without executing
+        /// Check each operation's command name and required arguments
+        /// without running any of them
         #[arg(long)]
         dry_run: bool,
     },
@@ -1908,20 +1914,29 @@ fn run() {
             author,
             intent,
         } => {
-            let result = commands::commit::execute(message, author);
-            match result {
-                Ok(ref resp) if intent.is_some() => {
-                    let repo_root = core::find_repo_root().ok();
-                    if let Some(root) = repo_root {
-                        let _ = commands::intent::attach_commit(
-                            &root,
-                            intent.as_ref().unwrap(),
-                            &resp.hash,
-                        );
-                    }
-                    run!(result)
+            match intent {
+                None => run!(commands::commit::execute(message, author)),
+                Some(intent_id) => {
+                    // Checked before the commit, not after. `attach_commit`
+                    // fails when the intent does not exist or is not Active,
+                    // and both are knowable now -- so a request that cannot
+                    // be honoured in full is refused before anything is
+                    // written, rather than half-done and reported as whole.
+                    let attached = (|| -> Result<_, crate::errors::LitError> {
+                        let root = core::find_repo_root()?;
+                        // Fails here if the intent does not exist, before
+                        // anything is written.
+                        commands::intent::load_intent(&root, &intent_id)?;
+                        let resp = commands::commit::execute(message, author)?;
+                        // Not `let _ =`: the pre-check makes a failure here a
+                        // genuine surprise, and the commit it belongs to is
+                        // already recorded, so swallowing it would leave the
+                        // intent silently unlinked.
+                        commands::intent::attach_commit(&root, &intent_id, &resp.hash)?;
+                        Ok(resp)
+                    })();
+                    run!(attached)
                 }
-                _ => run!(result),
             }
         }
         Commands::Status => run!(commands::status::execute()),
@@ -2011,7 +2026,20 @@ fn run() {
         Commands::Reflog { ref_name, count } => run!(commands::reflog::execute(ref_name, count)),
 
         // Phase 2
-        Commands::Batch { atomic, dry_run } => run!(commands::batch::execute(atomic, dry_run)),
+        Commands::Batch { atomic, dry_run } => {
+            let resp = commands::batch::execute(atomic, dry_run);
+            let failed = resp.as_ref().map(|r| r.failed).unwrap_or(0);
+            run!(resp);
+            // `run!` returns on Ok, and a batch with failed operations was
+            // reported `status: "ok"` with exit code 0 -- so
+            // `ironvcs batch < ops.jsonl && deploy` ran the deploy after a
+            // batch in which every operation failed. The per-operation
+            // results are still printed above, because they are the useful
+            // part; what changes is that the shell is told.
+            if failed > 0 {
+                process::exit(1);
+            }
+        }
         Commands::Tx { command } => match command {
             TxCommands::Begin => run!(commands::transaction::execute_begin()),
             TxCommands::Commit => run!(commands::transaction::execute_commit_tx()),
@@ -2062,7 +2090,25 @@ fn run() {
             stdio,
             daemon,
         } => {
-            if stdio {
+            // Only the HTTP form checks a bearer token. `execute_stdio` and
+            // `execute_daemon` take none and have no authentication at all,
+            // so passing `--token` with either used to serve an unauthenticated
+            // endpoint while the operator believed otherwise -- and `--token`
+            // also reads IRONVCS_API_TOKEN, so exporting it once was enough.
+            if token.is_some() && (stdio || daemon) {
+                let which = if stdio { "--stdio" } else { "--daemon" };
+                // Through `run!` rather than an early return: that is what
+                // renders the error code and the suggestions, and an
+                // unexplained refusal here would be no better than the
+                // silent drop it replaces.
+                run!(Err::<response::ServeResponse, crate::errors::LitError>(
+                    crate::errors::LitError::from(format!(
+                        "serve: {} does not check a bearer token, so --token would be ignored \
+                         and the endpoint served without authentication",
+                        which
+                    ))
+                ))
+            } else if stdio {
                 run!(commands::serve::execute_stdio())
             } else if daemon {
                 run!(commands::serve::execute_daemon(port))
@@ -2199,11 +2245,20 @@ fn run() {
         },
 
         Commands::McpServe { stdio, port } => {
-            if let Some(p) = port {
-                run!(commands::mcp_serve::execute_http(p))
-            } else {
-                let _ = stdio;
-                run!(commands::mcp_serve::execute_stdio())
+            // `--stdio` names the default, so it was discarded with
+            // `let _ = stdio`. That made `--stdio --port 8080` serve HTTP
+            // and report success, which is the opposite of what was asked
+            // for on one of the two flags.
+            match (stdio, port) {
+                (true, Some(_)) => {
+                    run!(Err::<response::McpServeResponse, crate::errors::LitError>(
+                        crate::errors::LitError::from(
+                            "mcp-serve: --stdio and --port name different transports; pass one",
+                        )
+                    ))
+                }
+                (_, Some(p)) => run!(commands::mcp_serve::execute_http(p)),
+                (_, None) => run!(commands::mcp_serve::execute_stdio()),
             }
         }
         Commands::Swarm { command } => match command {
@@ -2940,15 +2995,35 @@ fn run() {
                 }
 
                 PeerCommands::Sync { did } => {
+                    // This computes a want list from the local repository and
+                    // does not contact the peer -- there is no transfer code
+                    // on the path. It used to report `action: "sync"` with
+                    // `status: ok`, which reads as a completed sync; against a
+                    // peer on a closed port it said so just as cheerfully.
+                    // The action and the message now say what was done, and
+                    // the peer's own reachability is reported rather than
+                    // implied.
                     let wants =
                         federation::peers::generate_want_list(&repo_root).unwrap_or_default();
 
-                    run!(federation::peers::get_peer(&repo_root, &did).map(|_peer| {
+                    run!(federation::peers::get_peer(&repo_root, &did).map(|peer| {
                         response::FederationResponse::new(
-                            "sync".into(),
-                            format!("Sync with {} — {} objects wanted", did, wants.len()),
+                            "sync-plan".into(),
+                            format!(
+                                "Planned a sync with {}: {} objects wanted. Nothing was \
+                                 transferred and the peer was not contacted -- object exchange \
+                                 is not implemented.",
+                                did,
+                                wants.len()
+                            ),
                         )
-                        .with_details(serde_json::json!({"wants": wants}))
+                        .with_details(serde_json::json!({
+                            "wants": wants,
+                            "transferred": 0,
+                            "peer_contacted": false,
+                            "endpoint": peer.endpoint,
+                            "last_known_reachable": peer.reachable,
+                        }))
                     }))
                 }
             }

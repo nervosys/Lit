@@ -81,7 +81,7 @@ ironvcs branch -d feature-x
 ironvcs remote add origin ironvcs://192.168.1.100/repo.lit
 
 # List remotes
-ironvcs remote -v
+ironvcs remote list -v
 
 # Push to remote (when server is available)
 ironvcs push origin main
@@ -280,7 +280,7 @@ ironvcs status
 ironvcs branch --all
 
 # Remote list
-ironvcs remote -v
+ironvcs remote list -v
 ```
 
 ## Best Practices
@@ -303,7 +303,7 @@ ironvcs tag v1.0
 ironvcs tag v2.0 -a -m "Release v2.0"
 
 # Create a signed tag (post-quantum ML-DSA-87)
-ironvcs tag v3.0 -a -s -m "Signed release"
+ironvcs tag v3.0 -a --sign -m "Signed release"
 
 # List tags
 ironvcs tag --list

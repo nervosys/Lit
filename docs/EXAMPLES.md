@@ -172,7 +172,7 @@ $ ironvcs remote
 origin
 
 # Verbose remote list
-$ ironvcs remote -v
+$ ironvcs remote list -v
 origin  ironvcs://192.168.1.100/secure-repo.lit
 
 # Try to add invalid remote (Internet)
@@ -372,7 +372,7 @@ $ ironvcs remote add origin ironvcs://git.internal.company.com/classified.lit
 
 # 9. View repository state
 $ ironvcs branch --all
-$ ironvcs remote -v
+$ ironvcs remote list -v
 $ ironvcs status
 ```
 
@@ -446,7 +446,7 @@ $ ironvcs tag v2.0 -a -m "Production release v2.0"
 Created annotated tag 'v2.0'
 
 # Create a signed tag (post-quantum ML-DSA-87)
-$ ironvcs tag v3.0 -a -s -m "Signed release"
+$ ironvcs tag v3.0 -a --sign -m "Signed release"
 Created signed tag 'v3.0' (PQ: ML-DSA-87)
 
 # List all tags

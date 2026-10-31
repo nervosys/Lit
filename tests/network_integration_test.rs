@@ -179,7 +179,7 @@ fn test_push_with_file_remote() {
     let err = result.unwrap_err();
     let err = err.internal_message();
     assert!(
-        err.contains("not appear to be a Lit repository")
+        err.contains("not appear to be an IronVCS repository")
             || err.contains("Cannot resolve")
             || err.contains("Branch"),
         "Should fail with path resolution error. Got: {}",
@@ -211,7 +211,7 @@ fn test_pull_with_file_remote() {
     let err = result.unwrap_err();
     let err = err.internal_message();
     assert!(
-        err.contains("not appear to be a Lit repository")
+        err.contains("not appear to be an IronVCS repository")
             || err.contains("Cannot resolve")
             || err.contains("Branch"),
         "Should fail with path resolution error. Got: {}",
@@ -353,7 +353,7 @@ fn test_airgap_allows_file_remote_on_push() {
     let err = result.unwrap_err();
     let err = err.internal_message();
     assert!(
-        err.contains("not appear to be a Lit repository")
+        err.contains("not appear to be an IronVCS repository")
             || err.contains("Cannot resolve")
             || err.contains("Branch"),
         "file:// transport should be allowed in airgap mode, got: {}",

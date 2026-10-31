@@ -428,8 +428,10 @@ For federal/military compliance:
 ironvcs config set airgap.enabled true
 ironvcs config set fips.enabled true  # (when FIPS CLI is implemented)
 
-# Use quantum-resistant signatures for commits
-ironvcs commit -m "Classified feature" --sign
+# Commits cannot be signed: `commit` has no --sign flag and
+# `agent.auto_sign` is accepted but not implemented. Tags can be:
+ironvcs commit -m "Classified feature"
+ironvcs tag v1.0 --sign --message "Classified feature"
 ```
 
 ### 5. **Physical Security**

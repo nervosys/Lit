@@ -97,8 +97,8 @@ ironvcs status
 # → {"status":"ok","command":"status","branch":"main","head":"...","staged":[],"modified":[],"untracked":[],"clean":true}
 
 # Batch operations via JSONL stdin
-echo '{"op":"add","files":["src/a.rs"]}
-{"op":"commit","message":"fix bug"}' | ironvcs batch
+echo '{"command":"add","args":{"files":["src/a.rs"]}}
+{"command":"commit","args":{"message":"fix bug"}}' | ironvcs batch
 ```
 
 ### For Humans
@@ -131,7 +131,7 @@ ironvcs merge <branch>                 # Merge branches (3-way)
 ironvcs resolve <file> --strategy=X    # Programmatic conflict resolution
 ironvcs tag <name> [--sign]            # Create tags (with optional PQ signatures)
 ironvcs stash [push|pop|apply|list|drop] # Stash work-in-progress
-ironvcs reset [--soft|--mixed|--hard]  # Move HEAD
+ironvcs reset [--soft|--hard] <target>  # Move HEAD (mixed is the default, no flag)
 ironvcs revert <commit>                # Create inverse commit
 ironvcs cherry-pick <commit>           # Apply specific commits
 ironvcs rebase <base>                  # Replay commits
@@ -360,7 +360,7 @@ ironvcs datacenter remove-node node-1                 # Drain and remove a node
 - **Configurable replication** — synchronous, asynchronous, or semi-sync with tunable write concern
 - **Node roles** — primary, replica, relay (edge cache), observer (monitoring only)
 - **Health monitoring** — heartbeat-based liveness detection with configurable timeout
-- **Prometheus metrics** — `lit_objects_total`, `lit_objects_size_bytes`, `lit_cluster_nodes_healthy`, etc.
+- **Prometheus-format metrics** — `ironvcs_objects_total`, `ironvcs_objects_size_bytes`, `ironvcs_refs_total`, `ironvcs_cluster_nodes_total`, `ironvcs_cluster_nodes_healthy`. Emitted by the one-shot `datacenter metrics` command; there is no scrape endpoint, and `metrics-port` is stored but never listened on. The `lit_`-prefixed names this list gave until 3.0.0 never existed.
 - **Connection pooling** — configurable per-node connection pool size
 - **Chunked transfer** — large objects split into configurable chunks for inter-node transfer
 - **Domain-affinity sharding** — keep a content domain's objects co-located for locality
@@ -536,7 +536,9 @@ default_branch = "main"
 
 [agent]
 default_output = "json"       # json | human | msgpack
-auto_sign = true              # sign all commits with PQ signatures
+auto_sign = true              # accepted and NOT implemented: commits are
+                              # not signed. Only `tag --sign` signs, with
+                              # ML-DSA-87. Setting this warns on startup.
 
 [merge]
 default_strategy = "recursive"
@@ -747,18 +749,24 @@ Two things worth knowing:
 
 ## Testing
 
-`cargo test` runs 424 tests across unit, integration, and performance suites:
+`cargo test` runs 629 tests across unit, integration, and performance suites:
 
 ```shell
 cargo test                                                       # everything
-cargo test --lib -- --test-threads=1                             # 94 unit tests
-cargo test --test command_tests -- --test-threads=1              # 249 command tests
+cargo test --lib -- --test-threads=1                             # 256 unit tests (1 ignored)
+cargo test --test command_tests -- --test-threads=1              # 296 command tests
 cargo test --test feature_integration_test                       # 38 integration tests
 cargo test --test performance_benchmarks --release               # 9 benchmarks
 cargo test --test adversarial_test -- --test-threads=1           # 6 security tests
 cargo test --test concurrency_test -- --test-threads=1           # 9 concurrency tests
 cargo test --test network_integration_test -- --test-threads=1   # 14 network tests
 ```
+
+These counts are measured from the per-target output of one `cargo test` run,
+and one doc-test makes up the difference. They were last wrong by a wide
+margin -- the figure here was 424 with 94 unit tests, against an actual 629
+and 256 -- so if you change them, take the numbers from a run rather than
+from arithmetic.
 
 The unit tests live in the library. `--bin lit` has none of its own: the CLI
 imports from `ironvcs::` rather than re-declaring its modules, so nothing is

@@ -30,7 +30,7 @@ ironvcs did resolve did:key:z6Mk...          # Resolve any DID to its document
 
 ```bash
 ironvcs ucan issue <audience-did> --resource repo --action push
-ironvcs ucan issue <audience-did> --resource "branch:main" --action merge --expiry 3600
+ironvcs ucan issue <audience-did> --resource "branch:main" --action merge --duration 3600
 ```
 
 ### Manage Tokens

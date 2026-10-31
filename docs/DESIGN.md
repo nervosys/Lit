@@ -4,7 +4,7 @@
 
 **IronVCS is the world's first agentic-first distributed version control system.** It is a complete Git replacement designed for AI agents first and humans second, offering both local and remote distributed version control with post-quantum cryptographic security.
 
-The name "Lit" stands on its own — it is not an acronym. Lit illuminates the path forward from Git: a VCS built for the era where autonomous AI agents are the primary authors, reviewers, and operators of code.
+The name "IronVCS" stands on its own — it is not an acronym. It names a VCS built for the era where autonomous AI agents are the primary authors, reviewers, and operators of code. The project was formerly called Lit; `lit` remains a working alias for the command, and a repository created by the older binary is still read.
 
 ## Design Principles
 
@@ -189,9 +189,9 @@ ironvcs log --output=msgpack
 Agents can pipe batched operations through stdin:
 
 ```bash
-echo '{"op":"add","files":["src/a.rs","src/b.rs"]}
-{"op":"commit","message":"refactor auth module","author":"agent-1"}
-{"op":"branch","name":"feature/new-api","create":true}' | ironvcs batch
+echo '{"command":"add","args":{"files":["src/a.rs","src/b.rs"]}}
+{"command":"commit","args":{"message":"refactor auth module","author":"agent-1"}}
+{"command":"branch","args":{"name":"feature/new-api"}}' | ironvcs batch
 
 # Returns one envelope for the whole batch, with one entry per operation in "results":
 {
@@ -214,7 +214,7 @@ echo '{"op":"add","files":["src/a.rs","src/b.rs"]}
 
 ```bash
 # Launch API server for agent swarm access
-$ ironvcs serve --port 8384 --auth-token $IRONVCS_TOKEN
+$ ironvcs serve --port 8384 --token $IRONVCS_TOKEN
 
 # Agents interact via REST
 POST /api/v1/commit
@@ -550,7 +550,8 @@ hash_algorithm = "composite-v1"    # SHA3-512 + BLAKE3
 [agent]
 default_output = "json"            # json | human | msgpack
 batch_mode = true                  # accept JSONL from stdin
-auto_sign = true                   # sign all commits with PQ signatures
+auto_sign = true                   # accepted and NOT implemented: commits are not
+                                   # signed. Only `tag --sign` signs (ML-DSA-87).
 metadata_schema = "strict"         # enforce metadata fields on commits
 
 [server]

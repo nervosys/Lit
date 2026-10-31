@@ -311,7 +311,7 @@ gpg --decrypt encryption_key_backup_YYYYMMDD.tar.gz.gpg | \
 2. **Verify**:
    ```bash
    # Check for unauthorized decryption attempts
-   ironvcs log --encrypted
+   ironvcs log   # commit messages are decrypted transparently; there is no --encrypted flag
    ```
 
 3. **Distribute New Key**:

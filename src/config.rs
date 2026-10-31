@@ -36,6 +36,13 @@ impl Default for CoreConfig {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AgentConfig {
+    /// Accepted, warned about on load, and implemented nowhere.
+    ///
+    /// Nothing outside this file reads it. Commit signing does not exist:
+    /// `crypto::signatures` is called only from `tag` and from object
+    /// storage. Implementing it changes the commit object format, so it is
+    /// a deliberate decision rather than a patch -- until it is made, the
+    /// honest behaviour is to tell the user their commits are unsigned.
     pub auto_sign: bool,
     pub default_metadata: Option<serde_json::Value>,
 }
@@ -130,6 +137,23 @@ impl LitConfig {
                     config = config.merge_with(local);
                 }
             }
+        }
+
+        // `agent.auto_sign` is accepted by the config format and
+        // implemented nowhere: no code outside this file reads it, and a
+        // commit made with it set carries no signature. It is documented as
+        // "sign all commits with PQ signatures", so a user who sets it and
+        // is not told believes their history is signed when it is not.
+        // Warned rather than refused because the key has never done
+        // anything, so no existing configuration depends on the behaviour,
+        // and failing startup over an inert key would be worse than saying
+        // so.
+        if config.agent.auto_sign {
+            eprintln!(
+                "warning: agent.auto_sign is set, and commit signing is not implemented -- \
+                 your commits are NOT signed. Only tags can be signed, with `tag --sign`. \
+                 Remove the key to silence this."
+            );
         }
 
         // Layer 3: Environment variables (override everything)

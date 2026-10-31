@@ -310,8 +310,10 @@ This allows:
 
 ### For High-Security Environments
 - **Hash**: Default composite (mandatory)
-- **Signatures**: Enable ML-DSA signing for all commits
-- **Audit**: Review all commit signatures regularly
+- **Signatures**: Sign releases with `tag --sign` (ML-DSA-87). Commit signing
+  is not implemented, so a commit cannot be signed and `agent.auto_sign` does
+  nothing but warn.
+- **Audit**: Review tag signatures with `tag --verify`
 - **Key Management**: Use hardware security modules (HSMs) for private keys
 
 ### For Future-Proofing
