@@ -177,8 +177,21 @@ fn finalize_merge(
     if conflicts_path.exists() {
         let data = fs::read_to_string(&conflicts_path)
             .map_err(|e| format!("Failed to read conflicts: {}", e))?;
-        let remaining: Vec<crate::core::merge::FileMergeResult> =
-            serde_json::from_str(&data).unwrap_or_default();
+        // This was `.unwrap_or_default()`, so a conflicts file that could not
+        // be parsed became an empty list, the unresolved-conflict guard below
+        // counted zero, and the merge was committed as "conflicts resolved"
+        // without any of them having been looked at. A conflict list that
+        // cannot be read is not an absence of conflicts.
+        let remaining: Vec<crate::core::merge::FileMergeResult> = serde_json::from_str(&data)
+            .map_err(|e| {
+                format!(
+                    "The merge conflict list at {} cannot be parsed ({}), so whether any \
+                     conflicts remain is unknown. Refusing rather than finalizing: \
+                     finalizing would commit the merge as resolved without checking.",
+                    conflicts_path.display(),
+                    e
+                )
+            })?;
         let conflict_count = remaining
             .iter()
             .filter(|r| r.status == crate::core::merge::FileMergeStatus::Conflict)

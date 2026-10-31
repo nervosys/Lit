@@ -18,21 +18,41 @@ pub fn execute_at(
 ) -> Result<LogResponse, crate::errors::LitError> {
     let store = ObjectStore::new(&repo_root);
 
-    // Get current HEAD
+    // Get current HEAD.
+    //
+    // Every error used to return an empty log with `status: ok`. That
+    // conflates "this repository has no commits yet" with "HEAD could not be
+    // read" -- and the second case was reached by, among other things, a
+    // repository whose encryption config had become unparseable, which
+    // reported `commits: []` and `branch: null` for a repository with a real
+    // history.
     let head_hash = match read_head(&repo_root) {
         Ok(hash) => hash,
-        Err(_) => {
+        // No commits yet: HEAD, or the branch it names, does not exist. An
+        // empty log is the correct answer.
+        Err(e) if crate::network::transport::ref_error_means_absent(&e) => {
             return Ok(LogResponse {
                 branch: get_current_branch(&repo_root).ok(),
                 commits: vec![],
                 oneline,
+                truncated: None,
             });
+        }
+        Err(e) => {
+            return Err(format!(
+                "HEAD could not be read ({}), so the commit history is unknown. Refusing \
+                 rather than reporting an empty history: no commits and an unreadable \
+                 HEAD are different answers.",
+                e
+            )
+            .into());
         }
     };
 
     let current_branch = get_current_branch(&repo_root).ok();
 
     // Walk commit history
+    let mut truncated: Option<String> = None;
     let mut commits = Vec::new();
     let mut current = ObjectHash::from_hex(head_hash.clone());
 
@@ -56,7 +76,15 @@ pub fn execute_at(
                 current = commit.parents[0].clone();
             }
             Ok(_) => return Err("Expected commit object".into()),
-            Err(_) => break,
+            // Say that the history stops here and why, rather than returning
+            // a short list as though it were the whole history.
+            Err(e) => {
+                truncated = Some(format!(
+                    "the history stops at {} because that object could not be read: {}",
+                    current, e
+                ));
+                break;
+            }
         }
     }
 
@@ -64,5 +92,6 @@ pub fn execute_at(
         branch: current_branch,
         commits,
         oneline,
+        truncated,
     })
 }

@@ -268,6 +268,14 @@ pub struct LogResponse {
     /// format, which is what the flag was always about.
     #[serde(default)]
     pub oneline: bool,
+    /// Why the history stops short, when it does.
+    ///
+    /// The walk ended in `Err(_) => break`, so an object it could not read
+    /// truncated the log and the short list was returned as the history. A
+    /// caller asking for history and getting three commits has no way to tell
+    /// a three-commit repository from one whose fourth commit is unreadable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<String>,
 }
 
 impl CommandResponse for LogResponse {
@@ -275,8 +283,19 @@ impl CommandResponse for LogResponse {
         "log"
     }
     fn human_readable(&self) -> String {
+        // A truncated history must say so in every form. "No commits yet" for
+        // a repository whose first commit is merely unreadable is the same
+        // false claim the JSON field exists to prevent.
+        let note = match &self.truncated {
+            Some(why) => format!("\nwarning: this history is incomplete -- {}\n", why),
+            None => String::new(),
+        };
         if self.commits.is_empty() {
-            return "No commits yet\n".to_string();
+            return if self.truncated.is_some() {
+                format!("No commits could be read\n{}", note)
+            } else {
+                "No commits yet\n".to_string()
+            };
         }
         if self.oneline {
             let mut out = String::new();
@@ -287,6 +306,7 @@ impl CommandResponse for LogResponse {
                     entry.message.lines().next().unwrap_or("")
                 ));
             }
+            out.push_str(&note);
             return out;
         }
         let mut out = String::new();
@@ -310,6 +330,7 @@ impl CommandResponse for LogResponse {
             }
             out.push('\n');
         }
+        out.push_str(&note);
         out
     }
 }

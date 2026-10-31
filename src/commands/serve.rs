@@ -704,17 +704,47 @@ pub(crate) fn route_request(
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
 
-            // Fast-forward check unless force
+            // Fast-forward check unless force.
+            //
+            // This was `if let Ok(current) = read_ref(...)` with no else, so a
+            // ref that existed but could not be read skipped the check
+            // entirely and the update went through with `"updated": true`.
+            // That is the same defect as the `push` client-side one, on the
+            // other side of the wire, and it mattered more than it looked:
+            // the client fix was documented as affecting only `file://`
+            // remotes *because* the server was believed to check. It had the
+            // identical hole, so for an unreadable ref neither side checked,
+            // on every transport.
             if !force {
-                if let Ok(current) = crate::core::refs::read_ref(repo_root, &format!("heads/{}", branch)) {
-                    let store = ObjectStore::new(repo_root);
-                    let old_hash = ObjectHash::from_hex(current);
-                    let new_hash = ObjectHash::from_hex(hash.to_string());
-                    let is_ff = crate::core::merge::is_ancestor(&store, &old_hash, &new_hash)?;
-                    if !is_ff {
-                        return Ok((409, serde_json::json!({
+                match crate::core::refs::read_ref(repo_root, &format!("heads/{}", branch)) {
+                    Ok(current) => {
+                        let store = ObjectStore::new(repo_root);
+                        let old_hash = ObjectHash::from_hex(current);
+                        let new_hash = ObjectHash::from_hex(hash.to_string());
+                        let is_ff = crate::core::merge::is_ancestor(&store, &old_hash, &new_hash)?;
+                        if !is_ff {
+                            return Ok((409, serde_json::json!({
+                                "status": "error",
+                                "error": {"message": "Non-fast-forward update rejected. Use force=true."}
+                            }).to_string()));
+                        }
+                    }
+                    // The branch genuinely is new: there is no tip to
+                    // fast-forward from, so the update is allowed.
+                    Err(e) if crate::network::transport::ref_error_means_absent(&e) => {}
+                    // Present but unreadable. Whether this update would lose
+                    // history is unknown, and an unknown must not be read as
+                    // "new branch".
+                    Err(e) => {
+                        return Ok((500, serde_json::json!({
                             "status": "error",
-                            "error": {"message": "Non-fast-forward update rejected. Use force=true."}
+                            "error": {"message": format!(
+                                "The branch '{}' exists on this server but could not be read \
+                                 ({}), so whether this update is a fast-forward is unknown. \
+                                 Refusing rather than updating; pass force=true only if \
+                                 losing the current tip is intended.",
+                                branch, e
+                            )}
                         }).to_string()));
                     }
                 }

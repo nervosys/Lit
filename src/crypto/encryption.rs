@@ -1252,6 +1252,42 @@ impl EncryptionManager {
     /// uninitialized on purpose: the first encrypt or decrypt then reports
     /// that plainly, which is a better failure than a constructor that cannot
     /// explain itself.
+    /// The manager for a repository, failing closed when the config cannot
+    /// be read.
+    ///
+    /// [`EncryptionConfig::load`] returns `Ok` for an *absent* config, so an
+    /// `Err` means the file is there and could not be read or parsed -- which
+    /// is to say this repository **has** an encryption config. The call sites
+    /// previously wrote `EncryptionConfig::load(p).unwrap_or_default()`, and
+    /// the default has `enabled: false`, so a corrupt `encryption.toml` in an
+    /// encrypted repository silently turned encryption off: `encrypt`
+    /// returned the plaintext unchanged and the write reported success. Refs
+    /// and objects went to disk in the clear with nothing saying so.
+    ///
+    /// Failing closed needs no signature changes anywhere. A manager that is
+    /// `enabled` with no engine already makes `encrypt` and `decrypt` return
+    /// `Err(locked_reason())`, so every read and write through it fails loudly
+    /// and says why.
+    pub fn for_repo(repo_path: &Path) -> Self {
+        match EncryptionConfig::load(repo_path) {
+            Ok(config) => Self::new_auto(config, repo_path),
+            Err(e) => {
+                let mut manager = Self::new(EncryptionConfig {
+                    enabled: true,
+                    ..EncryptionConfig::default()
+                });
+                manager.unlock_error = Some(format!(
+                    "the encryption config of this repository cannot be read ({}), so \
+                     whether its contents are encrypted is unknown. Refusing rather than \
+                     treating encryption as off: that would write plaintext into a \
+                     repository that asked for ciphertext.",
+                    e
+                ));
+                manager
+            }
+        }
+    }
+
     pub fn new_auto(config: EncryptionConfig, repo_path: &Path) -> Self {
         let mut manager = EncryptionManager::new(config);
         if !manager.config.enabled {
@@ -1353,9 +1389,27 @@ impl EncryptionManager {
         };
         let lit = crate::core::layout::metadata_dir(Path::new(repo));
 
-        let index_is_encrypted = fs::read(lit.join("index"))
-            .map(|data| Self::is_encrypted_payload(&data))
-            .unwrap_or(false);
+        // `.unwrap_or(false)` meant an index that existed but could not be
+        // read counted as "not encrypted", and with no `refs.enc` that
+        // returned `Ok(())` and minted a fresh key -- the exact outcome this
+        // function was written to prevent. An absent index is the normal
+        // first-time case and still is; a present-but-unreadable one is an
+        // unknown, and an unknown must not be read as "not encrypted".
+        let index_path = lit.join("index");
+        let index_is_encrypted = match fs::read(&index_path) {
+            Ok(data) => Self::is_encrypted_payload(&data),
+            Err(_) if !index_path.exists() => false,
+            Err(e) => {
+                return Err(format!(
+                    "The index at {} cannot be read ({}), so whether this repository is \
+                     already encrypted is unknown, and the key file {} is missing. \
+                     Refusing to create a key: a new key would not open existing data.",
+                    index_path.display(),
+                    e,
+                    key_file.display()
+                ))
+            }
+        };
 
         if !lit.join("refs.enc").exists() && !index_is_encrypted {
             return Ok(());

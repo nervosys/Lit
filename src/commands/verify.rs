@@ -188,8 +188,15 @@ fn verify_refs(
     let mut count = 0usize;
     let mut dangling = 0usize;
 
-    // Check heads
-    let heads = list_refs(repo_root, "heads").unwrap_or_default();
+    // Check heads.
+    //
+    // This was `.unwrap_or_default()`, which turned an unreadable ref store
+    // into zero refs -- and zero refs verify clean, so `verify` reported
+    // "All 0 refs valid" and "Repository is valid" for a repository whose
+    // refs it had not managed to read. For a verification command that is the
+    // worst available failure mode. The `Err` arm at the call site was always
+    // correct; the `unwrap_or_default` is what made it unreachable.
+    let heads = list_refs(repo_root, "heads")?;
     for r in &heads {
         let (name, hash) = (&r.name, &r.hash);
         count += 1;
@@ -218,8 +225,8 @@ fn verify_refs(
         }
     }
 
-    // Check tags
-    let tags = list_refs(repo_root, "tags").unwrap_or_default();
+    // Check tags. See the note on heads above.
+    let tags = list_refs(repo_root, "tags")?;
     for r in &tags {
         let (name, hash) = (&r.name, &r.hash);
         count += 1;
@@ -252,7 +259,9 @@ fn verify_dag(
     repo_root: &std::path::Path,
     store: &ObjectStore,
 ) -> Result<VerifyResult, crate::errors::LitError> {
-    let heads = list_refs(repo_root, "heads").unwrap_or_default();
+    // See the note in `verify_refs`: an unreadable ref store reported a
+    // connected DAG of zero commits.
+    let heads = list_refs(repo_root, "heads")?;
 
     let mut visited = std::collections::HashSet::new();
     let mut missing_parents = Vec::new();

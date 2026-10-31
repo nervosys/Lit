@@ -715,6 +715,79 @@ impl LitError {
                      call at all",
                 ]
             }
+            LitError::General(msg) if msg.contains("is not implemented: it does not rebase") => {
+                vec![
+                    "`stack restack` rebases nothing. It used to report every stacked \
+                     branch as restacked without touching any of them, which is why it \
+                     now refuses instead",
+                    "`stack show` lists each stacked branch with its base; rebase them \
+                     yourself from base to tip with `checkout <branch>` then \
+                     `rebase <base>`",
+                    "`rebase` refuses rather than guessing when a commit and the new base \
+                     have both touched a path, so a stack with real conflicts cannot be \
+                     replayed this way; `merge` is the alternative",
+                ]
+            }
+            LitError::General(msg) if msg.contains("whether any conflicts remain is unknown") => {
+                vec![
+                    "The merge conflict list cannot be parsed, so finalizing would commit \
+                     the merge as resolved without having checked a single conflict",
+                    "`status` shows the working tree; the merge state lives under the \
+                     repository metadata directory and the conflict list can be inspected \
+                     by hand",
+                    "To abandon the merge instead, delete the merge state directory; the \
+                     branch has not moved, so nothing is committed",
+                ]
+            }
+            LitError::General(msg) if msg.contains("so the commit history is unknown") => {
+                vec![
+                    "HEAD exists but could not be read, so an empty log would claim this \
+                     repository has no history rather than that its history is unreadable",
+                    "`verify` reports which of the objects, refs, DAG and index can be \
+                     read; an unreadable HEAD usually means the ref store or the \
+                     encryption settings, not the commits",
+                    "In an encrypted repository, check that the passphrase is available \
+                     (--passphrase or IRONVCS_PASSPHRASE) and that the encryption config \
+                     still parses",
+                ]
+            }
+            LitError::General(msg)
+                if msg.contains("encryption config of this repository cannot be read") =>
+            {
+                vec![
+                    "The encryption settings are present but unparseable, so whether this \
+                     repository's contents are encrypted is unknown; it is refused rather \
+                     than treated as unencrypted, which would write plaintext",
+                    "The config is `encryption.toml` in the repository metadata \
+                     directory; restore it from backup or repair the TOML by hand",
+                    "`enabled`, `key_file`, `fips_mode` and `cache_timeout_secs` are the \
+                     only keys it holds, and an absent file means encryption is off -- a \
+                     present but broken one does not",
+                ]
+            }
+            LitError::General(msg)
+                if msg.contains("whether this repository is already encrypted is unknown") =>
+            {
+                vec![
+                    "The key file is missing and the index cannot be read, so it is not \
+                     known whether a new key would be a first key or would strand \
+                     existing data",
+                    "Restore the key file from backup, or point `key_file` in \
+                     `encryption.toml` at wherever it now lives",
+                    "A repository that still holds plaintext is allowed to create a key; \
+                     this refusal means the index could not be read either way",
+                ]
+            }
+            LitError::General(msg) if msg.contains("Passphrase must include at least") => {
+                vec![
+                    "The passphrase was rejected by the complexity policy before any \
+                     repository data was touched; nothing was encrypted or changed",
+                    "Use at least three of: uppercase, lowercase, digits, special \
+                     characters",
+                    "Pass it with --passphrase, or set IRONVCS_PASSPHRASE to keep it out \
+                     of the shell history",
+                ]
+            }
             LitError::General(msg) if msg.contains("lease file for") => {
                 vec![
                     "The lease file is unreadable, so whether another agent holds the path \

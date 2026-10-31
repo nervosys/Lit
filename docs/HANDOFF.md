@@ -717,6 +717,89 @@ Two process notes:
   span whose preceding words end in "no" or "not". A broader rule would start
   hiding real defects, which is the opposite of the point.
 
+### Reading one side of a protocol and assuming the other
+
+The `push` fix was written up as affecting only `file://` remotes, because the
+server performs its own fast-forward check. The server's check was
+`if let Ok(current) = read_ref(...)` with no `else` -- skipped in exactly the
+circumstance the client fix was about. For an unreadable ref neither side
+checked, on every transport.
+
+**The way that was wrong is the thing to carry forward: it was reassuring, and
+it was reassuring because it was derived by reading one end of a protocol and
+assuming the other end was sound.** The correct move, when a fix's scope
+depends on a second implementation, is to go and read that implementation --
+and the cost of not doing so is a published claim that makes a defect sound
+smaller than it is. The CHANGELOG entry is left as written with a correction
+above it, for the same reason §1 of this document is left struck through.
+
+### A verification command that verifies nothing still says "valid"
+
+`verify` reported "All 0 refs valid", "DAG is connected (0 commits reachable)"
+and `valid: true` for a repository whose refs it could not read. Three
+`list_refs(...).unwrap_or_default()` calls did it.
+
+This is the cleanest example in the release of the shape everything else has
+been an instance of: **the error path was already written correctly, and a
+default made it unreachable.** Each call site already had an `Err` arm that
+set `all_valid = false` and recorded the failed check. The fix was three `?`.
+When looking for more of these, the tell is not a missing error path -- it is
+a correct error path with a `.unwrap_or_default()` upstream of it.
+
+### Driving a fix is a better bug-finder than auditing for one
+
+Four delegated audits enumerated the whole `let _ =` / `.ok()` /
+`unwrap_or_default()` surface. They were useful, and every high-severity item
+was verified against the source before being believed -- one claim was
+refuted outright (the REST boolean coercion turns out to be lax input
+handling, not a false report, because `branch --delete` coerced to false takes
+the create path and the response correctly says "Created branch").
+
+But the best find of the round came from somewhere else. Confirming the
+encryption fix needed a repository whose `encryption.toml` was corrupt, and
+`log` in that state returned `{"status":"ok","branch":null,"commits":[]}` for
+a repository with real history. `log.rs` was in the set one audit explicitly
+said it had "checked by grep only". **Setting up the conditions to confirm one
+fix puts the system into exactly the unusual states that expose others**, and
+no amount of reading produces that.
+
+The same exercise also corrected me. The encryption entry was first written as
+"refs and objects went to disk in the clear". Reverting `objects.rs` to the
+old shape and re-running `add` showed the old code refusing too: `index.rs`
+loads the same config with `?` and fails first. The fix is still right, but
+the claim was not demonstrated -- and the audit had flagged that caveat
+before I glossed it. **Drive the defect, not only the fix**, which is the
+habit recorded two sections down, and when a subagent hedges a consequence,
+that hedge is usually the part worth testing.
+
+### The third missing-`suggestions()` arm, and why discipline is not the fix
+
+`LitError`'s `Display` reduces a `General` message to a fixed phrase, so a
+refusal without a matching `suggestions()` arm reaches the caller as
+"Operation failed" with `suggestions: []`. This release has now shipped that
+defect three times: six pre-existing states, then the `checkout` refusals in
+the same session that fixed those, then the lease-conflict refusal, and now
+the encryption refusal written in this very change. Four separate occasions of
+being told the lesson and repeating it.
+
+The dead-guard test (`errors::suggestion_guard_tests`) cannot catch it. It
+scans for `msg.contains` literals that match nothing -- an arm with no
+message. The defect is the **inverse**: a message with no arm. One pre-existing
+instance was found this round only by accident, because driving something else
+happened to trigger `migrate-encryption`'s passphrase complexity refusal,
+which printed its real reason to stderr and handed an agent reading JSON
+nothing.
+
+**Three repeats means the discipline is not working and only a test will.**
+The shape it needs: extract the string literals passed to `LitError::general(`
+and `format!(...).into()` across `src/`, and assert each has some
+`suggestions()` arm whose `msg.contains` literal is a substring of it. That is
+the next thing to build, and it is a better use of a round than the remaining
+`let _ =` tail. Note that it is a source-scanning test, so the rules from the
+section on those apply: negative-test it against a real refusal with its arm
+removed, and guard the count that reaches the assertion rather than the count
+the scanner found.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

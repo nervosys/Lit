@@ -23,8 +23,7 @@ pub fn get_lit_dir(repo_path: &Path) -> PathBuf {
 /// covered by the same passphrase and the same non-interactive sources. When
 /// encryption is off the manager passes bytes through untouched.
 fn ref_encryption(repo_path: &Path) -> EncryptionManager {
-    let config = crate::crypto::encryption::EncryptionConfig::load(repo_path).unwrap_or_default();
-    EncryptionManager::new_auto(config, repo_path)
+    EncryptionManager::for_repo(repo_path)
 }
 
 /// Write ref-shaped text, encrypted when the repository is.
@@ -61,7 +60,11 @@ fn refs_index_path(repo_path: &Path) -> PathBuf {
 fn encryption_enabled(repo_path: &Path) -> bool {
     crate::crypto::encryption::EncryptionConfig::load(repo_path)
         .map(|config| config.enabled)
-        .unwrap_or(false)
+        // `load` returns `Ok` when the config is absent, so an `Err` means it
+        // is present and unreadable -- an encrypted repository whose settings
+        // cannot be read. `false` sent the caller down the plaintext path;
+        // `true` sends it to the refs index, which then fails loudly.
+        .unwrap_or(true)
 }
 
 /// Load the encrypted ref index, empty when there is none yet.

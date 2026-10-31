@@ -23,12 +23,11 @@ impl ObjectStore {
     pub fn new(repo_path: &Path) -> Self {
         let objects_dir = crate::core::layout::metadata_dir(repo_path).join("objects");
 
-        // Load encryption configuration
-        let encryption_config = EncryptionConfig::load(repo_path).unwrap_or_default();
-        let encryption = Arc::new(Mutex::new(EncryptionManager::new_auto(
-            encryption_config,
-            repo_path,
-        )));
+        // Fails closed when the config is present but unreadable: see
+        // `EncryptionManager::for_repo`. This was `unwrap_or_default()`, which
+        // turned a corrupt `encryption.toml` into encryption-off and wrote
+        // objects to disk in the clear while reporting success.
+        let encryption = Arc::new(Mutex::new(EncryptionManager::for_repo(repo_path)));
 
         ObjectStore {
             objects_dir,

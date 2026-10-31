@@ -1,4 +1,4 @@
-use crate::core::{find_repo_root, get_current_branch, list_refs, read_head, read_ref, write_ref};
+use crate::core::{find_repo_root, get_current_branch, list_refs, read_head, write_ref};
 use crate::errors::LitError;
 use crate::response::CommandResponse;
 use serde::{Deserialize, Serialize};
@@ -211,24 +211,45 @@ pub fn execute_push(name: String) -> Result<StackResponse, LitError> {
     })
 }
 
-/// Restack: rebase all child branches after amending/editing commits
+/// Restack: rebase all child branches after amending/editing commits.
+///
+/// Not implemented, and it now says so instead of claiming to have done it.
+///
+/// The previous body read both refs into `let _base_hash` and
+/// `let _branch_hash`, discarded them, pushed every branch name onto a
+/// `restacked` list and returned "All stacked branches restacked". Its own
+/// comment said "In a full implementation, this would rebase branch onto
+/// base". So the command rebased nothing, and reported every stacked branch
+/// as rebased -- unconditionally, with no failure needed to trigger it. An
+/// agent running `stack restack` after amending a base commit was told its
+/// stack was consistent when none of it had moved.
+///
+/// Refusing is the same call made for `rebase` on a real conflict and for
+/// the transaction WAL: a code path that reads as though it handles a case
+/// and handles it by doing nothing is worse than its absence.
 pub fn execute_restack() -> Result<StackResponse, LitError> {
     let repo_root = find_repo_root()?;
     let meta = load_stack_meta(&repo_root);
-    let mut restacked = Vec::new();
 
-    // For each stacked branch, ensure it's rebased on its base
-    for (branch, base) in &meta.bases {
-        let _base_hash = read_ref(&repo_root, &format!("heads/{}", base));
-        let _branch_hash = read_ref(&repo_root, &format!("heads/{}", branch));
-        // In a full implementation, this would rebase branch onto base
-        restacked.push(branch.clone());
-    }
+    let mut stacked: Vec<String> = meta.bases.keys().cloned().collect();
+    stacked.sort();
 
-    Ok(StackResponse::Restack {
-        branches: restacked,
-        message: "All stacked branches restacked".to_string(),
-    })
+    Err(LitError::general(format!(
+        "`stack restack` is not implemented: it does not rebase anything. It previously \
+         reported every stacked branch as restacked without touching any of them. There \
+         {} stacked branch(es) recorded{}{}.",
+        if stacked.len() == 1 { "is 1" } else { "are" },
+        if stacked.len() == 1 {
+            String::new()
+        } else {
+            format!(" ({})", stacked.len())
+        },
+        if stacked.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", stacked.join(", "))
+        }
+    )))
 }
 
 /// Show the stack containing the current branch

@@ -202,7 +202,113 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **The refusal an agent gets when no bisect is running told it to run two
+- **CORRECTION to the `push` entry below: the server had the same hole, so the
+  scope stated there was wrong.** That entry says the client-side fix mattered
+  only for `file://` remotes, because "the server performs its own
+  fast-forward check when `force` is false". The server's check was
+  `if let Ok(current) = read_ref(...)` with no `else`, so it was skipped in
+  *exactly* the circumstance the client fix was about -- a ref present but
+  unreadable -- and the update then went through with `"updated": true`. For
+  an unreadable remote ref neither side checked, on every transport.
+
+  Both sides now use the same classification. `serve.rs` distinguishes absent
+  (allowed: there is no tip to fast-forward from) from unreadable (refused
+  with 500, naming the branch and the cause). The earlier entry is left as
+  written with this correction above it, because the way it was wrong is
+  instructive: it was reassuring, and it was reassuring because it was derived
+  by reading one side of a protocol and assuming the other.
+
+- **`stack restack` rebased nothing and reported every branch as restacked.**
+  The body read both refs into `let _base_hash` and `let _branch_hash`,
+  discarded them, pushed every branch name onto a `restacked` list and
+  returned "All stacked branches restacked". Its own comment said "In a full
+  implementation, this would rebase branch onto base". No failure was needed
+  to trigger this; the claim was unconditional. An agent that amended a base
+  commit and ran `stack restack` was told its stack was consistent when
+  nothing had moved. It now refuses, naming the stacked branches it is not
+  rebasing -- the same call made for `rebase` on a real conflict.
+
+- **`verify` reported "Repository is valid" for a repository whose refs it
+  could not read.** Three `list_refs(...).unwrap_or_default()` calls turned an
+  unreadable ref store into zero refs, and zero refs verify clean: "All 0 refs
+  valid", "DAG is connected (0 commits reachable)", `valid: true`. For a
+  verification command that is the worst available failure mode.
+
+  This is the cleanest instance of the pattern this whole release is about:
+  the `Err` arm at each call site was **already correct** -- it set
+  `all_valid = false` and recorded the check -- and `unwrap_or_default()` was
+  what made it unreachable. The fix is three `?`. Driven by denying read
+  access to `refs/heads` with `icacls`: the command now reports "Repository
+  has errors" with the `refs` and `dag_connectivity` checks carrying
+  "Access is denied. (os error 5)".
+
+- **`log` reported an empty history as success, and silently truncated a real
+  one.** Every error from `read_head` returned `commits: []` with
+  `status: ok`, which conflates "no commits yet" with "HEAD could not be
+  read"; and the walk ended in `Err(_) => break`, so an unreadable object
+  truncated the log and the short list was returned as the history.
+
+  Both driven. A three-commit repository with one mid-history commit object
+  removed reported `commits: 1` and nothing else -- a caller cannot tell that
+  from a one-commit repository. `LogResponse` now carries `truncated`, which
+  names the object and the reason, and the human format says the history is
+  incomplete in all three of its branches, including the one that used to
+  print "No commits yet". An unreadable HEAD now refuses.
+
+  Worth recording how this was found: not by the audit, which only grepped
+  `log.rs`, but by driving a *different* fix. Confirming the encryption change
+  below needed a repository whose config was corrupt, and `log` in that state
+  returned `{"status":"ok","branch":null,"commits":[]}` for a repository with
+  a real history.
+
+- **`resolve --continue` committed a merge as resolved without checking.**
+  `serde_json::from_str(&data).unwrap_or_default()` on the conflict list meant
+  a corrupt `conflicts.json` counted zero conflicts, so the
+  unresolved-conflict guard was skipped and the merge commit was written with
+  the message "Merge commit (conflicts resolved)". A conflict list that cannot
+  be read is not an absence of conflicts.
+
+- **A corrupt `encryption.toml` was read as "encryption off".**
+  `EncryptionConfig::load(p).unwrap_or_default()` in `core/refs.rs` and
+  `storage/objects.rs`, where the default has `enabled: false`. `load` returns
+  `Ok` for an *absent* config, so an `Err` from it means the file is present
+  and unreadable -- which is to say the repository **has** an encryption
+  config. `ObjectStore::new_with_encryption` already used `?`, so these two
+  were the inconsistent ones.
+
+  `EncryptionManager::for_repo` now fails closed, with no signature changes
+  anywhere: a manager that is `enabled` with no engine already makes `encrypt`
+  and `decrypt` return `Err(locked_reason())`. Driven on an encrypted
+  repository whose config was replaced with invalid TOML -- `add` refuses and
+  no object is written.
+
+  **Scope, corrected after driving it.** This was first written up as "refs
+  and objects went to disk in the clear". That is not demonstrated. Reverting
+  `objects.rs` to the old shape and re-running `add` showed the old code
+  refusing too, because `index.rs` loads the same config with `?` and fails
+  first on the write paths. The fail-closed change is still right -- an
+  unknown must not resolve to "off", and the inconsistency with
+  `new_with_encryption` was real -- but no plaintext write has been observed,
+  and the delegated audit had flagged exactly that caveat before it was
+  glossed over. What the state *did* produce is the `log` defect above.
+
+- **The lost-key guard failed open on an unreadable index.**
+  `fs::read(lit.join("index")).map(...).unwrap_or(false)` in
+  `refuse_to_replace_a_lost_key` meant an index that existed but could not be
+  read counted as "not encrypted"; with no `refs.enc` that returned `Ok(())`
+  and a fresh key was minted -- the precise outcome the function's own doc
+  comment says it exists to prevent. An absent index is the normal first-time
+  case and still is; a present-but-unreadable one now refuses.
+
+- **Four more refusals reached callers as "Operation failed" with an empty
+  suggestion list**, including one written in this same change. See the
+  HANDOFF entry: this is the third occurrence of this defect in one release,
+  and the dead-guard test cannot catch it because it checks the opposite
+  direction. One of the four was pre-existing and found by accident -- the
+  passphrase complexity refusal in `migrate-encryption` printed its real
+  reason to stderr and gave an agent reading JSON nothing at all.
+
+
   commands, and neither exists.** `bisect start <bad> <good>` takes no
   positional arguments at all -- driving it gives
   `error: unexpected argument 'HEAD' found` -- and there is no
