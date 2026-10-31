@@ -69,27 +69,61 @@ fn oplog_path(repo_root: &std::path::Path) -> std::path::PathBuf {
     crate::core::layout::metadata_dir(repo_root).join("oplog.json")
 }
 
-/// Load the operation log
+/// Load the operation log, decrypting it when the repository is encrypted.
+///
+/// The log holds branch names and commit hashes. In an encrypted repository
+/// `write_ref` puts the refs into a single encrypted `refs.enc` precisely so
+/// that branch names are not readable as filenames -- so writing them here in
+/// the clear would hand back what that was protecting. This log was added in
+/// this release and shipped plaintext; it goes through the same path as the
+/// index now.
+///
+/// A failure to decrypt yields an empty log rather than an error: the log is
+/// an aid, and a locked repository should still be able to commit.
 fn load_oplog(repo_root: &std::path::Path) -> Vec<OpLogEntry> {
     let path = oplog_path(repo_root);
-    if path.exists() {
-        match std::fs::read_to_string(&path) {
-            Ok(data) => serde_json::from_str(&data).unwrap_or_default(),
-            Err(_) => Vec::new(),
-        }
-    } else {
-        Vec::new()
+    if !path.exists() {
+        return Vec::new();
+    }
+    let raw = match std::fs::read(&path) {
+        Ok(r) => r,
+        Err(_) => return Vec::new(),
+    };
+    match decrypt_oplog(repo_root, &raw) {
+        Ok(data) => serde_json::from_slice(&data).unwrap_or_default(),
+        Err(_) => Vec::new(),
     }
 }
 
-/// Save the operation log
+/// Save the operation log, encrypting it when the repository is encrypted.
 fn save_oplog(repo_root: &std::path::Path, entries: &[OpLogEntry]) -> Result<(), LitError> {
     let path = oplog_path(repo_root);
-    let data = serde_json::to_string_pretty(entries)
+    let data = serde_json::to_vec_pretty(entries)
         .map_err(|e| LitError::general(format!("Failed to serialize oplog: {}", e)))?;
-    std::fs::write(path, data)
+    let final_data = encrypt_oplog(repo_root, &data)?;
+    std::fs::write(path, final_data)
         .map_err(|e| LitError::io(format!("Failed to write oplog: {}", e)))?;
     Ok(())
+}
+
+/// `EncryptionManager::encrypt` returns the input unchanged when encryption is
+/// off, so this is a no-op in an unencrypted repository.
+fn encrypt_oplog(repo_root: &std::path::Path, data: &[u8]) -> Result<Vec<u8>, LitError> {
+    let config = crate::crypto::encryption::EncryptionConfig::load(repo_root)
+        .map_err(|e| LitError::general(format!("Failed to read encryption config: {}", e)))?;
+    let manager = crate::crypto::encryption::EncryptionManager::new_auto(config, repo_root);
+    manager
+        .encrypt(data)
+        .map_err(|e| LitError::general(format!("Failed to encrypt oplog: {}", e)))
+}
+
+fn decrypt_oplog(repo_root: &std::path::Path, data: &[u8]) -> Result<Vec<u8>, LitError> {
+    let config = crate::crypto::encryption::EncryptionConfig::load(repo_root)
+        .map_err(|e| LitError::general(format!("Failed to read encryption config: {}", e)))?;
+    let manager = crate::crypto::encryption::EncryptionManager::new_auto(config, repo_root);
+    manager
+        .decrypt(data)
+        .map_err(|e| LitError::general(format!("Failed to decrypt oplog: {}", e)))
 }
 
 /// Record an operation in the log (called by other commands)

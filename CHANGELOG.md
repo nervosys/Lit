@@ -52,6 +52,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `undo list` and `undo revert` are also now in the ontology, which did not
   list them. An agent had no advertised way to recover from its own mistake.
 
+  The operation log follows the repository's encryption setting. The first
+  version of it did not: it wrote branch names and commit hashes as plaintext
+  JSON even in an encrypted repository, where refs are deliberately collapsed
+  into a single encrypted file so that branch names are not readable as
+  filenames. That handed back exactly what encryption was protecting, and was
+  a regression introduced by this feature rather than a pre-existing one.
+
 ### Changed
 
 - **The project is IronVCS.** The crate is `ironvcs` (was `litvc`), the library
@@ -147,6 +154,139 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `~/.litconfig.toml` still read; the new name wins if both exist.
 
 ### Fixed
+
+- **`ai` reported a model that was never called.** All three subcommands
+  (`commit-message`, `branch-name`, `pr-description`) have a local fallback
+  that runs when no API key is configured, which is the default. All three
+  filled the response's `model` field from the *configuration* rather than
+  from what happened, so every fallback result came back as
+  `"model":"gpt-4o-mini"`. An agent asking for a commit message was told a
+  model wrote it when a dozen lines of string handling did.
+
+  The response now carries `source` (`"model"` or `"local-fallback"`), `model`
+  is `null` when none was called, and the human-readable form says so too.
+
+- **The local commit-message fallback returned the entire diff as the subject
+  line.** It took the *serialized* diff and scanned it for lines containing
+  `"path"`. `serde_json::to_string` writes the whole document on one line, so
+  `.lines()` matched exactly once in every real case, the file count was
+  always 1, and the "commit message" was the whole serialized diff -- every
+  hunk, every content line, both blob hashes -- with quotes and commas
+  stripped.
+
+  Verified by driving the binary on a one-line change: an 1,100-character
+  subject, which an agent piping it into `commit -m` would have written into
+  history. It now reads the typed diff response and returns `Add f.txt`,
+  `Remove f.txt` or `Update 2 files`, with the verb following what actually
+  happened and no verb claimed when the statuses are mixed. A test pins the
+  result to one line of at most 72 characters.
+
+  `pr-description`'s fallback said only "- See diff for details"; it now lists
+  each path with its added and deleted counts.
+
+- **`config show` listed keys that `config get` could not read.** The two were
+  separate match arms written independently and had drifted: `show` reported
+  `security.network_audit_log`, `security.network_audit_log_path`,
+  `security.airgap_audit_log` and `security.airgap_audit_log_path`, none of
+  which `get` accepted, while `get` accepted `security.audit_log` and
+  `security.audit_log_path`, which `show` never printed. An agent that used
+  the documented discovery command to find a key and then read it the
+  documented way got `{"code":"GENERAL_ERROR","message":"Operation failed"}`.
+
+  `get`'s own suggestion text named the two keys that do not appear in `show`
+  and omitted the four that do, so the advice pointed the agent back at the
+  same dead end.
+
+  Both now read a single `KEYS` list, so the two surfaces cannot disagree.
+  The previous `get` spellings are kept as aliases. An unset value reads as
+  `(none)` rather than an empty string, so "configured to nothing" is
+  distinguishable from a blank field.
+
+- **An air-gap refusal reached the caller as "Operation failed".** The error
+  carries the blocked protocol in its text, but the sanitizing layer reduces
+  messages to a fixed phrase per code, and there was no `suggestions()` arm
+  for air-gap refusals. The practical consequence was concrete: while
+  verifying the `ai` gate above, the refusal was indistinguishable from an
+  unrelated failure on the same command, and the gate could not be confirmed
+  from outside the binary at all. A refusal that cannot be told apart from a
+  bug is not a usable guarantee. It now explains what was blocked and how to
+  check whether air-gap mode is on.
+
+- **An MCP `stash` request that asked only to list destroyed uncommitted
+  work.** The tool schema an agent receives is generated from the ontology's
+  parameter list, which names the subcommand selector `command`. Two handlers
+  read `action`. Nothing connected the two, so every conforming call fell
+  through to the handler's default -- and for `stash` the default is `push`,
+  which moves the working tree into a stash and resets it.
+
+  Verified by driving the stdio server: a `{"command":"list"}` call, read-only
+  as advertised, reverted an uncommitted file and returned success. `pop`,
+  `apply`, `drop` and `list` were all unreachable through the published schema.
+  `ironvcs_config` had the same mismatch, where it made `set` a silent no-op
+  that returned the `show` output -- the agent believed the value was written.
+
+  Both handlers now read `command`, still accept `action`, and treat a missing
+  or unrecognized value as an error. There is no default: a default that writes
+  is what made this dangerous.
+
+  Relatedly, stash's `index` was read with `as_u64().map(..)`, so a wrongly
+  typed value became `None` -- and `None` means "the most recent entry". An
+  agent that sent `"2"` as a string and meant to drop entry 2 dropped the top
+  of the stash and was told it succeeded. A wrong type is now an error.
+
+- **`branch <name>` silently moved an existing branch.** `write_ref` writes
+  unconditionally, so `branch main` run from another branch repointed `main` at
+  HEAD and reported `Create` -- losing that branch's tip from the ref, with the
+  reflog as the only record. Git refuses this outright. It now refuses too; all
+  six callers in the tree create new branches, so nothing depended on it.
+
+- **`ai` sent repository content to a third party in air-gap mode.** The same
+  invocation that prints "AIRGAP MODE ENABLED - Network protocols blocked" and
+  refuses to contact the user's own remote would `POST` a prompt built from
+  diffs and commit messages to `api.openai.com` or `api.anthropic.com`. An
+  air-gapped repository is usually air-gapped because its contents must not
+  leave, which makes this the worst possible place for the gate to be missing.
+  The call now goes through the air-gap validator.
+
+- **`remote add` ignored air-gap mode when it was set in the config.** The
+  check tested a process-global flag that is set either by `--airgapped` at
+  startup or inside the validator's constructor -- so with only
+  `airgap.enabled = true` and no flag, nothing had built a validator yet, the
+  global was false, and an http or ssh remote was recorded without complaint in
+  a repository configured to be air-gapped. It now asks the validator
+  unconditionally, as `fetch` and `push` do.
+
+- **Four capabilities claimed guarantees the code does not provide.** These are
+  what an agent reads to decide what it may rely on, so each is corrected to
+  describe what actually happens:
+
+  - *Signatures.* `tag --sign` generates a throwaway keypair on every call,
+    never stores it, and embeds the public key in the tag; verification reads
+    that same embedded key and consults no trust store. So "Good signature"
+    means the tag matches the key it carries -- tamper-evidence, not proof of
+    authorship -- and the `tagger` field is just `$USER`, covered by nothing.
+    Commit signing is implemented and has no caller.
+  - *Air-gap mode* said "blocks all network protocols". It gates outbound
+    transports for six commands and prevents no listener from binding.
+  - *Encryption at rest* said "AES-256-GCM encryption for all repository
+    objects and refs" without mentioning that it is off by default, that `init`
+    cannot enable it, and that enabling it means hand-editing a config file and
+    then running `migrate-encryption`.
+  - *Swarm leases* claimed "exclusive write access". No write path consults a
+    lease -- `add`, `commit`, `snapshot`, `checkout`, `reset`, `merge` and
+    `push` all proceed regardless -- and acquire is a check-then-write race the
+    code itself flags. It is advisory, and now says so. Its stated precondition
+    "Agent must be registered" was also not enforced and has been removed
+    rather than left as a promise.
+
+- **The encrypted-repository workflow could not be followed.** Step 2 was
+  `config set`, which cannot enable encryption, while steps 3 to 5 carried on
+  as though the repository were now encrypted. It never was. The step now names
+  `migrate-encryption` and states the hand-edit it requires, and
+  `migrate-encryption` has been added to the command list, since the workflow
+  was sending agents to a command the list did not contain.
+
+  A test now checks that every workflow step names a command that exists.
 
 - **`tx begin` still claimed a write-ahead log.** The `transactions` capability
   and the `tx rollback` entry were corrected earlier in this release and this

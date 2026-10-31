@@ -256,13 +256,29 @@ fn handle_mcp_method(req: &JsonRpcRequest) -> JsonRpcResponse {
                 Err(e) => {
                     // SECURITY: Log internal details server-side, return sanitized message to client (FINDING-002)
                     eprintln!("MCP tools/call error: {}", e.internal_message());
+                    // The sanitized phrase on its own is useless to an agent:
+                    // "Operation failed" and nothing else was all this path
+                    // returned, so the MCP surface -- the agent-facing one --
+                    // carried strictly less than the human CLI, which has
+                    // printed the code and the suggestions for some time.
+                    //
+                    // The code and the suggestions are safe to send: the code
+                    // is a fixed enum and the suggestions are curated static
+                    // strings, neither derived from the internal message that
+                    // FINDING-002 is about.
+                    let detail = serde_json::json!({
+                        "code": e.error_code(),
+                        "message": e.user_message(),
+                        "suggestions": e.suggestions(),
+                    });
                     JsonRpcResponse {
                         jsonrpc: "2.0",
                         id: req.id.clone(),
                         result: Some(serde_json::json!({
                             "content": [{
                                 "type": "text",
-                                "text": e.user_message().to_string()
+                                "text": serde_json::to_string_pretty(&detail)
+                                    .unwrap_or_else(|_| e.user_message().to_string())
                             }],
                             "isError": true
                         })),
@@ -355,6 +371,86 @@ fn handle_mcp_method(req: &JsonRpcRequest) -> JsonRpcResponse {
                 message: format!("Method not found: {}", req.method),
                 data: None,
             }),
+        },
+    }
+}
+
+/// The subcommands `ironvcs_stash` accepts.
+///
+/// A constant rather than a literal at the call site, because `suggestions()`
+/// in errors.rs has to repeat this list (it returns `&'static str` and cannot
+/// format) and a repeated list that nothing checks is how four stale claims
+/// got into this release. `mcp_subcommand_lists_match_the_suggestions` pins
+/// the two together.
+pub(crate) const STASH_SUBCOMMANDS: [&str; 5] = ["push", "pop", "apply", "list", "drop"];
+
+/// The subcommands `ironvcs_config` accepts.
+pub(crate) const CONFIG_SUBCOMMANDS: [&str; 3] = ["show", "get", "set"];
+
+/// Read the subcommand selector an agent sent.
+///
+/// The published schema (generated from the ontology's parameter list) names
+/// this `command`, and two handlers read `action` instead. Nothing connected
+/// the two, so a conforming call fell through to the handler's default: a
+/// `{"command":"list"}` stash request -- read-only as advertised -- ran
+/// `stash push`, which moves the working tree into a stash and resets it.
+/// Verified by driving the stdio server: an uncommitted file was reverted by a
+/// request that asked only to list.
+///
+/// `action` is still accepted, because it is what the handlers have read until
+/// now and something may be sending it. Neither key present, or a value that
+/// is not recognized, is an error rather than a default -- the default was the
+/// defect, and for `stash` the default wrote.
+fn subcommand<'a>(
+    args: &'a serde_json::Value,
+    tool: &str,
+    accepted: &[&str],
+) -> Result<&'a str, crate::errors::LitError> {
+    let raw = args
+        .get("command")
+        .or_else(|| args.get("action"))
+        .ok_or_else(|| format!("{} needs `command`, one of: {}", tool, accepted.join(", ")))?;
+
+    let value = raw.as_str().ok_or_else(|| {
+        format!(
+            "{}: `command` must be a string, one of: {}",
+            tool,
+            accepted.join(", ")
+        )
+    })?;
+
+    if !accepted.contains(&value) {
+        return Err(format!(
+            "{}: `{}` is not a subcommand. Use one of: {}",
+            tool,
+            value,
+            accepted.join(", ")
+        )
+        .into());
+    }
+    Ok(value)
+}
+
+/// Read an optional stash index strictly.
+///
+/// `as_u64().map(..)` turned a wrongly-typed value into `None`, and `None`
+/// means "the most recent entry" -- so an agent that sent `"2"` as a string
+/// and meant to drop entry 2 dropped the top of the stash instead, and was
+/// told it succeeded.
+fn optional_index(
+    args: &serde_json::Value,
+    tool: &str,
+) -> Result<Option<usize>, crate::errors::LitError> {
+    match args.get("index") {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(v) => match v.as_u64() {
+            Some(i) => Ok(Some(i as usize)),
+            None => Err(format!(
+                "{}: `index` must be a non-negative integer, not {}. Leaving it out means the \
+                 most recent entry, so a wrong type must not be read as that.",
+                tool, v
+            )
+            .into()),
         },
     }
 }
@@ -807,33 +903,25 @@ fn call_tool(
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_stash" => {
-            // Default to stash push with optional message
             let message = args
                 .get("message")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
-            let action = args
-                .get("action")
-                .and_then(|v| v.as_str())
-                .unwrap_or("push");
+            let action = subcommand(args, "ironvcs_stash", &STASH_SUBCOMMANDS)?;
             let stash_cmd = match action {
+                "push" => Some(crate::StashCommands::Push { message }),
                 "pop" => Some(crate::StashCommands::Pop),
                 "list" => Some(crate::StashCommands::List),
-                "apply" => {
-                    let index = args
-                        .get("index")
-                        .and_then(|v| v.as_u64())
-                        .map(|i| i as usize);
-                    Some(crate::StashCommands::Apply { index })
-                }
-                "drop" => {
-                    let index = args
-                        .get("index")
-                        .and_then(|v| v.as_u64())
-                        .map(|i| i as usize);
-                    Some(crate::StashCommands::Drop { index })
-                }
-                _ => Some(crate::StashCommands::Push { message }),
+                "apply" => Some(crate::StashCommands::Apply {
+                    index: optional_index(args, "ironvcs_stash")?,
+                }),
+                "drop" => Some(crate::StashCommands::Drop {
+                    index: optional_index(args, "ironvcs_stash")?,
+                }),
+                // `subcommand` has already rejected anything else. Falling
+                // through to a write here is what made the old default
+                // dangerous, so there is no fallthrough.
+                other => return Err(format!("unreachable stash subcommand: {}", other).into()),
             };
             let resp = commands::stash::execute(stash_cmd)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
@@ -934,10 +1022,7 @@ fn call_tool(
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_config" => {
-            let action = args
-                .get("action")
-                .and_then(|v| v.as_str())
-                .unwrap_or("show");
+            let action = subcommand(args, "ironvcs_config", &CONFIG_SUBCOMMANDS)?;
             let config_cmd = match action {
                 "get" => {
                     let key = args
@@ -960,7 +1045,8 @@ fn call_tool(
                         .to_string();
                     Some(crate::ConfigCommands::Set { key, value })
                 }
-                _ => Some(crate::ConfigCommands::Show),
+                "show" => Some(crate::ConfigCommands::Show),
+                other => return Err(format!("unreachable config subcommand: {}", other).into()),
             };
             let resp = commands::config::execute(config_cmd)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())

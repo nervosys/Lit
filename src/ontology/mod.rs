@@ -269,7 +269,19 @@ pub fn get_ontology() -> LitOntology {
 fn build_capabilities() -> Vec<Capability> {
     vec![
         cap("version-control", "Distributed Version Control", "Full DAG-based version control with branches, merges, commits, and tags"),
-        cap("post-quantum-crypto", "Post-Quantum Cryptography", "ML-DSA-87 (FIPS 204) signatures and quantum-resistant hashing (SHA3-512 + BLAKE3). No key encapsulation: ML-KEM is not implemented."),
+        cap(
+            "post-quantum-crypto",
+            "Post-Quantum Cryptography",
+            "ML-DSA-87 (FIPS 204) signing primitive and quantum-resistant hashing (SHA3-512 + \
+             BLAKE3). No key encapsulation: ML-KEM is not implemented. IMPORTANT: a tag \
+             signature does NOT establish authorship. `tag --sign` generates a throwaway \
+             keypair per call and embeds the public key in the tag; verification reads that \
+             same embedded key and consults no trust store, so a \"Good signature\" means the \
+             tag matches the key it carries -- tamper-evidence against casual modification, \
+             not proof of who made it. The `tagger` field is the USER environment variable \
+             and is not covered by any identity check. Commit signing is implemented but no \
+             command calls it.",
+        ),
         cap("fips-approved-algorithms", "FIPS-Approved Algorithms", "SHA3-512, AES-256-GCM, HMAC-SHA-256, PBKDF2-HMAC-SHA512, HMAC_DRBG, with secure zeroization. Not a CMVP-validated module, and object IDs also use BLAKE3, which is not approved -- so this does not satisfy a control requiring FIPS-validated cryptography."),
         cap("structured-io", "Structured I/O", "All commands produce structured JSON output by default, with human-readable alternative"),
         cap("batch-mode", "Batch Operations", "Execute multiple operations from JSONL stdin with atomic and dry-run modes"),
@@ -291,9 +303,37 @@ fn build_capabilities() -> Vec<Capability> {
         cap("integrity-verification", "Repository Verification", "Full integrity check of objects, refs, DAG connectivity, and index"),
         cap("mcp-server", "MCP Tool Server", "Model Context Protocol server for LLM agent integration (stdio and HTTP transports)"),
         cap("rest-api", "REST API Server", "HTTP API for remote repository operations with bearer token authentication"),
-        cap("swarm-coordination", "Multi-Agent Swarm", "Agent registration, branch namespacing, and file lease system for concurrent agent collaboration"),
-        cap("airgap-mode", "Air-Gap Mode", "Blocks all network protocols, allows only physical/local transports for secure environments"),
-        cap("encryption-at-rest", "Encryption at Rest", "AES-256-GCM encryption for all repository objects and refs"),
+        cap(
+            "swarm-coordination",
+            "Multi-Agent Swarm",
+            "Agent registration, branch namespacing, and an ADVISORY file lease system. A \
+             lease only makes a competing `swarm lease-acquire` for the same path fail: no \
+             write path consults leases, so `add`, `commit`, `snapshot`, `checkout`, `reset`, \
+             `merge` and `push` all proceed whoever holds one. Acquire is a non-atomic \
+             check-then-write, so two agents racing can both believe they hold it. Treat a \
+             lease as a convention between cooperating agents, never as a lock.",
+        ),
+        cap(
+            "airgap-mode",
+            "Air-Gap Mode",
+            "Refuses outbound http(s), ssh/scp, lit:// and ftp(s) transports for clone, fetch, \
+             push, pull, remote add and the ai command, allowing only local and removable-media \
+             paths. It does NOT prevent this process from listening: `serve`, `server serve`, \
+             `mcp-serve --port` and the key agent all bind a socket regardless, though all \
+             except `server serve` bind loopback only. Enforcement is per call site rather \
+             than in the transport layer, so it covers the commands named here and not the \
+             transport primitives beneath them.",
+        ),
+        cap(
+            "encryption-at-rest",
+            "Encryption at Rest",
+            "AES-256-GCM, key derived with PBKDF2-HMAC-SHA512. OFF BY DEFAULT, and `init` has \
+             no flag to turn it on: a new repository stores everything in the clear. Enabling \
+             it is two manual steps -- set `enabled = true` in the encryption config, then run \
+             `migrate-encryption` with a passphrase available. When enabled it covers objects \
+             (so commit messages), packs, the index, refs and HEAD; the repository config, \
+             description and the encryption config itself stay in the clear by design.",
+        ),
     ]
 }
 
@@ -743,13 +783,21 @@ fn build_commands() -> Vec<CommandDef> {
             "SwarmResponse", vec!["Creates agent namespace in refs"], vec![],
             vec![ex("Register", "ironvcs swarm register claude-1", serde_json::json!({"agent_id": "claude-1"}))],
             vec!["swarm lease-acquire"], vec![], true, false),
-        cmd("swarm lease-acquire", "Acquire File Lease", "swarm", "Acquire exclusive write access to a file for a specified duration",
+        cmd("swarm lease-acquire", "Acquire Advisory File Lease", "swarm",
+            "Record an advisory lease on a file for a duration. This does NOT give exclusive \
+             write access: no write command consults leases, so any other agent or process \
+             can still modify the file. It only causes a competing `swarm lease-acquire` for \
+             the same path to fail while the lease is held and unexpired, and that check is a \
+             non-atomic read-then-write that two agents can pass at once.",
             vec![
                 param("agent_id", "string", "Agent requesting the lease", true, None),
                 param("path", "string", "File path to lease", true, None),
                 param("duration", "integer", "Lease duration in seconds", false, Some("300")),
             ],
-            "SwarmResponse", vec!["Creates lease file"], vec!["Agent must be registered"],
+            // "Agent must be registered" was not true: `execute_lease_acquire`
+            // never reads the agent records. A precondition an agent trusts and
+            // the tool does not enforce is worse than none.
+            "SwarmResponse", vec!["Creates lease file"], vec![],
             vec![ex("Acquire lease", "ironvcs swarm lease-acquire --agent claude-1 --path src/main.rs --duration 300",
                 serde_json::json!({"agent_id": "claude-1", "path": "src/main.rs", "duration": 300}))],
             vec!["swarm lease-release"], vec!["swarm register"], false, false),
@@ -989,7 +1037,7 @@ fn build_commands() -> Vec<CommandDef> {
             "ServeResponse", vec!["Starts long-running HTTP/TCP server"], vec!["Repository must be initialized"],
             vec![ex("Start server", "ironvcs serve --port 3000 --token secret", serde_json::json!({"port": 3000, "token": "secret"}))],
             vec![], vec!["init"], false, false),
-        cmd("mcp-serve", "MCP Tool Server", "server", "Start the Model Context Protocol (MCP) tool server for LLM agent integration. Exposes lit.* tools via JSON-RPC 2.0",
+        cmd("mcp-serve", "MCP Tool Server", "server", "Start the Model Context Protocol (MCP) tool server for LLM agent integration. Exposes tools named ironvcs_<command> (underscore, not dot) via JSON-RPC 2.0; call tools/list for the current names and schemas",
             vec![
                 param("stdio", "boolean", "Use stdio transport (default)", false, Some("true")),
                 param("port", "integer", "Use HTTP transport on specified port", false, None),
@@ -1073,6 +1121,18 @@ fn build_commands() -> Vec<CommandDef> {
             vec![ex("Migrate large files", "ironvcs lfs migrate --threshold 5242880", serde_json::json!({"threshold": 5242880}))],
             vec!["commit"], vec!["lfs track"], false, false),
         // Security
+        cmd("migrate-encryption", "Encrypt an Existing Repository", "configuration",
+            "Rewrite an existing repository's objects, refs, HEAD and index in encrypted form. \
+             Requires `enabled = true` in the repository's encryption config, which must be \
+             set by hand -- there is no command that sets it -- and a passphrase available via \
+             --passphrase or IRONVCS_PASSPHRASE. `init` cannot create an encrypted repository, \
+             so this is the only route to one.",
+            vec![],
+            "MigrateEncryptionResponse",
+            vec!["Rewrites objects, refs, HEAD and the index", "Deletes the plaintext loose ref files"],
+            vec!["Encryption must be enabled in the repository's encryption config", "A passphrase must be available"],
+            vec![ex("Encrypt the repository", "ironvcs migrate-encryption", serde_json::json!({}))],
+            vec!["verify"], vec!["init"], false, false),
         cmd("rotate-key", "Rotate Encryption Key", "security", "Re-encrypt all repository objects and refs with a new passphrase. Prompts for old and new passphrases interactively",
             vec![],
             "RotateKeyResponse", vec!["Re-encrypts all objects, index, and refs"], vec!["Repository must be encrypted"],
@@ -1147,8 +1207,10 @@ fn build_workflows() -> Vec<Workflow> {
                 wstep(1, "tx begin", "Start a new transaction", false),
                 wstep(
                     2,
-                    "add/commit/...",
-                    "Perform operations within the transaction",
+                    "add",
+                    "Perform operations. Any command works here -- `add` is named because a \
+                     step has to name a real command -- and note that the marker does not \
+                     make them reversible.",
                     false,
                 ),
                 wstep(
@@ -1248,7 +1310,12 @@ fn build_workflows() -> Vec<Workflow> {
             agent_optimized: true,
             steps: vec![
                 wstep(1, "init", "Initialize repository", false),
-                wstep(2, "config set", "Configure encryption settings", false),
+                wstep(
+                    2,
+                    "migrate-encryption",
+                    "Enable encryption. This is NOT a `config set`: set `enabled = true` in                      the repository's encryption config by hand, make the passphrase                      available (--passphrase or IRONVCS_PASSPHRASE), then run                      `migrate-encryption`, which rewrites existing objects, refs, HEAD and                      the index. `init` cannot create an encrypted repository directly.",
+                    false,
+                ),
                 wstep(3, "snapshot", "Create encrypted commits (passphrase via --passphrase or IRONVCS_PASSPHRASE)", false),
                 wstep(4, "rotate-key", "Periodically rotate encryption passphrase", true),
                 wstep(5, "verify", "Verify encrypted integrity", true),
@@ -1647,6 +1714,45 @@ mod command_list_tests {
                 duplicates
             );
         }
+    }
+
+    /// Every workflow step must name a command that exists.
+    ///
+    /// A workflow is a sequence an agent is meant to follow, so a step naming
+    /// something it cannot look up is a dead end. The encrypted-repository
+    /// workflow had exactly that: step 2 was `config set`, which cannot enable
+    /// encryption -- it accepts only the two airgap keys -- while steps 3 to 5
+    /// carried on as though the repository were now encrypted. It never was.
+    ///
+    /// Steps may carry flags or subcommand words (`batch --atomic`,
+    /// `bisect good`), so the first word is what has to resolve.
+    #[test]
+    fn every_workflow_step_names_a_real_command() {
+        let ids: std::collections::BTreeSet<String> =
+            super::build_commands().into_iter().map(|c| c.id).collect();
+        let heads: std::collections::BTreeSet<&str> = ids
+            .iter()
+            .map(|i| i.split(' ').next().unwrap_or(""))
+            .collect();
+
+        let mut unresolved = Vec::new();
+        for workflow in super::build_workflows() {
+            for step in &workflow.steps {
+                let head = step.command.split(' ').next().unwrap_or("");
+                if !ids.contains(step.command.as_str()) && !heads.contains(head) {
+                    unresolved.push(format!(
+                        "{} step {}: {:?}",
+                        workflow.id, step.order, step.command
+                    ));
+                }
+            }
+        }
+        assert!(
+            unresolved.is_empty(),
+            "these workflow steps name commands that are not in the list, so an agent \
+             following the workflow cannot look up what to run: {:?}",
+            unresolved
+        );
     }
 
     /// Every example must invoke the command it is an example of.

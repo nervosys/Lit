@@ -525,6 +525,60 @@ impl LitError {
                     "`undo list` shows the entries and the branch each one moved",
                 ]
             }
+            // An MCP argument that named no subcommand, or a subcommand that
+            // does not exist. Without an arm these arrived at the agent as
+            // `{"code":"GENERAL_ERROR","message":"Operation failed"}` -- the
+            // MCP envelope sanitizes the authored text, so the list of
+            // accepted values in the message never reached the caller. For an
+            // agent-facing surface that is worse than useless: it cannot even
+            // tell a bad argument from a repository failure.
+            LitError::General(msg)
+                if msg.starts_with("ironvcs_stash") && msg.contains("is not a subcommand") =>
+            {
+                vec![
+                    "`ironvcs_stash` takes `command`, one of: push, pop, apply, list, drop",
+                    "`apply` and `drop` also take `index`; leaving it out means the most \
+                     recent entry",
+                    "`tools/list` returns the schema for every tool, including the accepted \
+                     values",
+                ]
+            }
+            LitError::General(msg)
+                if msg.starts_with("ironvcs_config") && msg.contains("is not a subcommand") =>
+            {
+                vec![
+                    "`ironvcs_config` takes `command`, one of: show, get, set",
+                    "`get` and `set` also take `key`, and `set` takes `value`",
+                    "`tools/list` returns the schema for every tool, including the accepted \
+                     values",
+                ]
+            }
+            LitError::General(msg) | LitError::Network(msg) | LitError::IO(msg)
+                if msg.contains("AIRGAP MODE") =>
+            {
+                vec![
+                    "Air-gap mode is on, and this operation wanted a network transport",
+                    "Only local paths, removable media and network shares are permitted; \
+                     http(s), ssh, lit:// and ftp(s) are refused before any connection \
+                     opens",
+                    "`config show` reports whether airgap.enabled is set; the --airgapped \
+                     flag turns it on for a single invocation",
+                ]
+            }
+            LitError::General(msg) if msg.contains("needs `command`, one of") => {
+                vec![
+                    "The tool needs a `command` argument naming the subcommand to run",
+                    "`tools/list` returns the schema for every tool, including which \
+                     arguments are required and what values they accept",
+                ]
+            }
+            LitError::General(msg) if msg.contains("`index` must be a non-negative integer") => {
+                vec![
+                    "`index` must be a JSON number, not a string: `2`, not `\"2\"`",
+                    "A wrongly typed `index` is refused rather than ignored, because ignoring \
+                     it would act on the most recent entry instead of the one asked for",
+                ]
+            }
             // The accepted keys are a closed set in config.rs, so an unknown
             // one can simply be answered with the list. Without this the
             // caller got "Operation failed" and no way to discover them.
@@ -532,12 +586,10 @@ impl LitError {
                 if msg.contains("Unknown configuration key") =>
             {
                 vec![
-                    "The readable keys are airgap.enabled, airgap.strict_mode, \
-                     network.allowed_networks, network.allowed_hosts, security.audit_log and \
-                     security.audit_log_path",
+                    "`config show` lists every readable key; `config get` reads exactly \
+                     the keys it lists, and nothing else",
                     "Only airgap.enabled and airgap.strict_mode can be set; the rest are \
                      read-only here",
-                    "`config show` prints the current configuration",
                 ]
             }
             LitError::General(msg) if msg.contains("has no prior state to return to") => {
@@ -723,6 +775,15 @@ impl LitError {
                     "There is no local branch by that name, so there is no tip to push",
                     "`branch` lists local branches",
                     "Create it with `branch <name>` or `checkout -b <name>`, then push again",
+                ]
+            }
+            LitError::General(msg) | LitError::Repository(msg)
+                if msg.starts_with("Branch '") && msg.ends_with("' already exists") =>
+            {
+                vec![
+                    "A branch by that name exists, and creating one does not move it",
+                    "`branch` lists the local branches",
+                    "To move it deliberately, `checkout <name>` and then `reset --hard <commit>`",
                 ]
             }
             LitError::General(msg) | LitError::Repository(msg)
@@ -1208,6 +1269,50 @@ mod tests {
         let io_err = io::Error::new(io::ErrorKind::NotFound, "file not found");
         let lit_err: LitError = io_err.into();
         assert_eq!(lit_err.to_string(), "I/O operation failed");
+    }
+}
+
+#[cfg(test)]
+mod mcp_subcommand_tests {
+    /// The suggestion text repeats the accepted subcommands as literals,
+    /// because `suggestions()` returns `&'static str` and cannot format. A
+    /// repeated list that nothing checks is the shape that produced four stale
+    /// claims in this release, so the two are pinned together.
+    #[test]
+    fn mcp_subcommand_lists_match_the_suggestions() {
+        for (tool, accepted) in [
+            (
+                "ironvcs_stash",
+                crate::commands::mcp_serve::STASH_SUBCOMMANDS.as_slice(),
+            ),
+            (
+                "ironvcs_config",
+                crate::commands::mcp_serve::CONFIG_SUBCOMMANDS.as_slice(),
+            ),
+        ] {
+            let err = crate::errors::LitError::General(format!(
+                "{}: `nonsense` is not a subcommand. Use one of: {}",
+                tool,
+                accepted.join(", ")
+            ));
+            let suggestions = err.suggestions();
+            assert!(
+                !suggestions.is_empty(),
+                "{} has no suggestions arm, so an agent gets only \"Operation failed\"",
+                tool
+            );
+            let text = suggestions.join(" ");
+            for value in accepted {
+                assert!(
+                    text.contains(value),
+                    "the suggestion for {} does not mention the accepted value `{}`, so the \
+                     handler and the advice have drifted: {:?}",
+                    tool,
+                    value,
+                    suggestions
+                );
+            }
+        }
     }
 }
 

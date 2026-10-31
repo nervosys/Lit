@@ -288,6 +288,104 @@ turned out not to be, and both times the gap showed up only when the command
 was driven rather than read. The aliasing case -- two names for one value -- is
 the one to probe first.
 
+### The capability audit, and the worst defect in the release
+
+Four capabilities were checked against the code that is supposed to back them.
+All four overstated, and one of the MCP handlers turned out to be actively
+destructive. Taken together these are the same failure as the ML-KEM claim, at
+a larger scale: **the documents an agent reads to decide what it may rely on
+were written from intent rather than from behaviour.**
+
+**The destructive one.** The MCP tool schema is generated from the ontology's
+parameter list, which names the subcommand selector `command`. The `stash` and
+`config` handlers read `action`. Nothing tied them together, so a conforming
+call matched no key and fell through to the handler's default -- and `stash`
+defaulted to `push`, which moves the working tree into a stash and resets it.
+Driving the stdio server:
+
+```
+{"command":"list"}  ->  {"action":"push", "message":"Saved working directory..."}
+```
+
+An agent asked to list stashes, was told it had succeeded, and lost its
+uncommitted work. `pop`, `apply`, `drop` and `list` were all unreachable.
+There is now no default: a missing or unknown selector is an error, because the
+default was the defect and the default wrote.
+
+**The lesson, which is new.** The previous instances in this document were a
+description drifting from code. This one is two pieces of code drifting from
+each other with a *generated* document in between, which made the mismatch
+invisible from either side: the ontology was right, the handler was
+self-consistent, and only an actual call exercised the seam. **When a schema is
+generated from one place and consumed in another, the generator and the
+consumer need a shared constant or a test that round-trips a real call.**
+Neither existed.
+
+**The other three.** Air-gap mode claimed to block all network protocols; it
+gates outbound transports in six commands and prevents no listener from
+binding -- and until this release it did not gate `ai`, so the invocation that
+printed "Network protocols blocked" would post diffs and commit messages to a
+third-party API. Encryption at rest claimed to cover all objects and refs
+without saying it is off by default, that `init` cannot enable it, and that
+enabling it means hand-editing a file and running `migrate-encryption` -- which
+the ontology's own workflow did not name, sending agents to `config set`
+instead, a command that cannot do it. Swarm leases claimed exclusive write
+access when no write path consults them and acquire is a documented race.
+
+**A regression of my own, found by the same audit.** The operation log added
+for `undo` this release wrote branch names and commit hashes as plaintext JSON
+even in an encrypted repository -- where refs are deliberately collapsed into a
+single encrypted file so branch names are not readable as filenames. The new
+feature handed back what encryption was protecting. It now goes through the
+same encryption path as the index. Worth noting the shape: a new file added to
+a repository format does not inherit the format's guarantees, and nothing
+reminds you.
+
+**What is still a decision rather than a defect.** Each of the four claims is
+now accurate, which removes the harm. Making the guarantees real is separate
+and larger: a persistent signing identity with a trust store, air-gap
+enforcement in the transport layer rather than per call site, encryption on by
+default at `init`, and leases consulted by the write paths. Those are features.
+Describing them accurately was not optional.
+
+### The seam, three times
+
+The MCP `stash` defect above was described as a new shape: two pieces of code
+deriving the same contract separately, with no shared source and nothing that
+drives both. Two more instances turned up in the same pass, which makes it the
+dominant failure mode of this codebase rather than an incident.
+
+1. **MCP tool schema vs. handler.** The schema said `command`; the handlers
+   read `action`. Fixed with a shared constant and a test.
+2. **`ai` response vs. what `ai` did.** The `model` field was filled from the
+   config, and the fallback re-derived file names by scanning the *JSON* of a
+   typed value it already held. Both are the same mistake: deriving a fact
+   from a representation instead of from the thing itself.
+3. **`config show` vs. `config get`.** Two match arms over the same key space,
+   drifted apart, with the suggestion text drifted from both.
+
+In every case the individual piece was internally consistent and looked
+correct on reading. The mismatch existed only *between* them, which is why
+reading the code did not find any of the three and driving the binary found
+all three in an afternoon.
+
+**The fix that generalizes.** For (1) and (3) the repair was one list that both
+sides read -- not a test comparing two lists, which is a second contract to
+keep in step. For (2) it was passing the typed value instead of its JSON. The
+rule worth carrying forward: *when two surfaces must agree, make agreement
+structural; when a fact is already in hand, do not re-derive it from a
+rendering of itself.* A test is the fallback for when neither is possible, and
+it should assert the property, not the contents.
+
+**What this says about the release.** Every defect found this round was
+agent-facing and every one of them took the form of the tool stating something
+that was not so: a model that did not run, a key that cannot be read, a
+rollback that restored nothing, a stash that listed by destroying. None was a
+crash, none would fail a unit test written from the same misunderstanding, and
+a human driving the tool would have caught most of them in minutes. **The
+coverage gap is not in the test suite, it is that almost nothing in this
+project had been run.**
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

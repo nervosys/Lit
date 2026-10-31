@@ -36,6 +36,13 @@ pub fn execute_at(
             Err("Branch name required for deletion".into())
         }
     } else if let Some(branch_name) = name {
+        // Creating a branch must not move one. `write_ref` writes
+        // unconditionally, so without this check the call reported `Create`
+        // while repointing an existing branch at HEAD -- losing its tip from
+        // the ref, with the reflog as the only record.
+        if crate::core::read_ref(&repo_root, &format!("heads/{}", branch_name)).is_ok() {
+            return Err(format!("Branch '{}' already exists", branch_name).into());
+        }
         let head_hash = read_head(&repo_root)?;
         write_ref(&repo_root, &format!("heads/{}", branch_name), &head_hash)?;
         Ok(BranchResponse::Create { name: branch_name })

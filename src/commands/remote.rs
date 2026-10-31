@@ -60,11 +60,21 @@ pub fn execute_at(
 ) -> Result<RemoteResponse, crate::errors::LitError> {
     match command {
         Some(crate::RemoteCommands::Add { name, url }) => {
-            // Check if airgap mode is enabled
-            if AirgapConfig::is_airgap_mode() {
-                let validator = AirgapValidator::new()?;
-                validator.validate_transport(&url)?;
-            } else if crate::network::lit_protocol::is_lit_url(&url) {
+            // Always ask the validator, the way fetch and push do.
+            //
+            // This used to test `is_airgap_mode()` first, which reads a
+            // process-global set either by `--airgapped` at startup or inside
+            // `AirgapValidator::new`. With only `airgap.enabled = true` in the
+            // config and no flag, nothing had constructed a validator yet, so
+            // the global was still false and the check was skipped entirely --
+            // an http or ssh remote was recorded without complaint in a
+            // repository configured to be air-gapped. The validator returns
+            // Ok when neither source is enabled, so asking unconditionally is
+            // correct and is what the other commands do.
+            let validator = AirgapValidator::new()?;
+            validator.validate_transport(&url)?;
+
+            if !AirgapConfig::is_airgap_mode() && crate::network::lit_protocol::is_lit_url(&url) {
                 let validator = NetworkValidator::new()?;
                 validator.validate_url(&url)?;
             }

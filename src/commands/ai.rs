@@ -8,6 +8,18 @@ pub struct AiResponse {
     pub action: String,
     pub generated: String,
     pub message: String,
+    /// How `generated` was produced: `"model"` or `"local-fallback"`.
+    ///
+    /// Every one of these commands has a local fallback that runs when no API
+    /// key is configured -- which is the default -- and all three used to
+    /// report `model: "gpt-4o-mini"` regardless, because the field was filled
+    /// in from the *config* rather than from what happened. An agent asking
+    /// for a commit message was told a model wrote it when a dozen lines of
+    /// string handling did. That is the same defect as the capability claims
+    /// corrected elsewhere in this release, in the response body: a field
+    /// describing intent instead of behaviour.
+    pub source: String,
+    /// The model that produced `generated`, or `None` when none was called.
     pub model: Option<String>,
 }
 
@@ -16,11 +28,19 @@ impl CommandResponse for AiResponse {
         "ai"
     }
     fn human_readable(&self) -> String {
-        match self.action.as_str() {
+        let body = match self.action.as_str() {
             "commit-message" => format!("Generated commit message:\n  {}\n", self.generated),
             "branch-name" => format!("Suggested branch name: {}\n", self.generated),
             "pr-description" => format!("Generated PR description:\n{}\n", self.generated),
             _ => format!("{}: {}\n", self.action, self.generated),
+        };
+        match self.model.as_deref() {
+            Some(model) => format!("{}  (from {})\n", body, model),
+            None => format!(
+                "{}  (composed locally -- no model was called; set {} to use one)\n",
+                body,
+                AiConfig::default().api_key_env
+            ),
         }
     }
 }
@@ -64,7 +84,7 @@ pub fn execute_commit_message(context: Option<String>) -> Result<AiResponse, Lit
     let api_key = std::env::var(&config.api_key_env).ok();
 
     let generated = if let Some(key) = api_key {
-        call_ai_api(
+        Some(call_ai_api(
             &config,
             &key,
             &format!(
@@ -74,17 +94,26 @@ pub fn execute_commit_message(context: Option<String>) -> Result<AiResponse, Lit
                 context.as_deref().unwrap_or(""),
                 &diff_text[..diff_text.len().min(4000)]
             ),
-        )?
+        )?)
     } else {
-        // Fallback: generate a basic message from file names
-        generate_fallback_commit_message(&diff_text)
+        None
     };
 
-    Ok(AiResponse {
-        action: "commit-message".to_string(),
-        generated,
-        message: "Commit message generated".to_string(),
-        model: Some(config.model),
+    Ok(match generated {
+        Some(generated) => AiResponse {
+            action: "commit-message".to_string(),
+            generated,
+            message: "Commit message generated".to_string(),
+            source: "model".to_string(),
+            model: Some(config.model),
+        },
+        None => AiResponse {
+            action: "commit-message".to_string(),
+            generated: compose_commit_message(&diff_result),
+            message: "Commit message composed locally; no model was called".to_string(),
+            source: "local-fallback".to_string(),
+            model: None,
+        },
     })
 }
 
@@ -94,7 +123,7 @@ pub fn execute_branch_name(description: String) -> Result<AiResponse, LitError> 
     let config = load_ai_config(&repo_root);
     let api_key = std::env::var(&config.api_key_env).ok();
 
-    let generated = if let Some(key) = api_key {
+    let (generated, used_model) = if let Some(key) = api_key {
         call_ai_api(
             &config,
             &key,
@@ -102,21 +131,36 @@ pub fn execute_branch_name(description: String) -> Result<AiResponse, LitError> 
                 "Generate a short, kebab-case git branch name (max 50 chars) for: {}",
                 description
             ),
-        )?
+        )
+        .map(|text| (text, true))
     } else {
-        // Fallback: simple kebab-case conversion
-        description
-            .to_lowercase()
-            .replace(|c: char| !c.is_alphanumeric() && c != '-', "-")
-            .trim_matches('-')
-            .to_string()
-    };
+        // Kebab-case conversion. Deterministic, and good enough that it is
+        // worth saying plainly that it is what ran.
+        Ok((
+            description
+                .to_lowercase()
+                .replace(|c: char| !c.is_alphanumeric() && c != '-', "-")
+                .trim_matches('-')
+                .to_string(),
+            false,
+        ))
+    }?;
 
     Ok(AiResponse {
         action: "branch-name".to_string(),
         generated,
-        message: "Branch name generated".to_string(),
-        model: Some(config.model),
+        message: if used_model {
+            "Branch name generated".to_string()
+        } else {
+            "Branch name composed locally; no model was called".to_string()
+        },
+        source: if used_model {
+            "model"
+        } else {
+            "local-fallback"
+        }
+        .to_string(),
+        model: used_model.then_some(config.model),
     })
 }
 
@@ -144,31 +188,49 @@ pub fn execute_pr_description(
     )?;
     let diff_text = serde_json::to_string(&diff_result).unwrap_or_default();
 
-    let generated = if let Some(key) = api_key {
-        call_ai_api(
-            &config,
-            &key,
-            &format!(
-                "Generate a pull request description for merging '{}' into '{}'. \
-                 Include: summary, changes made, testing notes. Use markdown formatting.\n\n\
-                 Diff:\n{}",
+    let (generated, used_model) = if let Some(key) = api_key {
+        (
+            call_ai_api(
+                &config,
+                &key,
+                &format!(
+                    "Generate a pull request description for merging '{}' into '{}'. \
+                     Include: summary, changes made, testing notes. Use markdown \
+                     formatting.\n\nDiff:\n{}",
+                    head_ref,
+                    base_ref,
+                    &diff_text[..diff_text.len().min(4000)]
+                ),
+            )?,
+            true,
+        )
+    } else {
+        (
+            format!(
+                "## Summary\n\nMerge `{}` into `{}`\n\n## Changes\n\n{}\n",
                 head_ref,
                 base_ref,
-                &diff_text[..diff_text.len().min(4000)]
+                summarize_stats(&diff_result)
             ),
-        )?
-    } else {
-        format!(
-            "## Summary\n\nMerge `{}` into `{}`\n\n## Changes\n\n- See diff for details\n",
-            head_ref, base_ref
+            false,
         )
     };
 
     Ok(AiResponse {
         action: "pr-description".to_string(),
         generated,
-        message: "PR description generated".to_string(),
-        model: Some(config.model),
+        message: if used_model {
+            "PR description generated".to_string()
+        } else {
+            "PR description composed locally; no model was called".to_string()
+        },
+        source: if used_model {
+            "model"
+        } else {
+            "local-fallback"
+        }
+        .to_string(),
+        model: used_model.then_some(config.model),
     })
 }
 
@@ -193,6 +255,18 @@ fn call_ai_api(config: &AiConfig, api_key: &str, prompt: &str) -> Result<String,
             "anthropic" => "https://api.anthropic.com/v1/messages",
             _ => "https://api.openai.com/v1/chat/completions",
         });
+
+    // Air-gap mode has to cover this, and did not.
+    //
+    // `--airgapped` prints "AIRGAP MODE ENABLED - Network protocols blocked"
+    // and gates clone, fetch, push and pull. This call was not gated, so the
+    // same invocation that refused to contact the user's own remote would send
+    // a prompt built from repository content -- diffs and commit messages -- to
+    // a third party over HTTPS. An air-gapped repository is usually air-gapped
+    // because its contents must not leave, which makes this the single worst
+    // place for the gate to be missing.
+    let validator = crate::network::AirgapValidator::new()?;
+    validator.validate_transport(endpoint)?;
 
     let body = match config.provider.as_str() {
         "anthropic" => serde_json::json!({
@@ -240,19 +314,163 @@ fn call_ai_api(config: &AiConfig, api_key: &str, prompt: &str) -> Result<String,
     Ok(text)
 }
 
-fn generate_fallback_commit_message(diff_text: &str) -> String {
-    // Parse file names from diff output
-    let files: Vec<&str> = diff_text
-        .lines()
-        .filter(|l| l.contains("\"path\"") || l.contains("\"file\""))
-        .take(5)
-        .collect();
+/// Compose a commit subject from the diff, with no model involved.
+///
+/// The previous version took the *serialized* diff and scanned it for lines
+/// containing `"path"`. `serde_json::to_string` writes the whole document on
+/// one line, so `.lines()` produced exactly one match in every real case,
+/// `files.len()` was always 1, and the "commit message" was the entire
+/// serialized diff -- every hunk, every content line, both blob hashes --
+/// with quotes and commas stripped. Driving the binary on a one-line change
+/// returned a 1,100-character subject. An agent that passed that to
+/// `commit -m` would have written it into history.
+///
+/// It now reads the typed response, so there is no text to re-parse. The
+/// lesson is the one from the MCP schema seam: re-deriving structure from the
+/// JSON of a value you already hold is a parser nobody tests.
+fn compose_commit_message(diff: &crate::response::DiffResponse) -> String {
+    use crate::core::diff::FileStatus;
 
-    if files.is_empty() {
-        "Update files".to_string()
-    } else if files.len() == 1 {
-        format!("Update {}", files[0].trim().replace(['"', ','], ""))
-    } else {
-        format!("Update {} files", files.len())
+    fn verb(status: FileStatus) -> &'static str {
+        match status {
+            FileStatus::Added => "Add",
+            FileStatus::Deleted => "Remove",
+            FileStatus::Modified => "Update",
+        }
+    }
+
+    match diff.stats.as_slice() {
+        [] => "Update files".to_string(),
+        [only] => format!("{} {}", verb(only.status), only.path),
+        many => {
+            let first = many[0].status;
+            let word = if many.iter().all(|s| s.status == first) {
+                verb(first)
+            } else {
+                "Update"
+            };
+            format!("{} {} files", word, many.len())
+        }
+    }
+}
+
+/// A one-line-per-file change summary, for the local PR description.
+///
+/// The previous text was the literal "- See diff for details", which told a
+/// reviewer nothing a reviewer did not already know.
+fn summarize_stats(diff: &crate::response::DiffResponse) -> String {
+    if diff.stats.is_empty() {
+        return "- No changes between these refs".to_string();
+    }
+    diff.stats
+        .iter()
+        .map(|s| format!("- `{}` (+{}, -{})", s.path, s.additions, s.deletions))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(test)]
+mod local_fallback_tests {
+    use super::*;
+    use crate::core::diff::{DiffStat, FileStatus};
+    use crate::response::CommandResponse;
+
+    fn diff(stats: Vec<DiffStat>) -> crate::response::DiffResponse {
+        crate::response::DiffResponse {
+            files: Vec::new(),
+            files_changed: stats.len(),
+            total_additions: stats.iter().map(|s| s.additions).sum(),
+            total_deletions: stats.iter().map(|s| s.deletions).sum(),
+            stats,
+            stat_only: false,
+            word_diff: false,
+        }
+    }
+
+    fn stat(path: &str, status: FileStatus) -> DiffStat {
+        DiffStat {
+            path: path.to_string(),
+            additions: 1,
+            deletions: 1,
+            status,
+        }
+    }
+
+    /// The bug this replaced returned the whole serialized diff as the
+    /// subject line, so the length is worth pinning, not just the text.
+    #[test]
+    fn a_composed_subject_is_a_subject_line() {
+        let cases = [
+            vec![stat("src/main.rs", FileStatus::Modified)],
+            vec![
+                stat("a.rs", FileStatus::Added),
+                stat("b.rs", FileStatus::Added),
+            ],
+            vec![
+                stat("a.rs", FileStatus::Added),
+                stat("b.rs", FileStatus::Deleted),
+            ],
+        ];
+        for stats in cases {
+            let subject = compose_commit_message(&diff(stats));
+            assert!(
+                subject.len() <= 72,
+                "subject is {} characters, not a subject line: {:?}",
+                subject.len(),
+                subject
+            );
+            assert!(
+                !subject.contains('{'),
+                "leaked serialized diff: {subject:?}"
+            );
+            assert!(!subject.contains('\n'), "more than one line: {subject:?}");
+        }
+    }
+
+    #[test]
+    fn the_verb_follows_what_happened() {
+        assert_eq!(
+            compose_commit_message(&diff(vec![stat("f.txt", FileStatus::Added)])),
+            "Add f.txt"
+        );
+        assert_eq!(
+            compose_commit_message(&diff(vec![stat("f.txt", FileStatus::Deleted)])),
+            "Remove f.txt"
+        );
+        // Mixed statuses have no single honest verb, so neither is claimed.
+        assert_eq!(
+            compose_commit_message(&diff(vec![
+                stat("a", FileStatus::Added),
+                stat("b", FileStatus::Deleted),
+            ])),
+            "Update 2 files"
+        );
+    }
+
+    /// Reporting a model that was never called is the defect this guards.
+    #[test]
+    fn a_local_result_does_not_claim_a_model() {
+        let response = AiResponse {
+            action: "commit-message".to_string(),
+            generated: "Add f.txt".to_string(),
+            message: "Commit message composed locally; no model was called".to_string(),
+            source: "local-fallback".to_string(),
+            model: None,
+        };
+        assert!(response.model.is_none());
+        let text = response.human_readable();
+        assert!(
+            text.contains("no model was called"),
+            "a human reading this cannot tell a model was not used: {text:?}"
+        );
+
+        let from_model = AiResponse {
+            action: "commit-message".to_string(),
+            generated: "Add f.txt".to_string(),
+            message: "Commit message generated".to_string(),
+            source: "model".to_string(),
+            model: Some("gpt-4o-mini".to_string()),
+        };
+        assert!(from_model.human_readable().contains("gpt-4o-mini"));
     }
 }
