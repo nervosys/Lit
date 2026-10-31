@@ -47,6 +47,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `batch --help` now lists the seven commands a batch may contain and states
   that `--atomic` does not roll back. The accepted set previously existed only
   in the source; no document listed it.
+- **`documented_command_tests`**, which extracts every fenced `ironvcs ...`
+  line from README.md, CONTRIBUTING.md and docs/*.md and runs it through
+  clap. This is the test named in the previous entry as the highest-value one
+  still undone; it immediately found a seventh phantom flag.
+
+  Scoped deliberately to `UnknownArgument` and `InvalidSubcommand`, which is
+  what all seven were. It tolerates missing required arguments and bad values,
+  because documentation is written with placeholders and a test strict enough
+  to fail on prose would be deleted rather than fixed. It also refuses to run
+  on fewer than 150 extracted invocations, so the extractor silently ceasing
+  to match cannot make it pass vacuously -- the same guard the MCP
+  conformance scanner needed.
+
+  Worth recording how it went, because the test was wrong three times before
+  it was right. The first version reported 37 problems of which one was real:
+  it matched `[` and `<` per token, so `[--intent <id>]` became two tokens and
+  every multi-word group looked like an unknown argument. The second read the
+  closing `>` of a placeholder as an output redirect and swallowed the
+  following word. The third split pipelines on `|` before substituting
+  regions, cutting `[--method ed25519|ml-dsa-87]` in half. Each round the
+  cause was found by reading the reports rather than the count -- a 36:1
+  false-positive ratio is how a test gets deleted, which is the failure this
+  one had been written to avoid. Its companion test pins the nine shapes that
+  produced those false reports.
 
 - **`undo` works.** It had existed for a long time and done nothing:
   `record_operation` had no caller, so `undo list` was empty in every
@@ -203,6 +227,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shows the tag form, which works. docs/CRYPTOGRAPHY.md's "enable ML-DSA
   signing for all commits" advice had the same problem and is corrected to
   name tags.
+
+- **Five user- and agent-facing messages carried runs of literal spaces.** A
+  `\` at the end of a line in a Rust string literal removes the newline *and*
+  the next line's leading whitespace. A generator that rewrites such a string
+  without re-applying the continuation leaves that indentation behind, so the
+  message arrives with a fourteen- to twenty-space gap mid-sentence. The
+  source still looks correctly indented; only the output is wrong, which is
+  why review does not catch it.
+
+  Fixed in `cli.rs` (the "no password supplied" help), `migrate_layout.rs` (a
+  refusal), `ontology/mod.rs` twice (including the encryption setup
+  description that agents read), and `swarm.rs` (a message added in this same
+  round). The four pre-existing ones had been in released text for some time
+  with nothing able to see them.
+
+  This is the third and fourth time this has happened in this release -- twice
+  before in the suggestion text in `errors.rs`. The pattern is always the
+  same: a backslash passing through one escaping layer too few. So it is now
+  `literal_whitespace_tests` rather than attention, which has lost to it
+  three times. The test refuses to run on fewer than thirty source files, so a
+  wrong working directory cannot make it pass vacuously, and it skips lines
+  using a `
+` escape, where indentation is deliberate formatting.
+
+  Worth recording that the test itself was wrong twice before it was right,
+  in the same way it exists to catch: once with an unescaped backslash in its
+  own failure message (caught by the compiler) and once comparing against a
+  real newline where a literal backslash-`n` was meant, which made it flag
+  twelve lines of deliberate output indentation. Both were found by reading
+  its output rather than its exit code.
+
+- **A corrupt lease file granted the lease.** `lease-acquire` read the
+  existing lease with `if let Ok(existing) = ...` and no `else`, so a lease
+  file that would not parse was indistinguishable from no lease at all.
+  Verified by driving it: agent A acquires `f.rs`, agent B is refused,
+  overwrite the lease file with `not json at all`, and B acquires the same
+  path and is told "Lease acquired" -- after which `lease-list` reports B
+  holding it with A's `acquired_at`, a record belonging to neither. The one
+  state a lease must not read as "available" is the one it cannot read, so it
+  now fails closed and says why.
+
+- **The lease-conflict refusal explained nothing.** A legitimate conflict
+  arrived as `"Operation failed"` with an empty `suggestions` array, so an
+  agent could not tell it from any other error -- and the right response to a
+  conflict (wait, or take another path) is specific. The suggestions now name
+  `lease-list`, say that an expired lease does not block, and state plainly
+  that the lease is advisory and nothing enforces it.
+
+- **`stash apply --index N` and `stash drop --index N` are documented in four
+  places and `--index` is not a flag.** `index` is a positional, so
+  `stash apply 1` is the working form. Found by the new documentation test
+  below, not by hand -- and missed by a manual cross-check of the same
+  surface, which saw the `index` field exist without noticing it was
+  positional.
 
 - **Six flags the documentation shows do not exist.** Each was confirmed by
   running it; all six returned `error: unexpected argument`.

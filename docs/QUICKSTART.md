@@ -328,10 +328,10 @@ ironvcs stash list
 ironvcs stash pop
 
 # Apply specific stash without removing
-ironvcs stash apply --index 0
+ironvcs stash apply 0
 
 # Drop a stash entry
-ironvcs stash drop --index 0
+ironvcs stash drop 0
 ```
 
 ### Snapshots

@@ -103,7 +103,7 @@ fn read_server_password(
     }
 
     Err(crate::errors::LitError::Config(
-        "No password supplied. Use --password-file <path>, --password-stdin,          or set IRONVCS_SERVER_PASSWORD."
+        "No password supplied. Use --password-file <path>, --password-stdin, or set IRONVCS_SERVER_PASSWORD."
             .to_string(),
     ))
 }
@@ -3225,6 +3225,438 @@ fn run() {
                 run!(commands::ai::execute_pr_description(head, base))
             }
         },
+    }
+}
+
+/// Does every command the documentation shows actually parse?
+///
+/// Six flags had accumulated across README.md and docs/ that the CLI does not
+/// have: `remote -v` (it is `remote list -v`), `tag -s` (`sign` is long-only),
+/// `reset --mixed` (mixed is the default and has no flag),
+/// `serve --auth-token` (`--token`), `ucan issue --expiry` (`--duration`) and
+/// `log --encrypted` (no such flag). Each was found by hand, one at a time.
+/// Nothing checked them, which is why there were six.
+///
+/// This checks only what those six had in common: an unknown argument or an
+/// unknown subcommand. It deliberately tolerates missing required arguments
+/// and unparseable values, because documentation is written with placeholders
+/// -- `<name>`, `[path]`, `...` -- and substituting them faithfully is not
+/// possible. A test that also enforced values would fail on prose and get
+/// deleted, which is worse than a narrower test that stays.
+#[cfg(test)]
+mod documented_command_tests {
+    use super::*;
+    use clap::error::ErrorKind;
+    use clap::Parser;
+
+    /// Split on whitespace, keeping quoted runs together.
+    fn tokenize(line: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut cur = String::new();
+        let mut quote: Option<char> = None;
+        for c in line.chars() {
+            match quote {
+                Some(q) if c == q => quote = None,
+                Some(_) => cur.push(c),
+                None if c == '\'' || c == '"' => quote = Some(c),
+                None if c.is_whitespace() => {
+                    if !cur.is_empty() {
+                        out.push(std::mem::take(&mut cur));
+                    }
+                }
+                None => cur.push(c),
+            }
+        }
+        if !cur.is_empty() {
+            out.push(cur);
+        }
+        out
+    }
+
+    /// Remove shell redirections, which are not arguments.
+    ///
+    /// `--password-stdin < ci.key` and `--password-stdin <<< "..."` are
+    /// documented forms, and reading the `<` as a placeholder reported both
+    /// as unknown arguments.
+    fn strip_redirects(line: &str) -> String {
+        let mut out = String::new();
+        let mut rest = line;
+        loop {
+            // `<<<` swallows the remainder of the line; `<` and `>` swallow
+            // one word.
+            let next = ["<<<", ">>", "<", ">"]
+                .iter()
+                .filter_map(|m| rest.find(m).map(|i| (i, *m)))
+                .min_by_key(|(i, _)| *i);
+            let Some((at, marker)) = next else {
+                out.push_str(rest);
+                return out;
+            };
+            // An angle region like `<name>` is a placeholder, not a
+            // redirect. It is copied whole, including its `>`: copying only
+            // up to the `<` left the closing `>` to be found on the next
+            // pass and read as an output redirect, which swallowed the
+            // following word.
+            if marker == "<" {
+                if let Some(close) = rest[at..].find('>') {
+                    if !rest[at + 1..at + close].contains(' ') {
+                        out.push_str(&rest[..at + close + 1]);
+                        rest = &rest[at + close + 1..];
+                        continue;
+                    }
+                }
+            }
+            out.push_str(&rest[..at]);
+            if marker == "<<<" {
+                return out;
+            }
+            let after = rest[at + marker.len()..].trim_start();
+            let word_end = after.find(' ').unwrap_or(after.len());
+            rest = &after[word_end..];
+        }
+    }
+
+    /// Does a region list subcommand alternatives rather than flags?
+    fn enumerates_subcommands(line: &str) -> bool {
+        let chars: Vec<char> = line.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            let close = match chars[i] {
+                '<' => '>',
+                '[' => ']',
+                _ => {
+                    i += 1;
+                    continue;
+                }
+            };
+            match chars[i..].iter().position(|c| *c == close) {
+                Some(len) => {
+                    let inner: String = chars[i + 1..i + len].iter().collect();
+                    if inner.contains('|') && !inner.trim_start().starts_with('-') {
+                        return true;
+                    }
+                    i += len + 1;
+                }
+                None => i += 1,
+            }
+        }
+        false
+    }
+
+    /// Replace `<placeholder>` regions with a literal, and pull out
+    /// `[--optional|--groups]` so each alternative can be tried.
+    ///
+    /// Character level, not token level: `[--intent <id>]` is one region
+    /// spanning two whitespace-separated words.
+    fn substitute_regions(line: &str) -> (String, Vec<String>) {
+        let mut out = String::new();
+        let mut optional: Vec<String> = Vec::new();
+        let chars: Vec<char> = line.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            match chars[i] {
+                '<' => match chars[i..].iter().position(|c| *c == '>') {
+                    Some(len) => {
+                        out.push('X');
+                        i += len + 1;
+                    }
+                    None => {
+                        out.push(chars[i]);
+                        i += 1;
+                    }
+                },
+                '[' => match chars[i..].iter().position(|c| *c == ']') {
+                    Some(len) => {
+                        let inner: String = chars[i + 1..i + len].iter().collect();
+                        if inner.trim_start().starts_with('-') {
+                            // Only an alternative that begins with `-` is a
+                            // separate spelling. `[--state open|closed|all]`
+                            // is one flag with three values, so splitting it
+                            // would try `closed` as an argument;
+                            // `[--soft|--hard]` really is two flags.
+                            for alt in inner.split('|') {
+                                let alt = alt.replace(['<', '>'], "");
+                                let alt = alt.trim().to_string();
+                                if alt.starts_with('-') {
+                                    optional.push(alt);
+                                }
+                            }
+                        }
+                        i += len + 1;
+                    }
+                    None => {
+                        out.push(chars[i]);
+                        i += 1;
+                    }
+                },
+                c => {
+                    out.push(c);
+                    i += 1;
+                }
+            }
+        }
+        (out, optional)
+    }
+
+    /// Reduce a documented shell line to the `ironvcs ...` invocations in it,
+    /// with the optional flag groups it advertised.
+    fn invocations(raw: &str) -> Vec<(Vec<String>, Vec<String>)> {
+        let mut line = raw.trim();
+        if let Some(rest) = line.strip_prefix("$ ") {
+            line = rest.trim();
+        }
+        let line = line.split(" # ").next().unwrap_or(line);
+        // A trailing `\` continues onto the next line, which this scanner
+        // does not see. Checking the fragment would report every flag on
+        // the following lines as absent, so the line is skipped.
+        if line.trim_end().ends_with('\\') {
+            return Vec::new();
+        }
+        // `<command>` and `<subcommand>` stand for a subcommand, so no
+        // spelling of them can parse.
+        if line.contains("<command>") || line.contains("<subcommand>") {
+            return Vec::new();
+        }
+        // A region that enumerates alternatives and is not a flag group is
+        // listing subcommands: `bisect <start|good|bad|reset>`,
+        // `stash [push|pop|apply|list|drop]`, `config [get|set|show]`.
+        // These are reference summaries, and substituting them produces an
+        // invalid subcommand every time.
+        if enumerates_subcommands(line) {
+            return Vec::new();
+        }
+        let line = strip_redirects(line);
+        let line = line.trim().trim_end_matches('&').trim().to_string();
+
+        // Regions first, pipelines second. A flag group can contain a `|`
+        // (`[--method ed25519|ml-dsa-87]`), so splitting on `|` before
+        // substituting cut the group in half and reported its first half as
+        // an unknown argument.
+        let (line, optional) = substitute_regions(&line);
+
+        let mut found = Vec::new();
+        for stage in line.split("&&") {
+            // The invocation is the last stage of a pipeline.
+            for part in stage.split('|') {
+                let optional = optional.clone();
+                let mut toks = tokenize(part.trim());
+                while toks
+                    .first()
+                    .is_some_and(|t| t.contains('=') && !t.starts_with('-'))
+                {
+                    toks.remove(0);
+                }
+                let Some(first) = toks.first() else { continue };
+                if first != "ironvcs" && first != "lit" {
+                    continue;
+                }
+                toks.remove(0);
+                let Some(sub) = toks.first() else { continue };
+                // A substituted placeholder in the subcommand position, or
+                // prose that happens to sit inside a fence: no real
+                // subcommand is `X` or starts with a capital.
+                if sub == "X" || sub.starts_with(char::is_uppercase) {
+                    continue;
+                }
+                found.push((toks, optional));
+            }
+        }
+        found
+    }
+
+    /// Argument lists to try: the base invocation, then the base plus each
+    /// optional group the documentation advertised, one at a time.
+    ///
+    /// Linear rather than a cartesian product. `reset --mixed` hid inside
+    /// such a group, which is why the groups are tried at all.
+    fn variants(toks: &[String], optional: &[String]) -> Vec<Vec<String>> {
+        let base: Vec<String> = toks.iter().filter(|t| *t != "...").cloned().collect();
+        let mut out = vec![base.clone()];
+        for group in optional {
+            let mut with = base.clone();
+            with.extend(tokenize(group));
+            out.push(with);
+        }
+        out
+    }
+
+    fn doc_files() -> Vec<std::path::PathBuf> {
+        let mut files = vec![
+            std::path::PathBuf::from("README.md"),
+            std::path::PathBuf::from("CONTRIBUTING.md"),
+        ];
+        if let Ok(entries) = std::fs::read_dir("docs") {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().is_some_and(|e| e == "md") {
+                    files.push(path);
+                }
+            }
+        }
+        files.retain(|p| p.exists());
+        files
+    }
+
+    /// Every fenced `ironvcs ...` line in the documentation, with its source.
+    fn documented_lines() -> Vec<(String, usize, String)> {
+        let mut out = Vec::new();
+        for path in doc_files() {
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let name = path.display().to_string();
+            let mut fenced = false;
+            for (i, line) in text.lines().enumerate() {
+                if line.trim_start().starts_with("```") {
+                    fenced = !fenced;
+                    continue;
+                }
+                if !fenced {
+                    continue;
+                }
+                let t = line.trim().trim_start_matches("$ ").trim();
+                if t.starts_with("ironvcs ") || t.starts_with("lit ") {
+                    out.push((name.clone(), i + 1, line.to_string()));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_documented_invocation_names_real_subcommands_and_flags() {
+        let lines = documented_lines();
+        // Without this the test passes vacuously the moment the extractor
+        // stops matching -- the same failure the MCP conformance scanner
+        // guards against. The real count is in the high two hundreds.
+        assert!(
+            lines.len() > 150,
+            "only {} documented invocations were found, so the extractor has stopped \
+             matching and this test now checks nothing",
+            lines.len()
+        );
+
+        let mut bad: Vec<String> = Vec::new();
+        for (file, line_no, raw) in &lines {
+            for (toks, optional) in invocations(raw) {
+                for variant in variants(&toks, &optional) {
+                    let mut argv = vec!["ironvcs".to_string()];
+                    argv.extend(variant.iter().cloned());
+                    if let Err(e) = Cli::try_parse_from(&argv) {
+                        // Only unknown names are failures. A missing
+                        // required argument or an unparseable value is an
+                        // artefact of the placeholder, not a defect in the
+                        // documentation.
+                        if matches!(
+                            e.kind(),
+                            ErrorKind::UnknownArgument | ErrorKind::InvalidSubcommand
+                        ) {
+                            bad.push(format!(
+                                "{}:{}: `{}` -> {:?}: {}",
+                                file,
+                                line_no,
+                                variant.join(" "),
+                                e.kind(),
+                                raw.trim()
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        assert!(
+            bad.is_empty(),
+            "the documentation shows {} invocation(s) the CLI cannot parse. A documented \
+             flag that does not exist is a lie the documentation tells, and six of these \
+             had accumulated before anything checked:\n  {}",
+            bad.len(),
+            bad.join("\n  ")
+        );
+    }
+
+    /// The extractor has to survive the shapes the documentation actually
+    /// uses. If these stop working, the test above silently narrows.
+    #[test]
+    fn the_extractor_handles_the_documented_shapes() {
+        let cases: &[(&str, &[&str])] = &[
+            ("ironvcs status", &["status"]),
+            ("$ ironvcs log --count 5", &["log", "--count", "5"]),
+            ("ironvcs add src/   # stage it", &["add", "src/"]),
+            ("IRONVCS_LAYOUT=lit ironvcs clone X", &["clone", "X"]),
+            ("echo '{}' | ironvcs batch", &["batch"]),
+            ("ironvcs serve --port 3000 &", &["serve", "--port", "3000"]),
+            ("ironvcs commit -m <message>", &["commit", "-m", "X"]),
+            ("ironvcs init [--bare] [path]", &["init"]),
+        ];
+        for (line, want) in cases {
+            let got = invocations(line);
+            assert_eq!(got.len(), 1, "{line:?} produced {got:?}");
+            let base = &variants(&got[0].0, &got[0].1)[0];
+            assert_eq!(
+                base.iter().map(String::as_str).collect::<Vec<_>>(),
+                *want,
+                "{line:?}"
+            );
+        }
+
+        // Syntax summaries must be skipped, or every one is reported as an
+        // unknown subcommand. These are the shapes that produced 36 false
+        // reports in the first version of this test.
+        for skipped in [
+            "ironvcs <command>",
+            "ironvcs --airgapped <command>",
+            "ironvcs Configuration",
+            "ironvcs server serve \\",
+            "ironvcs content-type register custom/my-format \\",
+        ] {
+            assert!(
+                invocations(skipped).is_empty(),
+                "{skipped:?} should be skipped, got {:?}",
+                invocations(skipped)
+            );
+        }
+
+        // Regions that enumerate subcommands are summaries, not commands.
+        for summary in [
+            "ironvcs bisect <start|good|bad|reset>",
+            "ironvcs tx <begin|commit|rollback>",
+            "ironvcs stash [push|pop|apply|list|drop]",
+            "ironvcs config [get|set|show]",
+        ] {
+            assert!(
+                invocations(summary).is_empty(),
+                "{summary:?} enumerates subcommands and should be skipped, got {:?}",
+                invocations(summary)
+            );
+        }
+
+        // A flag group with alternating values is one flag, not several
+        // arguments.
+        let (_, optional) = invocations("ironvcs issue list [--state open|closed|all]")[0].clone();
+        assert_eq!(optional, ["--state open"], "values became arguments");
+
+        // A multi-word optional group is one region, not two tokens.
+        let (toks, optional) =
+            invocations("ironvcs commit -m <message> [--intent <id>]")[0].clone();
+        assert_eq!(toks, ["commit", "-m", "X"]);
+        assert_eq!(optional, ["--intent id"]);
+
+        // A redirect is not an argument.
+        let (toks, _) =
+            invocations("ironvcs server user add bob --password-stdin < bob.key")[0].clone();
+        assert_eq!(toks, ["server", "user", "add", "bob", "--password-stdin"]);
+        let (toks, _) =
+            invocations("ironvcs server user add bob --password-stdin <<< \"pw\"")[0].clone();
+        assert_eq!(toks, ["server", "user", "add", "bob", "--password-stdin"]);
+
+        // An optional flag group expands to one variant per alternative,
+        // plus the base. This is the shape `reset --mixed` hid in.
+        let (toks, optional) = invocations("ironvcs reset [--soft|--hard] <target>")[0].clone();
+        let vs = variants(&toks, &optional);
+        assert_eq!(vs.len(), 3, "{vs:?}");
+        assert!(vs.iter().any(|v| v.contains(&"--soft".to_string())));
+        assert!(vs.iter().any(|v| v.contains(&"--hard".to_string())));
     }
 }
 

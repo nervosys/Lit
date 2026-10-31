@@ -667,6 +667,28 @@ impl LitError {
                      same reason an unparseable one does",
                 ]
             }
+            // A lease conflict calls for a different response than any
+            // other failure -- wait, or pick another path -- and it arrived
+            // as "Operation failed" with no suggestions, so an agent could
+            // not tell which it was.
+            LitError::General(msg) if msg.contains("is leased by agent") => {
+                vec![
+                    "Another agent holds this path until the timestamp in the message; \
+                     `swarm lease-list` shows every lease and whether it has expired",
+                    "An expired lease does not block: acquiring the same path after its \
+                     `expires_at` succeeds without a release",
+                    "The lease is advisory -- no write path consults it -- so this refusal is \
+                     a convention between agents, not enforcement",
+                ]
+            }
+            LitError::General(msg) if msg.contains("lease file for") => {
+                vec![
+                    "The lease file is unreadable, so whether another agent holds the path \
+                     is unknown and the acquire is refused rather than granted",
+                    "`swarm lease-list` reports the leases that can be read; delete the \
+                     unreadable file only if you know no agent is working on that path",
+                ]
+            }
             LitError::General(msg) if msg.contains("is required and was not sent") => {
                 vec![
                     "A required argument was missing; the message names which one",
@@ -1455,6 +1477,106 @@ mod password_limit_tests {
             crate::server::auth::MAX_PASSWORD_LEN,
             256,
             "the suggestion text says 256; update both together"
+        );
+    }
+}
+
+/// Does any user-facing string carry a run of literal spaces?
+///
+/// A `\` at the end of a line in a Rust string literal removes the newline
+/// *and* the next line's leading whitespace. A generator that rewrites such
+/// a string without re-applying the continuation leaves that indentation
+/// behind, and the message reaches the caller with a twenty-space gap in the
+/// middle of a sentence.
+///
+/// This has happened three times in this release -- twice in the suggestion
+/// text in this file, once in a `swarm lease-list` message -- and a scan then
+/// found four more that nobody had re-read: a password help line in
+/// `cli.rs`, a `migrate-layout` refusal, and two ontology descriptions that
+/// agents read. It is invisible in review because the source looks correctly
+/// indented; only the output is wrong. So it is checked instead.
+#[cfg(test)]
+mod literal_whitespace_tests {
+    /// Every Rust source file in the crate.
+    fn sources() -> Vec<(String, String)> {
+        fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    if let Ok(text) = std::fs::read_to_string(&path) {
+                        out.push((path.display().to_string(), text));
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(std::path::Path::new("src"), &mut out);
+        out
+    }
+
+    #[test]
+    fn no_message_carries_a_run_of_literal_spaces() {
+        let files = sources();
+        // Without this the test passes vacuously if `src` cannot be found,
+        // which depends on the working directory.
+        assert!(
+            files.len() > 30,
+            "only {} source files were found, so this test is checking nothing",
+            files.len()
+        );
+
+        let mut bad: Vec<String> = Vec::new();
+        for (name, text) in &files {
+            for (i, line) in text.lines().enumerate() {
+                // Only lines that contain a literal, and never ones using a
+                // `\n` escape: indentation after a newline is deliberate
+                // formatting, as in the `[core]\n    bare = true` config
+                // written by `init`.
+                if !line.contains('"') || line.contains("\\n") {
+                    continue;
+                }
+                let trimmed = line.trim_start();
+                if trimmed.starts_with("//") {
+                    continue;
+                }
+                // A run of two or more spaces between two word characters
+                // cannot be deliberate inside a sentence.
+                let bytes: Vec<char> = line.chars().collect();
+                let mut j = 0;
+                while j < bytes.len() {
+                    if bytes[j] == ' ' {
+                        let start = j;
+                        while j < bytes.len() && bytes[j] == ' ' {
+                            j += 1;
+                        }
+                        let run = j - start;
+                        let before = start.checked_sub(1).map(|k| bytes[k]);
+                        let after = bytes.get(j).copied();
+                        let wordish = |c: Option<char>| {
+                            c.is_some_and(|c| c.is_alphanumeric() || "`',.;:)".contains(c))
+                        };
+                        if run >= 2 && wordish(before) && wordish(after) {
+                            bad.push(format!("{}:{}: {}", name, i + 1, line.trim()));
+                            break;
+                        }
+                    } else {
+                        j += 1;
+                    }
+                }
+            }
+        }
+
+        assert!(
+            bad.is_empty(),
+            "these lines carry a run of literal spaces mid-sentence, which is what a \
+             `\\`-continuation leaves behind when a string is rewritten without re-applying \
+             it. The source looks correctly indented and the output is not:\n  {}",
+            bad.join("\n  ")
         );
     }
 }

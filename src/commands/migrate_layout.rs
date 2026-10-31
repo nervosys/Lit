@@ -78,7 +78,7 @@ pub fn execute(
             .unwrap_or_default();
 
         return Err(format!(
-            "{} is not a repository root.{} migrate-layout acts only on the              directory it is given, never on a parent, because it renames a              directory and acting at a distance is how the wrong repository              gets migrated. Pass the path explicitly or change into it.",
+            "{} is not a repository root.{} migrate-layout acts only on the directory it is given, never on a parent, because it renames a directory and acting at a distance is how the wrong repository gets migrated. Pass the path explicitly or change into it.",
             target.display(),
             ancestor
         )

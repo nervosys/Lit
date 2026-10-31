@@ -539,6 +539,59 @@ two docs and the error contract at once. It is worth running against every
 documented example in `README.md` and `docs/` before the next tag, because
 nothing else checks that a documented example is a working one.
 
+### Verifying a fix is a good place to find the next defect
+
+Five more defects after the twenty in `e80f03b`. Three of them came out of
+confirming an earlier fix rather than out of looking for anything new.
+
+- **`stash apply --index` and `stash drop --index` do not exist.** Documented
+  in four places as a flag; `index` is positional. Found by a test, not by
+  reading -- a delegated audit of the CLI flag surface read the `index` field,
+  saw that it existed, and reported the flag as fine.
+- **A corrupt lease file granted the lease.** `swarm lease-acquire` parsed
+  `.ironvcs/swarm/leases/<path>.json` and, on a parse error, fell through to
+  the branch that means "no lease exists". A lease file that cannot be read
+  must not be read as absent. It now refuses and says why.
+- **`lease-list` reported "0 lease(s)" with an unreadable lease file present.**
+  Found while confirming the fix above: the same parse error, in the other
+  command, swallowed per entry. It now counts unreadable files separately and
+  names them in `details.unreadable`.
+- **The lease-conflict refusal had no `suggestions()` arm**, so it reached the
+  caller as "Operation failed" with an empty suggestions array -- another
+  instance of the pattern in the Loose ends entry below, in a message written
+  after that entry was written.
+- **Five messages carried runs of literal spaces.** Rust's `\`-continuation
+  strips the newline *and* the next line's leading whitespace, so a string
+  rewritten without re-applying the continuation keeps that indentation as
+  literal spaces. The source reads as correctly indented; the output does not.
+  One of the five was a message I had written an hour earlier in this same
+  release, after fixing the same bug twice.
+
+Two things worth carrying forward:
+
+- **Verifying a fix is itself a good place to look.** The `lease-list` defect
+  was not turned up by an audit. It was turned up by `swarm lease-list` being
+  the command I ran to confirm that `lease-acquire` now refused. Code adjacent
+  to a bug tends to derive the same thing the same wrong way -- which is the
+  general shape of this whole release, two pieces of code deriving one contract
+  separately with nothing driving both.
+- **Every generator bug here was an escaping layer.** The documented-flag test
+  reported 37 findings, then 8, then 4; the first two rounds were its own
+  extractor, not the documentation. The whitespace test shipped with two bugs
+  of its own: an unescaped backslash in its own failure message, which rustc
+  caught, and a generated `line.contains("\n")` where `line.contains("\\n")`
+  was meant, which compared against a real newline and so flagged twelve lines
+  of deliberate output indentation. **A test that scans source text is a
+  program about escaping, and is not trustworthy until it has been run against
+  a real defect put back on purpose.** All three new test groups were, and each
+  named the exact file, line and literal.
+
+Those three groups are `documented_command_tests` in `src/cli.rs` (every
+documented invocation names a real subcommand and real flags),
+`literal_whitespace_tests` in `src/errors.rs`, and `batch_command_list_tests`
+in `src/commands/batch.rs`. As of this batch: 632 tests across nine targets,
+`fmt` clean, `clippy --all-targets -D warnings` clean.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

@@ -496,10 +496,10 @@ stash@{0}: WIP: feature work
 stash@{1}: WIP: bugfix
 
 # Apply without removing from stash
-$ ironvcs stash apply --index 1
+$ ironvcs stash apply 1
 
 # Drop a specific entry
-$ ironvcs stash drop --index 0
+$ ironvcs stash drop 0
 ```
 
 ## Example 14: Snapshots (Quick Commits)

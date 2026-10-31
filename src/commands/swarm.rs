@@ -137,20 +137,31 @@ pub fn execute_lease_acquire(
     // create-exclusive (O_CREAT|O_EXCL). Current risk is low for single-host workloads.
     if lease_file.exists() {
         let data = fs::read_to_string(&lease_file).map_err(|e| e.to_string())?;
-        if let Ok(existing) = serde_json::from_str::<FileLease>(&data) {
-            // The stored path is the authority, not the file name. With the
-            // old name scheme two paths could share a file; a lease left over
-            // from that scheme must not be read as covering this path.
-            if existing.path == file_path
-                && existing.expires_at > now
-                && existing.agent_id != agent_id
-            {
-                return Err(format!(
-                    "File '{}' is leased by agent '{}' until timestamp {}",
-                    file_path, existing.agent_id, existing.expires_at
-                )
-                .into());
-            }
+        // Fails closed. This was `if let Ok(existing) = ...` with no else,
+        // so a lease file that would not parse was indistinguishable from
+        // no lease at all and the acquire went through: verified by
+        // overwriting a live lease file with `not json at all`, after which
+        // a second agent took a lease the first still held and was told
+        // "Lease acquired". A lease exists in order to refuse, so the one
+        // case it must not treat as "available" is the one it cannot read.
+        let existing: FileLease = serde_json::from_str(&data).map_err(|e| {
+            format!(
+                "The lease file for '{}' cannot be read ({}), so it is not known whether \
+                 another agent holds this path. Refusing rather than granting: a lease that \
+                 cannot be read must not be read as absent.",
+                file_path, e
+            )
+        })?;
+        // The stored path is the authority, not the file name. With the
+        // old name scheme two paths could share a file; a lease left over
+        // from that scheme must not be read as covering this path.
+        if existing.path == file_path && existing.expires_at > now && existing.agent_id != agent_id
+        {
+            return Err(format!(
+                "File '{}' is leased by agent '{}' until timestamp {}",
+                file_path, existing.agent_id, existing.expires_at
+            )
+            .into());
         }
     }
 
@@ -238,6 +249,11 @@ pub fn execute_lease_list() -> Result<SwarmResponse, crate::errors::LitError> {
 
     let now = chrono::Utc::now().timestamp();
     let mut active_leases = Vec::new();
+    // A lease file that will not parse used to be skipped, so a repository
+    // with one unreadable lease reported `0 lease(s)` and an empty array --
+    // which reads as "this path is free", the exact claim `lease-acquire`
+    // refuses to make for the same file. Counted and named instead.
+    let mut unreadable: Vec<String> = Vec::new();
 
     for entry in fs::read_dir(&leases).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
@@ -248,24 +264,46 @@ pub fn execute_lease_list() -> Result<SwarmResponse, crate::errors::LitError> {
             .unwrap_or(false)
         {
             let data = fs::read_to_string(entry.path()).map_err(|e| e.to_string())?;
-            if let Ok(lease) = serde_json::from_str::<FileLease>(&data) {
-                let expired = lease.expires_at <= now;
-                active_leases.push(serde_json::json!({
-                    "agent_id": lease.agent_id,
-                    "path": lease.path,
-                    "acquired_at": lease.acquired_at,
-                    "expires_at": lease.expires_at,
-                    "expired": expired,
-                }));
+            match serde_json::from_str::<FileLease>(&data) {
+                Ok(lease) => {
+                    let expired = lease.expires_at <= now;
+                    active_leases.push(serde_json::json!({
+                        "agent_id": lease.agent_id,
+                        "path": lease.path,
+                        "acquired_at": lease.acquired_at,
+                        "expires_at": lease.expires_at,
+                        "expired": expired,
+                    }));
+                }
+                Err(_) => unreadable.push(
+                    entry
+                        .path()
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default(),
+                ),
             }
         }
     }
 
+    let message = if unreadable.is_empty() {
+        format!("{} lease(s)", active_leases.len())
+    } else {
+        format!(
+            "{} lease(s), and {} unreadable lease file(s) whose paths are unknown",
+            active_leases.len(),
+            unreadable.len()
+        )
+    };
+
     Ok(SwarmResponse {
         action: "lease-list".to_string(),
         agent_id: None,
-        message: format!("{} lease(s)", active_leases.len()),
-        details: Some(serde_json::json!({ "leases": active_leases })),
+        message,
+        details: Some(serde_json::json!({
+            "leases": active_leases,
+            "unreadable": unreadable,
+        })),
     })
 }
 

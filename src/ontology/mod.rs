@@ -1343,7 +1343,7 @@ fn build_workflows() -> Vec<Workflow> {
                 wstep(
                     2,
                     "migrate-encryption",
-                    "Enable encryption. This is NOT a `config set`: set `enabled = true` in                      the repository's encryption config by hand, make the passphrase                      available (--passphrase or IRONVCS_PASSPHRASE), then run                      `migrate-encryption`, which rewrites existing objects, refs, HEAD and                      the index. `init` cannot create an encrypted repository directly.",
+                    "Enable encryption. This is NOT a `config set`: set `enabled = true` in the repository's encryption config by hand, make the passphrase available (--passphrase or IRONVCS_PASSPHRASE), then run `migrate-encryption`, which rewrites existing objects, refs, HEAD and the index. `init` cannot create an encrypted repository directly.",
                     false,
                 ),
                 wstep(3, "snapshot", "Create encrypted commits (passphrase via --passphrase or IRONVCS_PASSPHRASE)", false),
@@ -1801,7 +1801,7 @@ mod command_list_tests {
                 // pipe into the tool rather than begin with it.
                 assert!(
                     cli.contains("ironvcs "),
-                    "`{}` has an example that does not invoke the tool, or still names the                      old binary: {:?}",
+                    "`{}` has an example that does not invoke the tool, or still names the old binary: {:?}",
                     command.id,
                     cli
                 );
