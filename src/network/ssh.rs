@@ -481,3 +481,21 @@ fn shell_escape(s: &str) -> String {
     // Use single quotes, escaping any single quotes in the string
     format!("'{}'", s.replace('\'', "'\\''"))
 }
+
+#[cfg(test)]
+mod absence_wording_tests {
+    use crate::network::transport::ref_error_means_absent;
+
+    /// See the equivalent test in `https.rs`: `push` classifies this wording,
+    /// so the wording is pinned where it is written.
+    #[test]
+    fn a_404_reads_as_absent_and_a_500_does_not() {
+        let absent = super::check_status(404, &serde_json::json!({"raw": "no such ref"}))
+            .expect_err("404 is an error");
+        assert!(ref_error_means_absent(&absent), "{}", absent);
+
+        let broken = super::check_status(500, &serde_json::json!({"raw": "boom"}))
+            .expect_err("500 is an error");
+        assert!(!ref_error_means_absent(&broken), "{}", broken);
+    }
+}

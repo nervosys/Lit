@@ -144,39 +144,85 @@ fn scopes_overlap(a: &[String], b: &[String]) -> Vec<String> {
     overlaps
 }
 
-/// Auto-acquire swarm leases for intent scope paths
-fn auto_acquire_leases(repo_root: &Path, agent: &str, scope: &[String]) {
+/// The lease file name for a scope path.
+fn lease_file_name(path: &str) -> String {
+    let sanitized: String = path
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("{}.json", sanitized)
+}
+
+/// Auto-acquire swarm leases for intent scope paths.
+///
+/// Returns the paths it could **not** lease, each with the reason. The caller
+/// reports them, because an intent whose leases were not taken is not the
+/// intent the caller asked for and nothing else would say so.
+///
+/// This used to fail open, in two places at once. `if let Ok(data)` and
+/// `if let Ok(existing)` both fell through to the write on a read or parse
+/// error, so a lease file that could not be read was treated as absent and
+/// the lease was granted over the top of another agent's -- the same defect
+/// fixed in `swarm::lease-acquire` earlier in this release, in a second file
+/// that was not grepped for the pattern. The write itself was
+/// `let _ = fs::write(...)`, so a lease that was never written was
+/// indistinguishable from one that was.
+fn auto_acquire_leases(repo_root: &Path, agent: &str, scope: &[String]) -> Vec<String> {
     let leases_dir = crate::core::layout::metadata_dir(repo_root)
         .join("swarm")
         .join("leases");
-    let _ = fs::create_dir_all(&leases_dir);
+    let mut unleased = Vec::new();
+    if let Err(e) = fs::create_dir_all(&leases_dir) {
+        return scope
+            .iter()
+            .map(|p| format!("{} (the lease directory could not be created: {})", p, e))
+            .collect();
+    }
     let now = chrono::Utc::now().timestamp();
     let duration = 3600i64; // 1 hour default
     for path in scope {
-        let sanitized: String = path
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() || c == '-' || c == '_' || c == '.' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let lease_file = leases_dir.join(format!("{}.json", sanitized));
-        // Only acquire if not already leased by another agent
+        let lease_file = leases_dir.join(lease_file_name(path));
         if lease_file.exists() {
-            if let Ok(data) = fs::read_to_string(&lease_file) {
-                if let Ok(existing) = serde_json::from_str::<serde_json::Value>(&data) {
-                    if existing.get("agent_id").and_then(|v| v.as_str()) != Some(agent)
-                        && existing
-                            .get("expires_at")
-                            .and_then(|v| v.as_i64())
-                            .unwrap_or(0)
-                            > now
-                    {
-                        continue; // Already leased by someone else
+            // A lease file that cannot be read or parsed must not be read as
+            // absent: whether another agent holds the path is unknown, and
+            // granting on unknown is how two agents end up on one file.
+            let existing = match fs::read_to_string(&lease_file) {
+                Ok(data) => match serde_json::from_str::<serde_json::Value>(&data) {
+                    Ok(v) => Some(v),
+                    Err(e) => {
+                        unleased.push(format!(
+                            "{} (its lease file cannot be parsed, so whether another agent \
+                             holds it is unknown: {})",
+                            path, e
+                        ));
+                        continue;
                     }
+                },
+                Err(e) => {
+                    unleased.push(format!(
+                        "{} (its lease file cannot be read, so whether another agent holds \
+                         it is unknown: {})",
+                        path, e
+                    ));
+                    continue;
+                }
+            };
+            if let Some(existing) = existing {
+                if existing.get("agent_id").and_then(|v| v.as_str()) != Some(agent)
+                    && existing
+                        .get("expires_at")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0)
+                        > now
+                {
+                    unleased.push(format!("{} (already leased by another agent)", path));
+                    continue;
                 }
             }
         }
@@ -186,43 +232,72 @@ fn auto_acquire_leases(repo_root: &Path, agent: &str, scope: &[String]) {
             "acquired_at": now,
             "expires_at": now + duration,
         });
-        let _ = fs::write(
-            &lease_file,
-            serde_json::to_string_pretty(&lease).unwrap_or_default(),
-        );
+        let body = match serde_json::to_string_pretty(&lease) {
+            Ok(b) => b,
+            Err(e) => {
+                unleased.push(format!(
+                    "{} (its lease could not be serialized: {})",
+                    path, e
+                ));
+                continue;
+            }
+        };
+        if let Err(e) = fs::write(&lease_file, body) {
+            unleased.push(format!(
+                "{} (its lease file could not be written: {})",
+                path, e
+            ));
+        }
     }
+    unleased
 }
 
 /// Release swarm leases held by an agent for given scope paths
-fn auto_release_leases(repo_root: &Path, agent: &str, scope: &[String]) {
+/// Release this agent's leases on the intent's scope paths.
+///
+/// Returns the paths whose lease could **not** be released. A lease left
+/// behind blocks another agent for as long as it has to run, so "leases
+/// released" must not be said unless they were.
+fn auto_release_leases(repo_root: &Path, agent: &str, scope: &[String]) -> Vec<String> {
     let leases_dir = crate::core::layout::metadata_dir(repo_root)
         .join("swarm")
         .join("leases");
+    let mut unreleased = Vec::new();
     if !leases_dir.exists() {
-        return;
+        return unreleased;
     }
     for path in scope {
-        let sanitized: String = path
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() || c == '-' || c == '_' || c == '.' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let lease_file = leases_dir.join(format!("{}.json", sanitized));
-        if lease_file.exists() {
-            if let Ok(data) = fs::read_to_string(&lease_file) {
-                if let Ok(existing) = serde_json::from_str::<serde_json::Value>(&data) {
-                    if existing.get("agent_id").and_then(|v| v.as_str()) == Some(agent) {
-                        let _ = fs::remove_file(&lease_file);
-                    }
-                }
+        let lease_file = leases_dir.join(lease_file_name(path));
+        if !lease_file.exists() {
+            continue;
+        }
+        let data = match fs::read_to_string(&lease_file) {
+            Ok(d) => d,
+            Err(e) => {
+                unreleased.push(format!("{} (its lease file cannot be read: {})", path, e));
+                continue;
             }
+        };
+        let existing = match serde_json::from_str::<serde_json::Value>(&data) {
+            Ok(v) => v,
+            Err(e) => {
+                unreleased.push(format!("{} (its lease file cannot be parsed: {})", path, e));
+                continue;
+            }
+        };
+        if existing.get("agent_id").and_then(|v| v.as_str()) != Some(agent) {
+            // Another agent's lease is not ours to remove, and that is not a
+            // failure to report as one.
+            continue;
+        }
+        if let Err(e) = fs::remove_file(&lease_file) {
+            unreleased.push(format!(
+                "{} (its lease file could not be removed: {})",
+                path, e
+            ));
         }
     }
+    unreleased
 }
 
 // ── Public API ──────────────────────────────────────────────────────────────
@@ -282,13 +357,15 @@ pub fn execute_create(
 
     save_intent(&repo_root, &intent)?;
 
-    // Auto-acquire leases for the scoped paths
-    auto_acquire_leases(&repo_root, &agent, &scope);
+    // Auto-acquire leases for the scoped paths. Whatever could not be leased
+    // is reported: an intent is not holding what it was not given.
+    let unleased = auto_acquire_leases(&repo_root, &agent, &scope);
 
     let has_conflicts = !conflicts.is_empty();
     let details = serde_json::json!({
         "intent": intent,
         "conflicts": conflicts,
+        "unleased": unleased,
     });
 
     Ok(IntentResponse {
@@ -366,14 +443,29 @@ pub fn execute_close(intent_id: String) -> Result<IntentResponse, LitError> {
     intent.updated = chrono::Utc::now().to_rfc3339();
     save_intent(&repo_root, &intent)?;
 
-    // Release leases
-    auto_release_leases(&repo_root, &intent.agent, &intent.scope);
+    // Release leases. The message said "leases released" unconditionally,
+    // which was a claim about work whose result had been discarded.
+    let unreleased = auto_release_leases(&repo_root, &intent.agent, &intent.scope);
 
     Ok(IntentResponse {
         action: "close".into(),
         intent_id: Some(intent_id),
-        message: format!("Intent '{}' abandoned, leases released", intent.title),
-        details: None,
+        message: if unreleased.is_empty() {
+            format!("Intent '{}' abandoned, leases released", intent.title)
+        } else {
+            format!(
+                "Intent '{}' abandoned. {} lease(s) could not be released and still block \
+                 other agents: {}",
+                intent.title,
+                unreleased.len(),
+                unreleased.join(", ")
+            )
+        },
+        details: if unreleased.is_empty() {
+            None
+        } else {
+            Some(serde_json::json!({ "unreleased": unreleased }))
+        },
     })
 }
 
@@ -399,8 +491,17 @@ pub fn mark_converged(repo_root: &Path, intent_id: &str) -> Result<Intent, LitEr
     intent.updated = chrono::Utc::now().to_rfc3339();
     save_intent(repo_root, &intent)?;
 
-    // Release leases
-    auto_release_leases(repo_root, &intent.agent, &intent.scope);
+    // Release leases. This returns an `Intent` and so has nowhere to report
+    // a lease it could not release, but a lease left behind blocks another
+    // agent until it expires, which is not something to pass over in silence.
+    let unreleased = auto_release_leases(repo_root, &intent.agent, &intent.scope);
+    if !unreleased.is_empty() {
+        eprintln!(
+            "WARNING: {} lease(s) could not be released and still block other agents: {}",
+            unreleased.len(),
+            unreleased.join(", ")
+        );
+    }
 
     Ok(intent)
 }

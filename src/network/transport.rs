@@ -172,6 +172,23 @@ pub fn collect_known_hashes(repo_path: &Path) -> HashSet<String> {
 }
 
 /// Read a remote's ref (branch tip)
+/// Does a `read_branch_ref` error mean the remote simply does not have the
+/// branch, as opposed to the branch being unreadable?
+///
+/// All four transports report absence as an `Err(String)` and each words it
+/// differently, which is why `push` reached for `.ok()` and lost the
+/// distinction. The four shapes are pinned by a test inside each transport's
+/// own module, so a producer cannot reword its 404 without failing in the
+/// file where that wording lives.
+pub fn ref_error_means_absent(err: &str) -> bool {
+    // file:// remote, via core::refs::read_ref
+    err.contains("not found")
+        // https
+        || err.contains("HTTP 404")
+        // ssh and lit://, both of which parenthesise the status
+        || err.contains("(404)")
+}
+
 pub fn read_remote_ref(remote_path: &Path, branch: &str) -> Result<String, String> {
     crate::core::refs::read_ref(remote_path, &format!("heads/{}", branch))
 }
@@ -335,6 +352,29 @@ impl RemoteRepo {
     }
 
     /// Read a branch ref on the remote
+    /// Read a branch ref, distinguishing "the remote does not have this
+    /// branch" from "the branch could not be read".
+    ///
+    /// `push` needs that distinction and `.ok()` destroyed it: a read error
+    /// became `None`, `None` meant "the remote has no such branch", and that
+    /// skipped the fast-forward check entirely. For a `file://` remote the
+    /// check in `push` is the only protection there is, because
+    /// `update_remote_branch_ref` ignores `force` -- so an unreadable remote
+    /// ref silently overwrote remote history.
+    pub fn read_branch_ref_optional(&self, branch: &str) -> Result<Option<String>, String> {
+        match self.read_branch_ref(branch) {
+            Ok(hash) => Ok(Some(hash)),
+            Err(e) if ref_error_means_absent(&e) => Ok(None),
+            Err(e) => Err(format!(
+                "The branch '{}' could not be read on the remote ({}), so it is not known \
+                 whether the remote already has it. Refusing rather than treating it as a \
+                 new branch: a push that skips the fast-forward check can overwrite remote \
+                 history.",
+                branch, e
+            )),
+        }
+    }
+
     pub fn read_branch_ref(&self, branch: &str) -> Result<String, String> {
         match self {
             RemoteRepo::File { path } => read_remote_ref(path, branch),
@@ -526,4 +566,38 @@ fn collect_known_hashes_from_store(store: &ObjectStore) -> HashSet<String> {
         .into_iter()
         .map(|h| h.as_str().to_string())
         .collect()
+}
+
+#[cfg(test)]
+mod absence_wording_tests {
+    use super::ref_error_means_absent;
+
+    /// The `file://` half of the classifier, pinned against the real error
+    /// `core::refs::read_ref` produces for a ref that is not there. No
+    /// filesystem is touched: the path does not exist, which is the case
+    /// under test.
+    #[test]
+    fn a_missing_file_ref_reads_as_absent() {
+        let err = crate::core::refs::read_ref(
+            std::path::Path::new("Z:/nonexistent-ironvcs-root-for-tests"),
+            "heads/main",
+        )
+        .expect_err("a ref under a path that does not exist cannot be read");
+        assert!(ref_error_means_absent(&err), "{}", err);
+    }
+
+    /// The point of the classifier is the negative case: anything that is not
+    /// absence must propagate, because `push` skips the fast-forward check on
+    /// absence and that check is a `file://` remote's only protection.
+    #[test]
+    fn an_unreadable_ref_does_not_read_as_absent() {
+        for err in [
+            "Failed to read reference: permission denied",
+            "Invalid UTF-8 in decrypted reference: invalid utf-8 sequence",
+            "Failed to lock encryption manager",
+            "Connection error: connection reset by peer",
+        ] {
+            assert!(!ref_error_means_absent(err), "{}", err);
+        }
+    }
 }

@@ -25,8 +25,11 @@ pub fn execute(
 
     let local_store = ObjectStore::new(&repo_root);
 
-    // Check if branch exists on remote
-    let remote_has_branch = remote_repo.read_branch_ref(&branch).ok();
+    // Check if branch exists on remote. This must not be `.ok()`: see
+    // `read_branch_ref_optional`, which exists because `.ok()` turned a read
+    // error into "the remote has no such branch" and so into a push with no
+    // fast-forward check.
+    let remote_has_branch = remote_repo.read_branch_ref_optional(&branch)?;
 
     // Fast-forward check
     if let Some(ref remote_hash) = remote_has_branch {

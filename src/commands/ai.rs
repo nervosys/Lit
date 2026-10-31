@@ -303,11 +303,24 @@ fn call_ai_api(config: &AiConfig, api_key: &str, prompt: &str) -> Result<String,
         .into_json()
         .map_err(|e| LitError::general(format!("Failed to parse AI response: {}", e)))?;
 
-    // Extract text from OpenAI-style or Anthropic-style response
+    // Extract text from OpenAI-style or Anthropic-style response.
+    //
+    // This used to end in `.unwrap_or("Failed to generate text")`, which made
+    // an unrecognised response shape indistinguishable from a successful one:
+    // the caller got `Ok("Failed to generate text")`, and for
+    // `ai commit-message` that string became the commit message. A response
+    // that carries no text is an error, not a text.
     let text = response_body["choices"][0]["message"]["content"]
         .as_str()
         .or_else(|| response_body["content"][0]["text"].as_str())
-        .unwrap_or("Failed to generate text")
+        .ok_or_else(|| {
+            LitError::general(
+                "The AI response carried no text in either the OpenAI or the Anthropic \
+                 shape, so there is nothing to return. Refusing rather than returning a \
+                 placeholder: a placeholder would be used as the generated text."
+                    .to_string(),
+            )
+        })?
         .trim()
         .to_string();
 

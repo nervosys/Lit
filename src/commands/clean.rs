@@ -85,20 +85,47 @@ pub fn execute(dry_run: bool) -> Result<CleanResponse, LitError> {
         }
     }
 
+    // `removed` is reported to the caller as a list of branches that are
+    // gone, and `human_readable` prints "Removed: <name>" for each. The
+    // deletion result was discarded, so a branch whose ref could not be
+    // deleted was still named in that list -- the response claimed work that
+    // had not happened. Only what was actually deleted goes in.
+    let mut removed = Vec::new();
+    let mut failed = Vec::new();
     if !dry_run {
         for name in &to_remove {
-            let _ = crate::core::delete_ref(&repo_root, &format!("heads/{}", name));
+            match crate::core::delete_ref(&repo_root, &format!("heads/{}", name)) {
+                Ok(()) => removed.push(name.clone()),
+                Err(e) => failed.push(format!("{} ({})", name, e)),
+            }
         }
+    } else {
+        removed = to_remove;
+    }
+
+    if !failed.is_empty() {
+        return Err(LitError::general(format!(
+            "{} branch(es) could not be deleted: {}. {} branch(es) were deleted and have \
+             not been restored: {}.",
+            failed.len(),
+            failed.join(", "),
+            removed.len(),
+            if removed.is_empty() {
+                "none".to_string()
+            } else {
+                removed.join(", ")
+            }
+        )));
     }
 
     let msg = if dry_run {
-        format!("Would remove {} empty branch(es)", to_remove.len())
+        format!("Would remove {} empty branch(es)", removed.len())
     } else {
-        format!("Removed {} empty branch(es)", to_remove.len())
+        format!("Removed {} empty branch(es)", removed.len())
     };
 
     Ok(CleanResponse {
-        removed: to_remove,
+        removed,
         message: msg,
     })
 }

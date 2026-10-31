@@ -634,14 +634,26 @@ impl UserStore {
                 u.locked_until = None;
                 u.last_login = Some(now.to_rfc3339());
             }
-            let _ = self.save();
+            if let Err(e) = self.save() {
+                eprintln!("WARNING: could not persist the account store: {}", e);
+            }
             AuthOutcome::Success {
                 username: user.username,
                 role: user.role,
             }
         } else {
             let outcome = self.record_failure(&key, now);
-            let _ = self.save();
+            // This save is what makes a lockout durable. Discarding its result
+            // meant a store that could not be written lost the failure count
+            // silently, so a restart handed an attacker a fresh allowance of
+            // attempts with nothing anywhere saying so.
+            if let Err(e) = self.save() {
+                eprintln!(
+                    "WARNING: could not persist the account store ({}), so this failed \
+                     login attempt and any lockout it caused will not survive a restart",
+                    e
+                );
+            }
             outcome
         }
     }
@@ -735,6 +747,46 @@ mod tests {
             s.authenticate("nobody", "correct horse battery staple"),
             AuthOutcome::InvalidCredentials
         );
+    }
+
+    /// A store that cannot be written still locks the account in the running
+    /// process, and the failed save is reported rather than discarded.
+    ///
+    /// `authenticate` ended both branches with `let _ = self.save()`. The save
+    /// on the failure branch is what makes a lockout durable, so a store that
+    /// could not be written lost the failure count silently and a restart
+    /// handed an attacker a fresh allowance of attempts with nothing anywhere
+    /// saying so. It now warns. This test pins the two halves of that: the
+    /// in-memory lockout still holds, and `save` does report the failure.
+    #[test]
+    fn an_unwritable_store_still_locks_in_memory_and_reports_the_failed_save() {
+        let dir = TempDir::new().unwrap();
+        let policy = LockoutPolicy {
+            max_attempts: 3,
+            window_secs: 900,
+            lockout_secs: 900,
+        };
+        let mut s = store(&dir, policy);
+        s.add_user("alice", "correct horse battery staple", Role::Reader)
+            .unwrap();
+
+        // Take the store's directory away, so every subsequent save fails.
+        std::fs::remove_dir_all(dir.path()).unwrap();
+        assert!(
+            s.save().is_err(),
+            "a store whose directory is gone must report that it cannot be saved"
+        );
+
+        for _ in 0..policy.max_attempts {
+            s.authenticate("alice", "wrong");
+        }
+        match s.authenticate("alice", "correct horse battery staple") {
+            AuthOutcome::Locked { .. } => {}
+            other => panic!(
+                "expected the account to be locked in memory, got {:?}",
+                other
+            ),
+        }
     }
 
     #[test]

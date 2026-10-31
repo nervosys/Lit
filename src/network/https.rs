@@ -52,6 +52,17 @@ fn read_json(resp: ureq::Response) -> Result<serde_json::Value, String> {
 }
 
 /// Handle HTTP errors
+/// Word an HTTP status failure.
+///
+/// Extracted from `check_response` so that `ref_error_means_absent` can be
+/// pinned against the real wording of a 404 without constructing a
+/// `ureq::Error`. `push` classifies these strings to tell "the remote has no
+/// such branch" from "the branch could not be read", and that classifier must
+/// not be able to drift from the code that writes the message.
+fn status_message(code: u16, msg: &str) -> String {
+    format!("HTTP {}: {}", code, msg)
+}
+
 fn check_response(resp: Result<ureq::Response, ureq::Error>) -> Result<ureq::Response, String> {
     match resp {
         Ok(r) => Ok(r),
@@ -64,10 +75,10 @@ fn check_response(resp: Result<ureq::Response, ureq::Error>) -> Result<ureq::Res
                     .and_then(|e| e.get("message"))
                     .and_then(|m| m.as_str())
                 {
-                    return Err(format!("HTTP {}: {}", code, msg));
+                    return Err(status_message(code, msg));
                 }
             }
-            Err(format!("HTTP {}: {}", code, body))
+            Err(status_message(code, &body))
         }
         Err(ureq::Error::Transport(t)) => Err(format!("Connection error: {}", t)),
     }
@@ -303,4 +314,24 @@ fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod absence_wording_tests {
+    use crate::network::transport::ref_error_means_absent;
+
+    /// `push` reads absence out of this wording. If the format string in
+    /// `status_message` changes, this fails here, in the file that owns it,
+    /// rather than silently turning every unreadable ref into "new branch".
+    #[test]
+    fn a_404_reads_as_absent_and_a_500_does_not() {
+        assert!(ref_error_means_absent(&super::status_message(
+            404,
+            "no such ref"
+        )));
+        assert!(!ref_error_means_absent(&super::status_message(
+            500,
+            "internal error"
+        )));
+    }
 }

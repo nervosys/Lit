@@ -202,6 +202,119 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An unreadable remote branch ref was read as "the remote has no such
+  branch", and the push overwrote it.** `push` took
+  `remote_repo.read_branch_ref(&branch).ok()`, which collapses every error into
+  `None`. `None` is how `push` represents "the remote does not have this
+  branch yet", and that case skips the fast-forward check entirely. So a remote
+  ref that was present but unreadable -- corrupt, non-UTF-8, undecryptable, or
+  a transport error -- was treated as absent, the check was skipped, and the
+  ref was overwritten with the local tip.
+
+  Driven on a `file://` remote whose `refs/heads/main` held the bytes
+  `ff fe 00 "garbage"`. `read_ref` fails with "Reference is not valid UTF-8";
+  the old code reported `"status":"ok"` and `"[new branch] -> main"` and
+  replaced the ref with the local hash. It called it a new branch, which is a
+  false claim on top of the overwrite. The fixed binary refuses and leaves the
+  remote ref byte-for-byte unchanged.
+
+  Scope, stated precisely because it is narrower than it first looks: for
+  `https`, `ssh` and `lit://` remotes the server performs its own
+  fast-forward check when `force` is false (`serve.rs`, the `PUT
+  /api/v1/transport/refs/heads/` arm), so there the client's skipped check
+  costs a round trip and a clear error, not history. For a `file://` remote
+  there is no server: `RemoteRepo::update_branch_ref` passes `force` to the
+  other three transports and **drops it entirely** for `File`, so the check in
+  `push` was the only protection that existed.
+
+  `read_branch_ref_optional` now returns `Result<Option<String>, String>` --
+  absence in the type, errors propagated -- and `push` uses it. Absence is
+  classified by `ref_error_means_absent`, because all four transports report a
+  missing ref as an `Err(String)` and each words it differently. That is the
+  release's recurring seam again, so the four wordings are pinned by an
+  `absence_wording_tests` module **in each transport's own file**: rewording
+  the SSH 404 fails in `ssh.rs`, where the wording lives, rather than silently
+  turning unreadable refs back into new branches. Verified by doing exactly
+  that -- changing `"SSH transport error ({})"` to `"SSH transport error
+  status {}"` failed that one test and printed the drifted string.
+
+- **`clean` reported branches as removed that it had not removed.** The
+  deletion was `let _ = crate::core::delete_ref(...)`, and the response's
+  `removed` list was the list of branches `clean` had *intended* to delete.
+  `human_readable` prints "Removed: <name>" for each, so a branch whose ref
+  could not be deleted was reported as gone while still being there.
+
+  `removed` now holds only what was actually deleted, and a failure refuses,
+  naming both the branches that could not be deleted and -- because the
+  deletions already applied are not rolled back -- the ones that were. Driven
+  by denying delete permission on one of two ref files with `icacls`: the old
+  code would have reported `"Removed 2 empty branch(es)"` with both names;
+  the fixed binary refuses and the undeletable branch is still listed by
+  `branch`.
+
+- **`intent` granted a lease over another agent's when the lease file could
+  not be read, and claimed leases it did not hold.** This is the same defect
+  as the `swarm lease-acquire` one fixed earlier in this release, in a second
+  file. `auto_acquire_leases` guarded the conflict check with
+  `if let Ok(data)` and `if let Ok(existing)`; both fall through to the write,
+  so an unreadable or unparseable lease file was read as absent and the lease
+  was written straight over the top. The write was itself
+  `let _ = fs::write(...)`, so a lease that was never written looked exactly
+  like one that was, and a scope already held by a live lease was skipped with
+  no mention anywhere in the response.
+
+  `auto_acquire_leases` now returns the paths it could not lease, each with
+  the reason, and `intent create` reports them in `details.unleased`.
+  `auto_release_leases` returns what it could not release, because
+  `intent close` said "leases released" unconditionally after discarding
+  `fs::remove_file`'s result -- a lease left behind blocks another agent until
+  it expires. `mark_converged` returns an `Intent` and has nowhere to report,
+  so it warns.
+
+  Driven, three cases. A live lease held by `agent-one`:
+  `unleased: ["src/auth/** (already leased by another agent)"]`, and the file
+  still names `agent-one`. The same file replaced with `not json at all`:
+  `unleased: ["... whether another agent holds it is unknown: expected ident
+  at line 1 column 2"]`, and the file untouched -- previously this was
+  overwritten and the lease granted. And `intent close` with the lease file
+  made undeletable by `icacls`: it now names the lease that still blocks
+  others instead of reporting "leases released".
+
+  **This is the lesson in docs/HANDOFF.md §6 going unlearned twice in one
+  release.** That section says: when a class of bug is fixed, grep for the
+  pattern rather than fixing the instance. `swarm.rs` was fixed last round and
+  `intent.rs` was not grepped for, and it holds the identical shape four lines
+  apart. The `let _ =` enumeration below is now the place to look for the rest
+  of it, not a list of curiosities.
+
+- **An AI response in an unrecognised shape became the generated text.** The
+  extractor tried the OpenAI shape, then the Anthropic shape, then
+  `.unwrap_or("Failed to generate text")` -- so a provider that answered with
+  a well-formed body of any other shape produced
+  `Ok("Failed to generate text")`, indistinguishable from success. For
+  `ai commit-message` that string was the commit message. A response carrying
+  no text is an error, not a text, and it now refuses.
+
+  Driven against a stub on `127.0.0.1` returning
+  `{"result":{"completion":"..."}}`. Nothing was sent to a third-party API:
+  `ai commit-message` posts the staged diff, and sending repository content to
+  an outside service to test an error path is not a trade worth making.
+
+- **A failed save discarded the login lockout.** `authenticate` ended both
+  branches with `let _ = self.save()`. The save on the failure branch is what
+  makes a lockout durable, so an account store that could not be written lost
+  the failure count with nothing anywhere saying so, and a restart handed an
+  attacker a fresh allowance of attempts. Both saves now warn on failure,
+  matching the `eprintln!("WARNING: ...")` convention already used three times
+  in that file for the account store. The lockout was already enforced in
+  memory and still is; what was missing was durability and any sign of its
+  absence. Pinned by a test that removes the store's directory and asserts
+  both halves: `save` reports the failure, and the account still locks in the
+  running process.
+
+  This is reported as a hardening fix, not an exploitable bypass: it needs the
+  account store to be unwritable, which is itself a broken deployment.
+
 - **`agent.auto_sign` was documented as signing every commit and did
   nothing.** README.md, docs/DESIGN.md and docs/ONTOLOGY.md all described the
   key as signing all commits with post-quantum signatures; docs/ONTOLOGY.md
@@ -1078,25 +1191,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   enumeration separated those out. The candidates worth driving first, in the
   order I would do it:
 
-  1. `clean.rs:90` -- `let _ = delete_ref(...)`, while the response lists every
-     name in `removed` and says "Removed N empty branch(es)". A failed delete
-     is still reported as removed.
-  2. `server/auth.rs:637,644` -- `let _ = self.save()` after resetting or
-     recording failed login attempts. A lockout that was not persisted is lost
-     on restart, and the login outcome is returned as normal either way.
-  3. `swarm.rs:140` and `intent.rs:170-180` -- a corrupt lease file skips the
-     conflict check and the lease is granted anyway, which is adjacent to the
-     advisory-lease item above.
-  4. `ai.rs:310` -- `.unwrap_or("Failed to generate text")`, which can return
-     that literal string *as* the generated commit message.
-  5. `push.rs:29` -- a read error on the remote branch ref is treated as
-     "branch absent", and the fast-forward check is then skipped entirely.
+  1. ~~`clean.rs:90`~~ -- **driven and fixed**; see Fixed above.
+  2. ~~`server/auth.rs:637,644`~~ -- **driven and fixed**; see Fixed above.
+  3. ~~`swarm.rs:140` and `intent.rs:170-180`~~ -- **both driven and fixed**,
+     `swarm.rs` in the previous commit and `intent.rs` in this one.
+  4. ~~`ai.rs:310`~~ -- **driven and fixed**; see Fixed above.
+  5. ~~`push.rs:29`~~ -- **driven and fixed**, and the worst of the five; see
+     Fixed above.
 
-  **None of these five has been driven.** They are reading, and reading has
-  been wrong about consequences every time this release: a delegated audit
-  last round reported a `rebase` call as history-rewriting, and running it
-  showed a rebase that found nothing to do. Treat the list as places to point
-  the binary at, not as findings.
+  All five were real, and all five were worse in detail than the one-line
+  summary above suggested -- `push.rs:29` overwrote remote history on a
+  `file://` remote while reporting `"[new branch]"`, which the summary did not
+  say because reading had not got that far.
+
+  **What is still unverified is the rest of the enumeration**: roughly twenty
+  further candidates, triaged only by reading. The five above were the ones
+  ranked most likely, so the remainder is the weaker tail by construction, and
+  the hit rate there should be expected to be lower rather than five for five.
+  Reading has also been wrong in the other direction this release -- a
+  delegated audit reported a `rebase` call as history-rewriting and running it
+  showed a rebase that found nothing to do. Treat the remainder as places to
+  point the binary at, not as findings.
 
 - **The `ic-kdf` pin is still 0.2.24**, carrying the PBKDF2 regression
   described in the 2.0.0 entry: 614 ms against 298 ms for the 600,000

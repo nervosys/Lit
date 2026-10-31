@@ -681,6 +681,38 @@ impl LitError {
                      a convention between agents, not enforcement",
                 ]
             }
+            LitError::General(msg) if msg.contains("could not be read on the remote") => {
+                vec![
+                    "The remote branch could not be read, so whether the remote already \
+                     has it is unknown and the push is refused rather than treated as a \
+                     new branch",
+                    "`ironvcs peer list` or `ironvcs fetch <remote>` will show whether the \
+                     remote is reachable at all",
+                    "`--force` overrides the fast-forward check; it does not make the \
+                     remote ref readable, and on a file:// remote nothing else protects \
+                     remote history",
+                ]
+            }
+            LitError::General(msg) if msg.contains("branch(es) could not be deleted") => {
+                vec![
+                    "The message names the branches that were deleted; `clean` does not \
+                     restore them, so re-create any that were wanted",
+                    "`ironvcs clean --dry-run` lists what would be removed without \
+                     removing anything",
+                ]
+            }
+            LitError::General(msg) if msg.contains("carried no text in either the OpenAI") => {
+                vec![
+                    "The provider answered, but in neither the OpenAI nor the Anthropic \
+                     response shape, so there is no generated text to return",
+                    "Check `provider` and `endpoint` in the repository's AI config against \
+                     the service being called; a wrong provider still gets a well-formed \
+                     answer, of the wrong shape",
+                    "Unsetting the API key environment variable (IRONVCS_AI_API_KEY by \
+                     default) makes `ai commit-message` compose locally, with no provider \
+                     call at all",
+                ]
+            }
             LitError::General(msg) if msg.contains("lease file for") => {
                 vec![
                     "The lease file is unreadable, so whether another agent holds the path \

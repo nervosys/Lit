@@ -592,6 +592,81 @@ documented invocation names a real subcommand and real flags),
 in `src/commands/batch.rs`. As of this batch: 632 tests across nine targets,
 `fmt` clean, `clippy --all-targets -D warnings` clean.
 
+### The `let _ =` enumeration was right five times out of five
+
+The previous round left a list of five discarded-`Result` candidates with
+"**None of these five has been driven**" written against it. All five were
+driven. All five were real, and each was worse in detail than the line that
+described it.
+
+- **`push` overwrote remote history and called it a new branch.**
+  `read_branch_ref(&branch).ok()` collapsed every error into `None`, and
+  `None` is how `push` says "the remote does not have this branch yet", which
+  skips the fast-forward check. A remote ref that was present but unreadable
+  was therefore pushed over. On a `file://` remote that check is the only
+  protection that exists, because `update_branch_ref` passes `force` to the
+  other three transports and drops it for `File`. The HTTP, SSH and `lit://`
+  paths are covered by the server's own check in `serve.rs`, so the blast
+  radius is file remotes -- narrower than the list implied, and worse where it
+  lands.
+- **`clean` named branches in `removed` that it had not removed**, because the
+  list was what it intended to delete.
+- **`intent` granted a lease over a live one** when the lease file could not be
+  parsed. See below; this is the one worth the most attention.
+- **An unrecognised AI response became the commit message**, via
+  `.unwrap_or("Failed to generate text")` returning `Ok`.
+- **A failed account-store save discarded the login lockout**, so a restart
+  returned an attacker's allowance of attempts. Hardening rather than a
+  bypass: it needs an unwritable store, which is a broken deployment already.
+
+`read_branch_ref_optional` now carries absence in the type. Absence has to be
+classified from four differently-worded transport errors, which is this
+release's recurring seam, so each wording is pinned by a test **in the file
+that writes it** -- `absence_wording_tests` in `https.rs`, `ssh.rs`,
+`lit_protocol.rs` and `transport.rs`. Rewording the SSH 404 fails in
+`ssh.rs`. Verified by doing it.
+
+### The §6 lesson went unlearned twice in one release
+
+§6 of this document says: **when a class of bug is fixed, grep for the pattern
+rather than fixing the instance.** `swarm lease-acquire` was fixed last round
+for reading an unparseable lease file as "no lease exists". `intent.rs` holds
+the identical shape -- `if let Ok(data)`, then `if let Ok(existing)`, both
+falling through to the write -- and was not grepped for. It was found a round
+later, in the course of writing up the *other* four fixes, which is the second
+time this release that the pattern-grep was skipped and the second time it
+cost a round.
+
+Both are now the same shape: an unreadable lease is an unknown, an unknown is
+not an absence, and the acquire reports what it could not take rather than
+taking it. `intent create` gained `details.unleased`, which also closes a
+quieter hole: a scope already held by another agent was skipped with
+`continue` and nothing in the response said so, so an agent was told `ok` for
+a lease it did not have.
+
+Two habits worth keeping from this round, beyond the grep:
+
+- **Drive the defect, not just the fix.** For `push` I reverted the one line,
+  rebuilt, and watched the old binary print `"status":"ok"`,
+  `"[new branch] -> main"` and replace the remote ref with the local tip. That
+  took one rebuild and turned "this looks wrong" into a fact with a transcript.
+  The three claims in the CHANGELOG about scope -- which transports are
+  covered by the server, which are not -- came out of reading `serve.rs`
+  *after* seeing it fail, and they made the entry narrower and truer than the
+  one I would have written from the enumeration.
+- **Check a suggestion's own claims before shipping it.** The new `ai` refusal
+  advises unsetting the API key to compose locally. I drafted it also advising
+  `ai commit-message --local`, which does not exist -- the subcommand takes
+  only `--context`. `documented_command_tests` would not have caught it,
+  because it scans the documentation and not the suggestion strings. That is a
+  gap: the suggestions are the part an agent actually reads.
+
+Order of work for whoever is next: the remaining ~20 `let _ =` candidates are
+the weaker tail of that enumeration by construction, so do not expect five for
+five again. The higher-value target is the gap in the paragraph above -- a test
+that extracts the `ironvcs ...` invocations out of `suggestions()` strings and
+runs them through clap, the way `documented_command_tests` does for the docs.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind
