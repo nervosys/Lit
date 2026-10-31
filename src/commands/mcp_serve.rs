@@ -113,7 +113,7 @@ pub fn execute_http(port: u16) -> Result<McpServeResponse, crate::errors::LitErr
     let server = tiny_http::Server::http(&bind_addr)
         .map_err(|e| format!("Failed to start MCP HTTP server on {}: {}", bind_addr, e))?;
 
-    eprintln!("Lit MCP server (HTTP) on http://{}", bind_addr);
+    eprintln!("IronVCS MCP server (HTTP) on http://{}", bind_addr);
     eprintln!("Press Ctrl+C to stop");
 
     let mut rate_limiter = RateLimiter::new();
@@ -314,14 +314,14 @@ fn handle_mcp_method(req: &JsonRpcRequest) -> JsonRpcResponse {
                     },
                     {
                         "uri": "ironvcs://ontology",
-                        "name": "Lit Ontology",
+                        "name": "IronVCS Ontology",
                         "description": "Machine-readable ontology for agent discovery",
                         "mimeType": "application/json"
                     },
                     {
                         "uri": "ironvcs://schema",
                         "name": "JSON Schema",
-                        "description": "JSON Schema (draft 2020-12) generated from the Lit ontology for input validation",
+                        "description": "JSON Schema (draft 2020-12) generated from the IronVCS ontology for input validation",
                         "mimeType": "application/schema+json"
                     }
                 ]
@@ -383,6 +383,9 @@ fn handle_mcp_method(req: &JsonRpcRequest) -> JsonRpcResponse {
 /// got into this release. `mcp_subcommand_lists_match_the_suggestions` pins
 /// the two together.
 pub(crate) const STASH_SUBCOMMANDS: [&str; 5] = ["push", "pop", "apply", "list", "drop"];
+
+/// The subcommands `ironvcs_undo` accepts.
+pub(crate) const UNDO_SUBCOMMANDS: [&str; 3] = ["list", "revert", "redo"];
 
 /// The subcommands `ironvcs_config` accepts.
 pub(crate) const CONFIG_SUBCOMMANDS: [&str; 3] = ["show", "get", "set"];
@@ -455,147 +458,188 @@ fn optional_index(
     }
 }
 
+/// Read an optional operation id strictly.
+///
+/// Same reasoning as [`optional_index`]: `None` means "the most recent
+/// operation", so a wrongly typed value must not become `None`, or an agent
+/// that named an id would undo a different operation and be told it undid the
+/// one it asked for.
+fn optional_id(
+    args: &serde_json::Value,
+    tool: &str,
+) -> Result<Option<u64>, crate::errors::LitError> {
+    match args.get("id") {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(value) => match value.as_u64() {
+            Some(id) => Ok(Some(id)),
+            None => Err(wrong_type(
+                tool,
+                "id",
+                "a non-negative whole number, as reported by `undo list`",
+                value,
+            )),
+        },
+    }
+}
+
+/// MCP tool name -> ontology command id -> one-line description.
+///
+/// Lifted out of `get_mcp_tools` so a test can check it against the
+/// ontology. Each tool's published JSON Schema is generated from the
+/// ontology entry named here, and that seam has produced four defects in
+/// this release: the stash and config selectors, `schema` mapping to no
+/// entry at all, and `ironvcs_undo` mapping to `undo list`, whose
+/// parameters do not include the `command` the tool requires. The last of
+/// those I introduced in the same session as the fix for the first, which
+/// is the argument for checking this mechanically rather than carefully.
+pub(crate) const TOOL_COMMANDS: &[(&str, &str, &str)] = &[
+    // Core read
+    (
+        "ironvcs_status",
+        "status",
+        "Show repository status: current branch, staged/modified/untracked files",
+    ),
+    (
+        "ironvcs_diff",
+        "diff",
+        "Show changes between working tree, index, and commits",
+    ),
+    ("ironvcs_log", "log", "Show commit history"),
+    (
+        "ironvcs_show",
+        "show",
+        "Show contents of a commit, tree, or blob object",
+    ),
+    (
+        "ironvcs_blame",
+        "blame",
+        "Show what revision and author last modified each line of a file",
+    ),
+    (
+        "ironvcs_reflog",
+        "reflog",
+        "Show reference log history (HEAD updates, branch moves)",
+    ),
+    // Core write
+    ("ironvcs_add", "add", "Stage files for the next commit"),
+    (
+        "ironvcs_commit",
+        "commit",
+        "Record staged changes as a new commit",
+    ),
+    (
+        "ironvcs_snapshot",
+        "snapshot",
+        "Atomic add-all + commit in one step (preferred for agents)",
+    ),
+    // Branching
+    (
+        "ironvcs_branch",
+        "branch",
+        "List, create, or delete branches",
+    ),
+    (
+        "ironvcs_checkout",
+        "checkout",
+        "Switch branches or restore working tree files",
+    ),
+    (
+        "ironvcs_merge",
+        "merge",
+        "Merge a branch into the current branch",
+    ),
+    (
+        "ironvcs_resolve",
+        "resolve",
+        "Resolve merge conflicts using a specified strategy",
+    ),
+    (
+        "ironvcs_rebase",
+        "rebase",
+        "Rebase current branch onto another base",
+    ),
+    (
+        "ironvcs_cherry_pick",
+        "cherry-pick",
+        "Apply a commit from another branch",
+    ),
+    (
+        "ironvcs_revert",
+        "revert",
+        "Revert a commit by creating a new inverse commit",
+    ),
+    (
+        "ironvcs_reset",
+        "reset",
+        "Reset current HEAD to a specified state",
+    ),
+    ("ironvcs_stash", "stash", "Stash changes temporarily"),
+    ("ironvcs_tag", "tag", "Create, list, delete, or verify tags"),
+    // Remote
+    (
+        "ironvcs_push",
+        "push",
+        "Push commits to a remote repository",
+    ),
+    (
+        "ironvcs_pull",
+        "pull",
+        "Fetch from and integrate with a remote repository",
+    ),
+    (
+        "ironvcs_fetch",
+        "fetch",
+        "Download objects and refs from a remote repository",
+    ),
+    (
+        "ironvcs_clone",
+        "clone",
+        "Clone a repository into a new directory",
+    ),
+    // Search & agent
+    (
+        "ironvcs_search",
+        "search",
+        "Search file contents, commit messages, or metadata",
+    ),
+    (
+        "ironvcs_verify",
+        "verify",
+        "Run full repository integrity check",
+    ),
+    (
+        "ironvcs_gc",
+        "gc",
+        "Garbage collection — pack loose objects into pack files",
+    ),
+    // Init & config
+    ("ironvcs_init", "init", "Initialize a new Lit repository"),
+    (
+        "ironvcs_config",
+        "config",
+        "Show or modify configuration settings",
+    ),
+    // Discovery
+    (
+        "ironvcs_ontology",
+        "ontology",
+        "Output the complete IronVCS ontology for agent discovery",
+    ),
+    (
+        "ironvcs_undo",
+        "undo",
+        "List, undo or redo a recorded operation. `command` is list, revert or redo",
+    ),
+    (
+        "ironvcs_schema",
+        "schema",
+        "Generate JSON Schema from the ontology",
+    ),
+];
+
 fn get_mcp_tools() -> Vec<McpTool> {
     // MCP tool name → ontology command ID
-    let tool_commands: &[(&str, &str, &str)] = &[
-        // Core read
-        (
-            "ironvcs_status",
-            "status",
-            "Show repository status: current branch, staged/modified/untracked files",
-        ),
-        (
-            "ironvcs_diff",
-            "diff",
-            "Show changes between working tree, index, and commits",
-        ),
-        ("ironvcs_log", "log", "Show commit history"),
-        (
-            "ironvcs_show",
-            "show",
-            "Show contents of a commit, tree, or blob object",
-        ),
-        (
-            "ironvcs_blame",
-            "blame",
-            "Show what revision and author last modified each line of a file",
-        ),
-        (
-            "ironvcs_reflog",
-            "reflog",
-            "Show reference log history (HEAD updates, branch moves)",
-        ),
-        // Core write
-        ("ironvcs_add", "add", "Stage files for the next commit"),
-        (
-            "ironvcs_commit",
-            "commit",
-            "Record staged changes as a new commit",
-        ),
-        (
-            "ironvcs_snapshot",
-            "snapshot",
-            "Atomic add-all + commit in one step (preferred for agents)",
-        ),
-        // Branching
-        (
-            "ironvcs_branch",
-            "branch",
-            "List, create, or delete branches",
-        ),
-        (
-            "ironvcs_checkout",
-            "checkout",
-            "Switch branches or restore working tree files",
-        ),
-        (
-            "ironvcs_merge",
-            "merge",
-            "Merge a branch into the current branch",
-        ),
-        (
-            "ironvcs_resolve",
-            "resolve",
-            "Resolve merge conflicts using a specified strategy",
-        ),
-        (
-            "ironvcs_rebase",
-            "rebase",
-            "Rebase current branch onto another base",
-        ),
-        (
-            "ironvcs_cherry_pick",
-            "cherry-pick",
-            "Apply a commit from another branch",
-        ),
-        (
-            "ironvcs_revert",
-            "revert",
-            "Revert a commit by creating a new inverse commit",
-        ),
-        (
-            "ironvcs_reset",
-            "reset",
-            "Reset current HEAD to a specified state",
-        ),
-        ("ironvcs_stash", "stash", "Stash changes temporarily"),
-        ("ironvcs_tag", "tag", "Create, list, delete, or verify tags"),
-        // Remote
-        (
-            "ironvcs_push",
-            "push",
-            "Push commits to a remote repository",
-        ),
-        (
-            "ironvcs_pull",
-            "pull",
-            "Fetch from and integrate with a remote repository",
-        ),
-        (
-            "ironvcs_fetch",
-            "fetch",
-            "Download objects and refs from a remote repository",
-        ),
-        (
-            "ironvcs_clone",
-            "clone",
-            "Clone a repository into a new directory",
-        ),
-        // Search & agent
-        (
-            "ironvcs_search",
-            "search",
-            "Search file contents, commit messages, or metadata",
-        ),
-        (
-            "ironvcs_verify",
-            "verify",
-            "Run full repository integrity check",
-        ),
-        (
-            "ironvcs_gc",
-            "gc",
-            "Garbage collection — pack loose objects into pack files",
-        ),
-        // Init & config
-        ("ironvcs_init", "init", "Initialize a new Lit repository"),
-        (
-            "ironvcs_config",
-            "config",
-            "Show or modify configuration settings",
-        ),
-        // Discovery
-        (
-            "ironvcs_ontology",
-            "ontology",
-            "Output the complete Lit ontology for agent discovery",
-        ),
-        (
-            "ironvcs_schema",
-            "schema",
-            "Generate JSON Schema from the ontology",
-        ),
-    ];
+    let tool_commands = TOOL_COMMANDS;
 
     let ont = ontology::get_ontology();
 
@@ -661,6 +705,117 @@ fn get_mcp_tools() -> Vec<McpTool> {
         .collect()
 }
 
+/// Describe a JSON value by type, for an error message an agent can act on.
+fn json_type(value: &serde_json::Value) -> &'static str {
+    match value {
+        serde_json::Value::Null => "null",
+        serde_json::Value::Bool(_) => "a boolean",
+        serde_json::Value::Number(_) => "a number",
+        serde_json::Value::String(_) => "a string",
+        serde_json::Value::Array(_) => "an array",
+        serde_json::Value::Object(_) => "an object",
+    }
+}
+
+fn wrong_type(
+    tool: &str,
+    name: &str,
+    expected: &str,
+    got: &serde_json::Value,
+) -> crate::errors::LitError {
+    format!(
+        "{}: `{}` must be {}, but {} was sent. A wrongly typed argument is refused rather \
+         than ignored, because ignoring it would run a different operation than the one \
+         asked for and report success.",
+        tool,
+        name,
+        expected,
+        json_type(got)
+    )
+    .into()
+}
+
+/// Read a boolean flag strictly. Absent or null means false.
+///
+/// Every flag in this dispatch used `as_bool().unwrap_or(false)`, so a JSON
+/// string `"true"` -- which several MCP clients produce, since they stringify
+/// everything -- became `false` and the tool ran a different operation and
+/// reported success. Driving the server confirmed three of these concretely:
+///
+/// * `ironvcs_tag` with `{"name":"v1","sign":"true","annotate":"true"}`
+///   returned `{"action":"create","annotated":false}` and a hash. The tag was
+///   lightweight and unsigned, and `tag --verify v1` then failed. An agent
+///   that asked for a signature was told it succeeded and got none.
+/// * `ironvcs_reset` with `{"target":"HEAD~1","hard":"true"}` performed a
+///   mixed reset and left the working tree dirty, while reporting success.
+/// * `ironvcs_rebase` with `{"base":"side","abort":"true"}` ignored the abort
+///   and ran a rebase onto `side`.
+///
+/// Silently doing less than asked is not the safe direction when the caller
+/// is a program that will act on the claim of success.
+fn flag(args: &serde_json::Value, tool: &str, name: &str) -> Result<bool, crate::errors::LitError> {
+    match args.get(name) {
+        None | Some(serde_json::Value::Null) => Ok(false),
+        Some(serde_json::Value::Bool(b)) => Ok(*b),
+        Some(other) => Err(wrong_type(
+            tool,
+            name,
+            "a boolean, `true` or `false` without quotes",
+            other,
+        )),
+    }
+}
+
+/// Read an optional string strictly. Absent or null means absent.
+fn text<'a>(
+    args: &'a serde_json::Value,
+    tool: &str,
+    name: &str,
+) -> Result<Option<&'a str>, crate::errors::LitError> {
+    match args.get(name) {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(value)) => Ok(Some(value)),
+        Some(other) => Err(wrong_type(tool, name, "a string", other)),
+    }
+}
+
+/// Read a required string, distinguishing absent from wrongly typed.
+///
+/// These all used `.ok_or("...")`, which gave a missing argument and a
+/// wrongly typed one the same message, so an agent that sent a number could
+/// not tell it had sent the argument at all.
+fn required_text<'a>(
+    args: &'a serde_json::Value,
+    tool: &str,
+    name: &str,
+) -> Result<&'a str, crate::errors::LitError> {
+    match text(args, tool, name)? {
+        Some(value) => Ok(value),
+        None => Err(format!(
+            "{}: `{}` is required and was not sent. `tools/list` reports which arguments \
+             each tool requires.",
+            tool, name
+        )
+        .into()),
+    }
+}
+
+/// Read a bounded count strictly, falling back only when absent.
+fn count(
+    args: &serde_json::Value,
+    tool: &str,
+    name: &str,
+    default: usize,
+) -> Result<usize, crate::errors::LitError> {
+    match args.get(name) {
+        None | Some(serde_json::Value::Null) => Ok(default),
+        Some(value) => match value.as_u64() {
+            Some(n) => Ok(n as usize),
+            None => Err(wrong_type(tool, name, "a non-negative whole number", value)),
+        },
+    }
+}
+
 fn call_tool(
     name: &str,
     args: &serde_json::Value,
@@ -676,35 +831,38 @@ fn call_tool(
         None => std::borrow::Cow::Borrowed(name),
     };
 
+    // The name the agent actually sent, for error messages. A distinct
+    // binding because two arms shadow `name` with their own `name` argument.
+    let tool: &str = name.as_ref();
+
     match name.as_ref() {
         "ironvcs_status" => {
             let resp = commands::status::execute()?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_diff" => {
-            let staged = args
-                .get("staged")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            let stat = args.get("stat").and_then(|v| v.as_bool()).unwrap_or(false);
-            let resp = commands::diff::execute(staged, stat, false, None, None)?;
+            let staged = flag(args, tool, "staged")?;
+            let stat = flag(args, tool, "stat")?;
+            // `ref1` and `ref2` are advertised in the ontology and were
+            // passed as `None`, so `{"ref1":"main","ref2":"side"}` returned
+            // the working-tree diff and reported success. A command that
+            // answers a different question than the one asked, and says it
+            // answered, is worse than one that refuses.
+            let ref1 = text(args, tool, "ref1")?.map(str::to_string);
+            let ref2 = text(args, tool, "ref2")?.map(str::to_string);
+            let word_diff = flag(args, tool, "word_diff")?;
+            let resp = commands::diff::execute(staged, stat, word_diff, ref1, ref2)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_log" => {
-            let count = args.get("count").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
-            let resp = commands::log::execute(count, false)?;
+            let count = count(args, tool, "count", 10)?;
+            let oneline = flag(args, tool, "oneline")?;
+            let resp = commands::log::execute(count, oneline)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_commit" => {
-            let message = args
-                .get("message")
-                .and_then(|v| v.as_str())
-                .ok_or("Missing 'message'")?
-                .to_string();
-            let author = args
-                .get("author")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
+            let message = required_text(args, tool, "message")?.to_string();
+            let author = text(args, tool, "author")?.map(str::to_string);
             let resp = commands::commit::execute(message, author)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
@@ -720,85 +878,47 @@ fn call_tool(
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_branch" => {
-            let name = args
-                .get("name")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-            let delete = args
-                .get("delete")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
+            let name = text(args, tool, "name")?.map(str::to_string);
+            let delete = flag(args, tool, "delete")?;
             let list = name.is_none() && !delete;
             let resp = commands::branch::execute(name, delete, list)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_checkout" => {
-            let target = args
-                .get("target")
-                .and_then(|v| v.as_str())
-                .ok_or("Missing 'target'")?
-                .to_string();
-            let create = args
-                .get("create")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
+            let target = required_text(args, tool, "target")?.to_string();
+            // The ontology advertises `b`, after git's `-b`; the handler read
+            // only `create`, which the ontology does not list. So the
+            // advertised flag did nothing -- `{"target":"new","b":true}` came
+            // back "That name is not a local branch" -- while the flag that
+            // worked was one no conforming caller would ever send. Same seam
+            // as the stash selector, caught before it could write.
+            let create = flag(args, tool, "b")? || flag(args, tool, "create")?;
             let resp = commands::checkout::execute(target, create)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_merge" => {
-            let branch = args
-                .get("branch")
-                .and_then(|v| v.as_str())
-                .ok_or("Missing 'branch'")?
-                .to_string();
-            let strategy = args
-                .get("strategy")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
+            let branch = required_text(args, tool, "branch")?.to_string();
+            let strategy = text(args, tool, "strategy")?.map(str::to_string);
             let resp = commands::merge::execute(branch, strategy)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_search" => {
-            let query = args
-                .get("query")
-                .and_then(|v| v.as_str())
-                .ok_or("Missing 'query'")?
-                .to_string();
-            let messages = args
-                .get("messages")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            let metadata = args
-                .get("metadata")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-            let max = args
-                .get("max_results")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(100) as usize;
+            let query = required_text(args, tool, "query")?.to_string();
+            let messages = flag(args, tool, "messages")?;
+            let metadata = text(args, tool, "metadata")?.map(str::to_string);
+            let max = count(args, tool, "max_results", 100)?;
             let resp = commands::search::execute(query, messages, metadata, max)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_snapshot" => {
-            let message = args
-                .get("message")
-                .and_then(|v| v.as_str())
-                .ok_or("Missing 'message'")?
-                .to_string();
-            let author = args
-                .get("author")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
+            let message = required_text(args, tool, "message")?.to_string();
+            let author = text(args, tool, "author")?.map(str::to_string);
             let metadata = args.get("metadata").cloned();
             let resp = commands::snapshot::execute(message, author, metadata)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_show" => {
-            let object = args
-                .get("object")
-                .and_then(|v| v.as_str())
-                .ok_or("Missing 'object'")?
-                .to_string();
+            let object = required_text(args, tool, "object")?.to_string();
             let resp = commands::show::execute(object)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
@@ -807,116 +927,62 @@ fn call_tool(
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_init" => {
-            let bare = args.get("bare").and_then(|v| v.as_bool()).unwrap_or(false);
-            let path = args
-                .get("path")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
+            let bare = flag(args, tool, "bare")?;
+            let path = text(args, tool, "path")?.map(str::to_string);
             let resp = commands::init::execute(bare, path)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_tag" => {
-            let name = args
-                .get("name")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-            let message = args
-                .get("message")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-            let annotate = args
-                .get("annotate")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            let delete = args
-                .get("delete")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            let sign = args.get("sign").and_then(|v| v.as_bool()).unwrap_or(false);
-            let verify = args
-                .get("verify")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            let list = args.get("list").and_then(|v| v.as_bool()).unwrap_or(false);
-            let commit = args
-                .get("commit")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
+            let name = text(args, tool, "name")?.map(str::to_string);
+            let message = text(args, tool, "message")?.map(str::to_string);
+            let annotate = flag(args, tool, "annotate")?;
+            let delete = flag(args, tool, "delete")?;
+            let sign = flag(args, tool, "sign")?;
+            let verify = flag(args, tool, "verify")?;
+            let list = flag(args, tool, "list")?;
+            let commit = text(args, tool, "commit")?.map(str::to_string);
             let resp = commands::tag::execute(
                 name, message, annotate, delete, sign, verify, list, commit,
             )?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_push" => {
-            let remote = args
-                .get("remote")
-                .and_then(|v| v.as_str())
-                .ok_or("Missing 'remote'")?
-                .to_string();
-            let branch = args
-                .get("branch")
-                .and_then(|v| v.as_str())
-                .ok_or("Missing 'branch'")?
-                .to_string();
-            let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+            let remote = required_text(args, tool, "remote")?.to_string();
+            let branch = required_text(args, tool, "branch")?.to_string();
+            let force = flag(args, tool, "force")?;
             let resp = commands::push::execute(remote, branch, force)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_pull" => {
-            let remote = args
-                .get("remote")
-                .and_then(|v| v.as_str())
-                .ok_or("Missing 'remote'")?
-                .to_string();
-            let branch = args
-                .get("branch")
-                .and_then(|v| v.as_str())
-                .ok_or("Missing 'branch'")?
-                .to_string();
+            let remote = required_text(args, tool, "remote")?.to_string();
+            let branch = required_text(args, tool, "branch")?.to_string();
             let resp = commands::pull::execute(remote, branch)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_fetch" => {
-            let remote = args
-                .get("remote")
-                .and_then(|v| v.as_str())
-                .ok_or("Missing 'remote'")?
-                .to_string();
-            let branch = args
-                .get("branch")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
+            let remote = required_text(args, tool, "remote")?.to_string();
+            let branch = text(args, tool, "branch")?.map(str::to_string);
             let resp = commands::fetch::execute(remote, branch)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_clone" => {
-            let url = args
-                .get("url")
-                .and_then(|v| v.as_str())
-                .ok_or("Missing 'url'")?
-                .to_string();
-            let directory = args
-                .get("directory")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
+            let url = required_text(args, tool, "url")?.to_string();
+            let directory = text(args, tool, "directory")?.map(str::to_string);
             let resp = commands::clone::execute(url, directory)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_stash" => {
-            let message = args
-                .get("message")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-            let action = subcommand(args, "ironvcs_stash", &STASH_SUBCOMMANDS)?;
+            let message = text(args, tool, "message")?.map(str::to_string);
+            let action = subcommand(args, tool, &STASH_SUBCOMMANDS)?;
             let stash_cmd = match action {
                 "push" => Some(crate::StashCommands::Push { message }),
                 "pop" => Some(crate::StashCommands::Pop),
                 "list" => Some(crate::StashCommands::List),
                 "apply" => Some(crate::StashCommands::Apply {
-                    index: optional_index(args, "ironvcs_stash")?,
+                    index: optional_index(args, tool)?,
                 }),
                 "drop" => Some(crate::StashCommands::Drop {
-                    index: optional_index(args, "ironvcs_stash")?,
+                    index: optional_index(args, tool)?,
                 }),
                 // `subcommand` has already rejected anything else. Falling
                 // through to a write here is what made the old default
@@ -927,31 +993,19 @@ fn call_tool(
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_reset" => {
-            let target = args
-                .get("target")
-                .and_then(|v| v.as_str())
-                .ok_or("Missing 'target'")?
-                .to_string();
-            let soft = args.get("soft").and_then(|v| v.as_bool()).unwrap_or(false);
-            let hard = args.get("hard").and_then(|v| v.as_bool()).unwrap_or(false);
+            let target = required_text(args, tool, "target")?.to_string();
+            let soft = flag(args, tool, "soft")?;
+            let hard = flag(args, tool, "hard")?;
             let resp = commands::reset::execute(target, soft, hard)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_revert" => {
-            let target = args
-                .get("target")
-                .and_then(|v| v.as_str())
-                .ok_or("Missing 'target'")?
-                .to_string();
+            let target = required_text(args, tool, "target")?.to_string();
             let resp = commands::revert::execute(target)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_cherry_pick" => {
-            let target = args
-                .get("target")
-                .and_then(|v| v.as_str())
-                .ok_or("Missing 'target'")?
-                .to_string();
+            let target = required_text(args, tool, "target")?.to_string();
             let resp = commands::cherry_pick::execute(target)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
@@ -962,58 +1016,30 @@ fn call_tool(
             // of a stuck rebase without naming a base it had lost track of.
             // `execute` refuses with an actionable message if a form that does
             // need one is called without it.
-            let base = args
-                .get("base")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-            let interactive = args
-                .get("interactive")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            let onto = args
-                .get("onto")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-            let abort = args.get("abort").and_then(|v| v.as_bool()).unwrap_or(false);
-            let cont = args
-                .get("continue")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
+            let base = text(args, tool, "base")?.map(str::to_string);
+            let interactive = flag(args, tool, "interactive")?;
+            let onto = text(args, tool, "onto")?.map(str::to_string);
+            let abort = flag(args, tool, "abort")?;
+            let cont = flag(args, tool, "continue")?;
             let resp = commands::rebase::execute(base, interactive, onto, abort, cont)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_blame" => {
-            let file = args
-                .get("file")
-                .and_then(|v| v.as_str())
-                .ok_or("Missing 'file'")?
-                .to_string();
+            let file = required_text(args, tool, "file")?.to_string();
             let resp = commands::blame::execute(file)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_reflog" => {
-            let ref_name = args
-                .get("ref_name")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-            let count = args.get("count").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
+            let ref_name = text(args, tool, "ref_name")?.map(str::to_string);
+            let count = count(args, tool, "count", 20)?;
             let resp = commands::reflog::execute(ref_name, count)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_resolve" => {
-            let file = args
-                .get("file")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-            let strategy = args
-                .get("strategy")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-            let all = args.get("all").and_then(|v| v.as_bool()).unwrap_or(false);
-            let finish = args
-                .get("finish")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
+            let file = text(args, tool, "file")?.map(str::to_string);
+            let strategy = text(args, tool, "strategy")?.map(str::to_string);
+            let all = flag(args, tool, "all")?;
+            let finish = flag(args, tool, "finish")?;
             let resp = commands::resolve::execute(file, strategy, all, finish)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
@@ -1022,27 +1048,15 @@ fn call_tool(
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_config" => {
-            let action = subcommand(args, "ironvcs_config", &CONFIG_SUBCOMMANDS)?;
+            let action = subcommand(args, tool, &CONFIG_SUBCOMMANDS)?;
             let config_cmd = match action {
                 "get" => {
-                    let key = args
-                        .get("key")
-                        .and_then(|v| v.as_str())
-                        .ok_or("Missing 'key'")?
-                        .to_string();
+                    let key = required_text(args, tool, "key")?.to_string();
                     Some(crate::ConfigCommands::Get { key })
                 }
                 "set" => {
-                    let key = args
-                        .get("key")
-                        .and_then(|v| v.as_str())
-                        .ok_or("Missing 'key'")?
-                        .to_string();
-                    let value = args
-                        .get("value")
-                        .and_then(|v| v.as_str())
-                        .ok_or("Missing 'value'")?
-                        .to_string();
+                    let key = required_text(args, tool, "key")?.to_string();
+                    let value = required_text(args, tool, "value")?.to_string();
                     Some(crate::ConfigCommands::Set { key, value })
                 }
                 "show" => Some(crate::ConfigCommands::Show),
@@ -1054,6 +1068,19 @@ fn call_tool(
         "ironvcs_ontology" => {
             let ont = crate::ontology::get_ontology();
             serde_json::to_value(&ont).map_err(|e| e.to_string().into())
+        }
+        "ironvcs_undo" => {
+            let action = subcommand(args, tool, &UNDO_SUBCOMMANDS)?;
+            let resp = match action {
+                "list" => commands::undo::execute_list(count(args, tool, "count", 20)?)?,
+                "revert" => commands::undo::execute_undo(optional_id(args, tool)?)?,
+                "redo" => commands::undo::execute_redo(optional_id(args, tool)?)?,
+                // `subcommand` refuses anything else, so there is no default
+                // that acts. A default that acts is what made the stash
+                // selector destructive.
+                other => unreachable!("subcommand accepted {other}"),
+            };
+            serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_schema" => {
             let command = args.get("command").and_then(|v| v.as_str());
@@ -1104,5 +1131,174 @@ fn read_resource(uri: &str) -> Result<String, crate::errors::LitError> {
             serde_json::to_string_pretty(&schema).map_err(|e| e.to_string().into())
         }
         _ => Err(format!("Unknown resource: {}", uri).into()),
+    }
+}
+
+#[cfg(test)]
+mod strict_argument_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The defect these replace: every flag was `as_bool().unwrap_or(false)`,
+    /// so a JSON string `"true"` became `false` and the tool ran a different
+    /// operation and reported success. Confirmed against the running server
+    /// before the fix: `ironvcs_tag` with `{"sign":"true"}` returned ok and a
+    /// hash for an unsigned, lightweight tag, and `tag --verify` then failed.
+    #[test]
+    fn a_flag_refuses_a_string_that_looks_like_a_boolean() {
+        let args = json!({"sign": "true"});
+        let err = flag(&args, "ironvcs_tag", "sign").expect_err("\"true\" was accepted");
+        let text = format!("{:?}", err);
+        assert!(text.contains("sign"), "{text}");
+        assert!(
+            !flag(&json!({}), "ironvcs_tag", "sign").unwrap(),
+            "an absent flag must still mean false"
+        );
+        assert!(flag(&json!({"sign": true}), "ironvcs_tag", "sign").unwrap());
+        assert!(!flag(&json!({"sign": false}), "ironvcs_tag", "sign").unwrap());
+        assert!(
+            !flag(&json!({"sign": null}), "ironvcs_tag", "sign").unwrap(),
+            "null is absent, not an error"
+        );
+    }
+
+    #[test]
+    fn a_count_refuses_a_string_and_a_negative_number() {
+        for bad in [json!("5"), json!(-1), json!(1.5), json!(true)] {
+            let args = json!({"count": bad});
+            assert!(
+                count(&args, "ironvcs_log", "count", 10).is_err(),
+                "{bad} was accepted as a count"
+            );
+        }
+        assert_eq!(count(&json!({}), "ironvcs_log", "count", 10).unwrap(), 10);
+        assert_eq!(
+            count(&json!({"count": 3}), "ironvcs_log", "count", 10).unwrap(),
+            3
+        );
+    }
+
+    #[test]
+    fn text_refuses_a_non_string_rather_than_dropping_it() {
+        assert!(text(&json!({"author": 7}), "ironvcs_commit", "author").is_err());
+        assert_eq!(text(&json!({}), "ironvcs_commit", "author").unwrap(), None);
+        assert_eq!(
+            text(&json!({"author": "a"}), "ironvcs_commit", "author").unwrap(),
+            Some("a")
+        );
+    }
+
+    /// A missing argument and a wrongly typed one used to share one message,
+    /// so an agent that sent a number could not tell it had sent the
+    /// argument at all.
+    #[test]
+    fn required_text_distinguishes_absent_from_wrongly_typed() {
+        let absent = required_text(&json!({}), "ironvcs_commit", "message")
+            .expect_err("absent was accepted");
+        let wrong = required_text(&json!({"message": 1}), "ironvcs_commit", "message")
+            .expect_err("a number was accepted");
+        assert_ne!(
+            format!("{absent:?}"),
+            format!("{wrong:?}"),
+            "an absent argument and a wrongly typed one still read the same"
+        );
+    }
+
+    /// Every refusal above must reach the caller with advice attached. The
+    /// sanitizing layer reduces messages to a fixed phrase per code, so an
+    /// arm in `suggestions()` is the only thing that carries detail out --
+    /// without one these became `{"message":"Operation failed"}`, which is
+    /// how the air-gap gate came to be unverifiable from outside the binary.
+    #[test]
+    fn a_refusal_reaches_the_caller_with_advice() {
+        let errs = [
+            flag(&json!({"hard": "true"}), "ironvcs_reset", "hard").unwrap_err(),
+            count(&json!({"count": "5"}), "ironvcs_log", "count", 10).unwrap_err(),
+            text(&json!({"author": 7}), "ironvcs_commit", "author").unwrap_err(),
+            required_text(&json!({}), "ironvcs_commit", "message").unwrap_err(),
+        ];
+        for err in errs {
+            assert!(
+                !err.suggestions().is_empty(),
+                "this refusal reaches an agent as only \"Operation failed\": {err:?}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod published_schema_tests {
+    use super::*;
+
+    fn ontology_command(id: &str) -> Option<crate::ontology::CommandDef> {
+        crate::ontology::get_ontology()
+            .commands
+            .into_iter()
+            .find(|c| c.id == id)
+    }
+
+    /// `schema` was published as a tool while mapping to an ontology command
+    /// that did not exist, so the generator fell back to an empty properties
+    /// object. The handler reads `command`; no conforming caller would ever
+    /// send it, which made that branch unreachable from the advertised schema.
+    #[test]
+    fn every_published_tool_maps_to_a_real_ontology_command() {
+        let missing: Vec<&str> = TOOL_COMMANDS
+            .iter()
+            .filter(|(_, cmd_id, _)| ontology_command(cmd_id).is_none())
+            .map(|(tool, _, _)| *tool)
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "these tools map to no ontology command, so they publish an empty schema and \
+             every argument they read is unreachable from it: {missing:?}"
+        );
+    }
+
+    /// A tool that requires a subcommand selector has to advertise it. The
+    /// first version of `ironvcs_undo` mapped to `undo list`, whose only
+    /// parameter is `count`, so `tools/list` showed `count` and not the
+    /// `command` the handler demands -- an agent reading the schema would
+    /// send `{}` and be refused.
+    #[test]
+    fn a_tool_with_a_subcommand_selector_advertises_it_as_required() {
+        for (tool, accepted) in [
+            ("ironvcs_stash", STASH_SUBCOMMANDS.as_slice()),
+            ("ironvcs_config", CONFIG_SUBCOMMANDS.as_slice()),
+            ("ironvcs_undo", UNDO_SUBCOMMANDS.as_slice()),
+        ] {
+            let (_, cmd_id, _) = TOOL_COMMANDS
+                .iter()
+                .find(|(name, _, _)| *name == tool)
+                .unwrap_or_else(|| panic!("{tool} is not published at all"));
+            let def = ontology_command(cmd_id)
+                .unwrap_or_else(|| panic!("{tool} maps to the missing command {cmd_id}"));
+
+            let selector = def
+                .parameters
+                .iter()
+                .find(|p| p.name == "command")
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{tool} needs a `command` argument, and the schema generated for it \
+                         from `{cmd_id}` advertises none of it: {:?}",
+                        def.parameters.iter().map(|p| &p.name).collect::<Vec<_>>()
+                    )
+                });
+            assert!(
+                selector.required,
+                "{tool} refuses a call with no `command`, but its schema says `command` is \
+                 optional"
+            );
+            for value in accepted {
+                assert!(
+                    selector.description.contains(*value),
+                    "the advertised description of {tool}'s `command` does not mention the \
+                     accepted value `{value}`, so the handler and the schema have drifted: \
+                     {:?}",
+                    selector.description
+                );
+            }
+        }
     }
 }

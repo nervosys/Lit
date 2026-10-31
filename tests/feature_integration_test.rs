@@ -453,7 +453,9 @@ mod schema_tests {
             "https://json-schema.org/draft/2020-12/schema"
         );
         assert_eq!(schema["$id"], "https://ironvcs.nervosys.ai/schema/v1");
-        assert_eq!(schema["title"], "Lit VCS Schema");
+        // The rename this release is about: the published schema title was
+        // still "Lit VCS Schema", and this test was pinning it there.
+        assert_eq!(schema["title"], "IronVCS Schema");
         assert!(schema["$defs"].is_object(), "$defs must be an object");
         assert!(schema["commands"].is_object(), "commands must be an object");
     }

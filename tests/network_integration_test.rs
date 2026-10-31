@@ -1,4 +1,4 @@
-/// Network integration tests for Lit VCS
+/// Network integration tests for IronVCS
 ///
 /// Tests push/pull transport validation, remote configuration, airgap rules,
 /// and file-based transport operations using local file paths as remotes.

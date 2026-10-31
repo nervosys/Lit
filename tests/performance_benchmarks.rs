@@ -1,4 +1,4 @@
-/// Performance benchmarks for Lit VCS
+/// Performance benchmarks for IronVCS
 ///
 /// These benchmarks test performance with large objects, many commits, and index stress.
 /// Run with: cargo test --test performance_benchmarks --release -- --nocapture --test-threads=1

@@ -2,8 +2,8 @@ use crate::core::{find_repo_root, get_current_branch, read_head, Object, ObjectH
 use crate::response::{CommitEntry, LogResponse};
 use crate::storage::ObjectStore;
 
-pub fn execute(count: usize, _oneline: bool) -> Result<LogResponse, crate::errors::LitError> {
-    execute_at(find_repo_root()?, count, _oneline)
+pub fn execute(count: usize, oneline: bool) -> Result<LogResponse, crate::errors::LitError> {
+    execute_at(find_repo_root()?, count, oneline)
 }
 
 /// Like [`execute`], but against an explicit repository root instead of
@@ -14,7 +14,7 @@ pub fn execute(count: usize, _oneline: bool) -> Result<LogResponse, crate::error
 pub fn execute_at(
     repo_root: std::path::PathBuf,
     count: usize,
-    _oneline: bool,
+    oneline: bool,
 ) -> Result<LogResponse, crate::errors::LitError> {
     let store = ObjectStore::new(&repo_root);
 
@@ -25,6 +25,7 @@ pub fn execute_at(
             return Ok(LogResponse {
                 branch: get_current_branch(&repo_root).ok(),
                 commits: vec![],
+                oneline,
             });
         }
     };
@@ -62,5 +63,6 @@ pub fn execute_at(
     Ok(LogResponse {
         branch: current_branch,
         commits,
+        oneline,
     })
 }

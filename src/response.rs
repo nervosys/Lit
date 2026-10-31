@@ -259,6 +259,15 @@ pub struct CommitEntry {
 pub struct LogResponse {
     pub branch: Option<String>,
     pub commits: Vec<CommitEntry>,
+    /// Whether the caller asked for one line per commit.
+    ///
+    /// `--oneline` was accepted by the CLI, passed through the MCP handler and
+    /// then discarded inside `execute` as `_oneline`, so the flag changed
+    /// nothing and the command reported success. The JSON form is unaffected
+    /// -- it always carries the whole entry -- so this selects only the human
+    /// format, which is what the flag was always about.
+    #[serde(default)]
+    pub oneline: bool,
 }
 
 impl CommandResponse for LogResponse {
@@ -268,6 +277,17 @@ impl CommandResponse for LogResponse {
     fn human_readable(&self) -> String {
         if self.commits.is_empty() {
             return "No commits yet\n".to_string();
+        }
+        if self.oneline {
+            let mut out = String::new();
+            for entry in &self.commits {
+                out.push_str(&format!(
+                    "{} {}\n",
+                    entry.short_hash,
+                    entry.message.lines().next().unwrap_or("")
+                ));
+            }
+            return out;
         }
         let mut out = String::new();
         for entry in &self.commits {

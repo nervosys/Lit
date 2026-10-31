@@ -1,4 +1,4 @@
-/// Concurrency tests for Lit VCS
+/// Concurrency tests for IronVCS
 ///
 /// These tests exercise concurrent access to the index, object store,
 /// and reference system to ensure there are no data races or corruption.

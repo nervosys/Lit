@@ -6,7 +6,7 @@ file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [3.0.0] - 2026-10-30
+## [3.0.0] - 2026-10-31
 
 > **Lit is now IronVCS, and `lit` still works.** The project, the crate, the
 > primary command, the metadata directory, the URL scheme, the DID method and
@@ -24,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > are ready. Upgrading the binary migrates nothing.
 
 ### Added
+
+- `log --oneline` and `branch --all` now do what they say; both were previously
+  accepted and discarded (see Fixed).
+- `schema` has an ontology entry, so it is discoverable and its MCP tool
+  advertises its `command` argument rather than an empty schema.
+- `ironvcs_undo` MCP tool, exposing `undo list`, `undo revert` and `undo redo`.
 
 - **`undo` works.** It had existed for a long time and done nothing:
   `record_operation` had no caller, so `undo list` was empty in every
@@ -154,6 +160,102 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `~/.litconfig.toml` still read; the new name wins if both exist.
 
 ### Fixed
+
+- **`ironvcs_diff` answered a different question than the one asked.** The
+  ontology advertises `ref1` and `ref2`; the handler passed `None` for both, so
+  `{"ref1":"main","ref2":"side"}` returned the working-tree diff and reported
+  success. An agent comparing two branches was given an unrelated answer and
+  told it was the right one -- worse than an error, because an error would have
+  been noticed. Both refs now reach the command, as does `word_diff`.
+
+- **`undo` had no MCP tool.** It is in the ontology, including the `undo list`
+  and `undo revert` entries added in this release, and the MCP server published
+  no tool for it. An agent reading the ontology learned the capability existed
+  and had no way to reach it -- and `undo` is specifically the command an agent
+  needs in order to recover from its own mistake. `ironvcs_undo` is now
+  published, with a `command` selector of list, revert or redo, no acting
+  default, and a strictly read `id`: `None` means "the most recent", so a wrong
+  type must not become `None`.
+
+  A refusal from any tool with a subcommand selector now carries advice. The
+  two existing arms named their tools explicitly, so a third selector would
+  have reached the agent as "Operation failed"; there is a fallback now, and a
+  missing arm is no longer silent.
+
+- **`undo list` advertised a default of 10 entries and used 20.**
+
+- **Every MCP argument of the wrong JSON type was silently replaced by a
+  default, and the tool reported success.** All 19 boolean flags used
+  `as_bool().unwrap_or(false)`, all 3 counts used `as_u64().unwrap_or(N)`, and
+  all 36 string arguments dropped a non-string value. A JSON string `"true"` --
+  which several MCP clients produce, since they stringify everything -- became
+  `false`, and the tool ran a different operation than the one asked for.
+
+  Confirmed by driving the stdio server:
+
+  - `ironvcs_tag` with `{"name":"v1","sign":"true","annotate":"true"}` returned
+    `{"action":"create","annotated":false}` and a hash. The tag was lightweight
+    and unsigned, and `tag --verify v1` then failed. An agent that asked for a
+    signature was told it had one.
+  - `ironvcs_reset` with `{"target":"HEAD~1","hard":"true"}` performed a mixed
+    reset, left the working tree dirty, and reported success.
+  - `ironvcs_rebase` with `{"base":"side","abort":"true"}` ignored the abort and
+    ran a rebase onto `side`.
+
+  All 58 reads now go through four strict accessors that refuse a wrongly typed
+  value and name both the argument and the type expected. Absent and `null`
+  still mean "not given". Doing silently less than asked is not the safe
+  direction when the caller is a program that will act on the claim of success.
+
+  The accessors take the tool name the agent actually sent, rather than a
+  literal repeated 58 times. The first version of this change did repeat the
+  literal, and got one of them wrong -- `ironvcs_checkout` reported its errors
+  as `ironvcs_branch` -- which is the argument for not having the option.
+
+- **`ironvcs_checkout` advertised a flag it did not read.** The ontology
+  advertises `b`, after git's `-b`; the handler read only `create`, which the
+  ontology does not list. So `{"target":"new","b":true}` came back "That name is
+  not a local branch", while the flag that worked was one no conforming caller
+  would send. Same seam as the stash selector, caught before it could write.
+  Both keys are now accepted.
+
+- **`branch --all` and `log --oneline` did nothing.** Both were accepted by the
+  CLI, passed through the MCP handler, and discarded inside `execute` as `_all`
+  and `_oneline`. `branch --all` returned the local list; `log --oneline`
+  returned the full format. Both reported success. They are now implemented:
+  `--all` appends `refs/remotes/*`, which `checkout` already searched, and
+  `--oneline` selects the short human format. The JSON form is unchanged, since
+  it always carried the whole entry.
+
+- **A swarm lease file could be shared by two different paths.** The name was
+  built by mapping every character outside `[A-Za-z0-9-_.]` to `_` and letting
+  `_` through, so it was not injective: `src/main.rs` and `src_main.rs` both
+  became `src_main.rs.json`. Three wrong answers followed, depending on who
+  asked -- a second agent refused a lease on a file nobody held and told it the
+  holder's id; one agent silently replacing its own earlier lease, with
+  `lease-list` showing only the later one; and `lease-release` on either name
+  deleting the other's lease and reporting success, because release matched on
+  the file name and the agent id and never checked the path it had been asked
+  about. The name now carries a hash of the path, release checks the stored
+  path, and acquire treats a lease whose stored path differs as not a lease on
+  this path at all.
+
+- **`schema` was a command no agent could discover.** It exists on the CLI and
+  is published as an MCP tool, but had no ontology entry -- so an agent reading
+  the ontology never learned it exists, and because the MCP schema is generated
+  from the ontology, the tool advertised an empty properties object. No
+  conforming caller would send `command`, which made the per-command branch the
+  handler implements unreachable. The same generator/consumer seam as the stash
+  selector, in the other direction: the consumer was right and the generator
+  had nothing.
+
+- **Stale product name and mangled text in the ontology.** Four agent-facing
+  command descriptions still said "Lit", as did the JSON Schema title and
+  description, and the JSON-LD namespace note carried a run of twenty literal
+  spaces mid-sentence from an earlier generated edit -- as did two of the
+  air-gap suggestions added in this release. The note now reads as prose, and
+  `lit://` in the `serve` description is given as `ironvcs://` with the old
+  spelling noted as still accepted.
 
 - **`ai` reported a model that was never called.** All three subcommands
   (`commit-message`, `branch-name`, `pr-description`) have a local fallback
@@ -661,6 +763,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   application and installed 2.x builds will not upgrade in place.
 
 ### Still outstanding
+
+- **The swarm lease is still advisory, and acquire is still a race.** The
+  lease file can no longer be taken by two different paths, release can no
+  longer delete the wrong one, and the capability description no longer claims
+  exclusive write access -- so the reported behaviour is now the actual
+  behaviour. What remains is the feature: no write path consults a lease, and
+  `lease-acquire` is a check-then-write that two agents can pass together
+  (FINDING-005). A correct version needs atomic create-exclusive or an OS lock,
+  and then the write paths have to ask. Until both exist, two agents can hold
+  what they each believe is an exclusive lease.
+
+- **Two MCP arguments are still advertised and not implemented.**
+  `ironvcs_commit` does not take `intent` and `ironvcs_init` does not take
+  `compat-layout`, though both exist on the CLI. These are gaps rather than
+  false claims -- the handler simply does not read them, and the ontology's
+  parameter list is what generates the schema, so an agent that sends either
+  now gets a refusal rather than silence. Worth closing, but nothing is
+  misreported in the meantime.
+
+- **`batch` accepts seven operations and documents none of them.** An agent
+  has to guess which operations a batch may contain. Nothing lies about it;
+  nothing describes it either.
+
+- **`clone` has no `--branch`, `--rev` or `--depth`.** A clone is always the
+  whole default branch, which makes a shallow or pinned checkout impossible.
 
 - **The `ic-kdf` pin is still 0.2.24**, carrying the PBKDF2 regression
   described in the 2.0.0 entry: 614 ms against 298 ms for the 600,000

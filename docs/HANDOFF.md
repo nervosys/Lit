@@ -386,6 +386,84 @@ a human driving the tool would have caught most of them in minutes. **The
 coverage gap is not in the test suite, it is that almost nothing in this
 project had been run.**
 
+### What an audit of the whole argument surface turned up
+
+The seam section above counted three instances. Auditing every MCP argument
+rather than the ones that had already misbehaved turned the count into
+something more like a property of the file: **58 of 58 argument reads accepted
+a wrongly typed value and substituted a default.** Not a few oversights -- the
+uniform house style.
+
+The reason this went unnoticed is worth stating. Each site read correctly in
+isolation: `as_bool().unwrap_or(false)` is idiomatic Rust and looks careful.
+The defect is not in any one read, it is in the *default*. Nineteen flags all
+defaulted to false, which means every one of them silently did less than asked
+and said it had succeeded. For a human at a terminal that is close to
+harmless, because the human looks at the result. For an agent it is the worst
+available behaviour, because the agent takes the success at its word and moves
+on. `ironvcs_tag` with `{"sign":"true"}` is the clean example: the response
+said ok and carried a hash, and the tag was unsigned.
+
+**Two process notes, both mine.**
+
+First, the fix originally repeated the tool name as a literal at all 58 call
+sites, and one of them was wrong -- `ironvcs_checkout` reporting its errors as
+`ironvcs_branch`. I had just finished writing, in this file, that two places
+holding the same fact will drift. Then I created 58 of them. The repair was to
+pass the name `call_tool` already receives, which also reports the name the
+agent actually sent rather than the canonical one. *If a fact is already in
+scope, do not write it down again.*
+
+Second, the two subagent audits that found these were useful and were not
+reliable as written. One asserted that `rebase` with `{"abort":"true"}` would
+rewrite history; driving it showed a real rebase that found nothing to do,
+because the test branches had not diverged -- the direction was right, the
+claim was not demonstrated. Another listed severities that inverted once I ran
+them: `reset hard` coercing to false is *less* destructive, and the harm is the
+false report, not the write. **Delegated audits are good at enumerating
+candidate sites and bad at saying what happens. Keep the enumeration, re-derive
+the consequence by running it.**
+
+### The fourth instance, which I wrote myself
+
+`ironvcs_undo` was added in this session because the ontology advertised `undo`
+and no MCP tool exposed it. The tool entry maps a tool name to an ontology
+command id, and I mapped it to `undo list`, whose only parameter is `count`.
+The published schema therefore advertised `count` and not the `command` the
+handler requires, so an agent reading `tools/list` would send `{}` and be
+refused.
+
+That is the stash defect exactly, committed in the same session as the fix for
+it, in a tool written specifically to close a gap of the same kind. I had just
+written two sections of this document about generated schemas drifting from
+their handlers. It is the strongest evidence available that **this is the
+default outcome of the design, not a lapse of attention** — attention is what I
+had the most of at that moment, and it was not enough.
+
+So the mapping is no longer only reviewed. `TOOL_COMMANDS` is lifted out of
+`get_mcp_tools` and two tests read it:
+
+* `every_published_tool_maps_to_a_real_ontology_command`, which fails on the
+  `schema` case: a tool published while mapping to no ontology entry, so the
+  generator fell back to an empty properties object and every argument the
+  handler read was unreachable from the advertised schema.
+* `a_tool_with_a_subcommand_selector_advertises_it_as_required`, which fails on
+  the `undo` case above, and additionally checks that the advertised
+  description of `command` names every value the handler accepts.
+
+Neither test is clever. Both would have caught a defect that careful reading
+did not, twice, in one sitting.
+
+**The remaining exposure, stated plainly.** These two tests cover the mapping
+and the selectors. They do not cover the general property — that every
+parameter a tool advertises is a key its handler reads, and vice versa —
+because the handler is a `match` arm and nothing can introspect it from a test.
+The four known instances of that general property were found by driving the
+server, and `ironvcs_commit`'s `intent` and `ironvcs_init`'s `compat-layout`
+remain advertised and unread. **Assume there are more, and that reading will
+not find them.** The cheap habit that does: for each tool, send exactly what
+`tools/list` advertises and check the response describes what was asked.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

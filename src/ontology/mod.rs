@@ -227,7 +227,7 @@ pub struct ErrorCategory {
     pub suggested_action: String,
 }
 
-/// Build and return the complete Lit ontology
+/// Build and return the complete IronVCS ontology
 pub fn get_ontology() -> LitOntology {
     LitOntology {
         context: OntologyContext {
@@ -250,7 +250,10 @@ pub fn get_ontology() -> LitOntology {
                     "https://lit-vcs.dev/ontology/vcs#",
                 ],
             ],
-            note: "IronVCS was formerly Lit. A term under the lit: namespace                    denotes the same resource as the identically-named term                    under ironvcs:; replace the namespace IRI and the local                    name is unchanged.",
+            note: "IronVCS was formerly Lit. A term under the lit: namespace \
+                   denotes the same resource as the identically-named term under \
+                   ironvcs:; replace the namespace IRI and the local name is \
+                   unchanged.",
         },
         type_name: "VersionControlSystem",
         name: "IronVCS",
@@ -650,7 +653,7 @@ fn build_types() -> Vec<TypeDef> {
 fn build_commands() -> Vec<CommandDef> {
     vec![
         // Core VCS
-        cmd("init", "Initialize Repository", "core", "Create a new Lit repository in the current or specified directory",
+        cmd("init", "Initialize Repository", "core", "Create a new IronVCS repository in the current or specified directory",
             vec![
                 param("bare", "boolean", "Create a bare repository (no working tree)", false, None),
                 param("path", "string", "Directory path (defaults to current directory)", false, None),
@@ -690,6 +693,7 @@ fn build_commands() -> Vec<CommandDef> {
                 param("stat", "boolean", "Show statistics only", false, Some("false")),
                 param("ref1", "string", "First reference", false, None),
                 param("ref2", "string", "Second reference", false, None),
+                param("word_diff", "boolean", "Highlight changed words within a line rather than whole lines", false, Some("false")),
             ],
             "DiffResponse", vec![], vec![],
             vec![ex("Working tree diff", "ironvcs diff", serde_json::json!({}))],
@@ -956,12 +960,28 @@ fn build_commands() -> Vec<CommandDef> {
             "ReflogResponse", vec![], vec![],
             vec![ex("Show reflog", "ironvcs reflog", serde_json::json!({}))],
             vec!["reset", "checkout"], vec![], true, true),
+        cmd("undo", "Undo, Redo or List Operations", "history",
+            "Move the current branch back to where a recorded operation left it, redo an \
+             operation already undone, or list what can be undone. Only `commit` and `reset` \
+             record an entry, and an undo never touches the working tree or the index.",
+            vec![
+                param("command", "string", "Subcommand: list, revert, redo", true, None),
+                param("count", "integer", "Number of entries to show (for list)", false, Some("20")),
+                param("id", "integer", "Operation id from `undo list` (for revert/redo; default: the most recent)", false, None),
+            ],
+            "OpLogResponse", vec!["May move the current branch ref"], vec!["Repository must be initialized"],
+            vec![
+                ex("List operations", "ironvcs undo list", serde_json::json!({"command": "list"})),
+                ex("Undo the last operation", "ironvcs undo revert", serde_json::json!({"command": "revert"})),
+                ex("Undo a specific operation", "ironvcs undo revert 3", serde_json::json!({"command": "revert", "id": 3})),
+            ],
+            vec!["log", "reflog"], vec![], true, true),
         cmd("undo list", "List Undoable Operations", "history",
             "List the operations that can be undone, newest first, each marked with the branch \
              it moved and whether it has already been undone. Only `commit` and `reset` record \
              an entry; a branch moved by `merge`, `rebase` or a direct ref write leaves none.",
             vec![
-                param("count", "integer", "Number of entries to show", false, Some("10")),
+                param("count", "integer", "Number of entries to show", false, Some("20")),
             ],
             "OpLogResponse", vec![], vec!["Repository must be initialized"],
             vec![ex("List operations", "ironvcs undo list", serde_json::json!({}))],
@@ -1027,7 +1047,7 @@ fn build_commands() -> Vec<CommandDef> {
             vec![ex("Rollback", "ironvcs tx rollback", serde_json::json!({}))],
             vec![], vec!["tx begin"], false, false),
         // Server / API
-        cmd("serve", "REST API Server", "server", "Start the Lit REST API server with optional bearer token authentication. Supports HTTP, stdio, and lit:// daemon modes",
+        cmd("serve", "REST API Server", "server", "Start the IronVCS REST API server with optional bearer token authentication. Supports HTTP, stdio, and ironvcs:// daemon modes (lit:// is still accepted)",
             vec![
                 param("port", "integer", "Port to listen on", false, Some("3000")),
                 param("token", "string", "Bearer token for authentication (or IRONVCS_API_TOKEN env)", false, None),
@@ -1094,14 +1114,14 @@ fn build_commands() -> Vec<CommandDef> {
             ],
             vec!["server serve"], vec![], false, false),
         // Git interop
-        cmd("import-git", "Import Git Repository", "interop", "Import a Git repository into Lit format, converting SHA-1 objects to SHA3-512+BLAKE3 composite hashes",
+        cmd("import-git", "Import Git Repository", "interop", "Import a Git repository into IronVCS format, converting SHA-1 objects to SHA3-512+BLAKE3 composite hashes",
             vec![param("source", "string", "Path to Git repository (directory containing .git)", true, None)],
-            "ImportGitResponse", vec!["Creates Lit objects from Git objects", "Creates Lit refs from Git refs"], vec!["Source must be a valid Git repository"],
+            "ImportGitResponse", vec!["Creates IronVCS objects from Git objects", "Creates IronVCS refs from Git refs"], vec!["Source must be a valid Git repository"],
             vec![ex("Import", "ironvcs import-git /path/to/git-repo", serde_json::json!({"source": "/path/to/git-repo"}))],
             vec!["log", "status", "verify"], vec![], false, false),
-        cmd("export-git", "Export to Git", "interop", "Export a Lit repository to Git format, converting composite hashes back to SHA-1",
+        cmd("export-git", "Export to Git", "interop", "Export an IronVCS repository to Git format, converting composite hashes back to SHA-1",
             vec![param("destination", "string", "Destination path for the Git repository", true, None)],
-            "ExportGitResponse", vec!["Creates bare Git repository at destination"], vec!["Lit repository must have commits"],
+            "ExportGitResponse", vec!["Creates bare Git repository at destination"], vec!["IronVCS repository must have commits"],
             vec![ex("Export", "ironvcs export-git /path/to/output", serde_json::json!({"destination": "/path/to/output"}))],
             vec![], vec!["commit"], false, false),
         // Performance
@@ -1139,7 +1159,17 @@ fn build_commands() -> Vec<CommandDef> {
             vec![ex("Rotate key", "ironvcs rotate-key", serde_json::json!({}))],
             vec!["verify"], vec![], false, false),
         // Discovery
-        cmd("ontology", "Show Ontology", "agent", "Output the complete Lit ontology as structured JSON for autonomous agent discovery. Includes all commands, types, workflows, protocols, and error categories",
+        cmd("schema", "Generate JSON Schema", "agent", "Emit JSON Schema generated from the ontology, for agent SDK and tool-definition generation. With no command, emits the schema for every command",
+            vec![
+                param("command", "string", "Emit the schema for one command instead of all of them", false, None),
+            ],
+            "SchemaResponse", vec![], vec![],
+            vec![
+                ex("Schema for every command", "ironvcs schema", serde_json::json!({})),
+                ex("Schema for one command", "ironvcs schema --command commit", serde_json::json!({"command": "commit"})),
+            ],
+            vec![], vec![], true, true),
+        cmd("ontology", "Show Ontology", "agent", "Output the complete IronVCS ontology as structured JSON for autonomous agent discovery. Includes all commands, types, workflows, protocols, and error categories",
             vec![],
             "OntologyResponse", vec![], vec![],
             vec![ex("Get ontology", "ironvcs ontology", serde_json::json!({}))],
@@ -1268,10 +1298,10 @@ fn build_workflows() -> Vec<Workflow> {
         Workflow {
             id: "git-migration".to_string(),
             name: "Git Migration".to_string(),
-            description: "Import an existing Git repository into Lit format and verify integrity".to_string(),
+            description: "Import an existing Git repository into IronVCS format and verify integrity".to_string(),
             agent_optimized: true,
             steps: vec![
-                wstep(1, "import-git", "Import Git objects and refs into Lit", false),
+                wstep(1, "import-git", "Import Git objects and refs into IronVCS", false),
                 wstep(2, "verify", "Verify integrity of imported data", false),
                 wstep(3, "log", "Review imported commit history", true),
                 wstep(4, "branch --all", "List imported branches", true),
@@ -1610,7 +1640,7 @@ fn command_input_schema(cmd: &CommandDef) -> serde_json::Value {
     })
 }
 
-/// Generate the full JSON Schema document for the Lit ontology.
+/// Generate the full JSON Schema document for the IronVCS ontology.
 ///
 /// Produces a standard JSON Schema (draft 2020-12) with:
 /// - `$defs` containing a schema for every ontology type
@@ -1645,8 +1675,8 @@ pub fn generate_schemas() -> serde_json::Value {
     serde_json::json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": "https://ironvcs.nervosys.ai/schema/v1",
-        "title": "Lit VCS Schema",
-        "description": "JSON Schema for the Lit version control system — types and command interfaces for agent discovery",
+        "title": "IronVCS Schema",
+        "description": "JSON Schema for IronVCS: types and command interfaces for agent discovery",
         "version": ont.version,
         "$defs": defs,
         "commands": commands

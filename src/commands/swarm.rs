@@ -128,7 +128,7 @@ pub fn execute_lease_acquire(
     let leases = leases_dir(&repo_root);
     fs::create_dir_all(&leases).map_err(|e| format!("Failed to create leases dir: {}", e))?;
 
-    let lease_file = leases.join(format!("{}.json", sanitize_path(&file_path)));
+    let lease_file = leases.join(lease_file_name(&file_path));
     let now = chrono::Utc::now().timestamp();
 
     // SECURITY: This check-then-write has a TOCTOU race condition (FINDING-005).
@@ -138,7 +138,13 @@ pub fn execute_lease_acquire(
     if lease_file.exists() {
         let data = fs::read_to_string(&lease_file).map_err(|e| e.to_string())?;
         if let Ok(existing) = serde_json::from_str::<FileLease>(&data) {
-            if existing.expires_at > now && existing.agent_id != agent_id {
+            // The stored path is the authority, not the file name. With the
+            // old name scheme two paths could share a file; a lease left over
+            // from that scheme must not be read as covering this path.
+            if existing.path == file_path
+                && existing.expires_at > now
+                && existing.agent_id != agent_id
+            {
                 return Err(format!(
                     "File '{}' is leased by agent '{}' until timestamp {}",
                     file_path, existing.agent_id, existing.expires_at
@@ -179,7 +185,7 @@ pub fn execute_lease_release(
     file_path: String,
 ) -> Result<SwarmResponse, crate::errors::LitError> {
     let repo_root = find_repo_root()?;
-    let lease_file = leases_dir(&repo_root).join(format!("{}.json", sanitize_path(&file_path)));
+    let lease_file = leases_dir(&repo_root).join(lease_file_name(&file_path));
 
     if !lease_file.exists() {
         return Err(format!("No lease exists for '{}'", file_path).into());
@@ -188,6 +194,15 @@ pub fn execute_lease_release(
     let data = fs::read_to_string(&lease_file).map_err(|e| e.to_string())?;
     let existing: FileLease =
         serde_json::from_str(&data).map_err(|e| format!("Invalid lease file: {}", e))?;
+
+    if existing.path != file_path {
+        return Err(format!(
+            "The lease stored for '{}' is on '{}', so there is nothing to \
+             release for '{}'",
+            file_path, existing.path, file_path
+        )
+        .into());
+    }
 
     if existing.agent_id != agent_id {
         return Err(format!(
@@ -268,14 +283,126 @@ fn sanitize_id(id: &str) -> String {
 }
 
 /// Sanitize a file path for use as a lease filename
-fn sanitize_path(path: &str) -> String {
-    path.chars()
+/// The file name a lease on `path` is stored under.
+///
+/// The previous version mapped every character outside `[A-Za-z0-9-_.]` to
+/// `_` and passed `_` through, so it was not injective: `src/main.rs` and
+/// `src_main.rs` both became `src_main.rs.json`. Two distinct paths shared one
+/// lease file, which produced three wrong answers depending on who asked:
+///
+/// * a second agent asking for `src_main.rs` while another held `src/main.rs`
+///   was refused, and told the file was "leased by agent X" when X held no
+///   lease on it;
+/// * one agent could take a lease on both names, silently replacing its own
+///   earlier lease, and `lease-list` would show only the later one;
+/// * `lease-release` on either name deleted the other's lease and reported
+///   success, because release matched on the file name and the agent id and
+///   never checked the path it had actually been asked about.
+///
+/// The readable prefix is kept, because a directory of opaque hashes is
+/// unusable when something goes wrong, but the identity now comes from the
+/// hash, which is injective for any path that fits in memory.
+fn lease_file_name(path: &str) -> String {
+    let digest = blake3::hash(path.as_bytes()).to_hex();
+    let readable: String = path
+        .chars()
         .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' || c == '.' {
+            if c.is_alphanumeric() || c == '-' || c == '.' {
                 c
             } else {
                 '_'
             }
         })
-        .collect()
+        .take(48)
+        .collect();
+    format!("{}-{}.json", readable, &digest[..16])
+}
+
+#[cfg(test)]
+mod lease_name_tests {
+    use super::*;
+
+    /// The defect: `/` became `_` and `_` passed through, so these two
+    /// distinct paths shared one lease file.
+    #[test]
+    fn paths_that_differ_get_different_lease_files() {
+        let colliding = [
+            ("src/main.rs", "src_main.rs"),
+            ("a/b", "a_b"),
+            ("x/y/z.rs", "x_y_z.rs"),
+            ("dir/file", "dir|file"),
+        ];
+        for (left, right) in colliding {
+            assert_ne!(
+                lease_file_name(left),
+                lease_file_name(right),
+                "`{left}` and `{right}` still share a lease file"
+            );
+        }
+    }
+
+    #[test]
+    fn the_same_path_gets_the_same_lease_file() {
+        assert_eq!(
+            lease_file_name("src/main.rs"),
+            lease_file_name("src/main.rs")
+        );
+    }
+
+    /// A lease directory of opaque hashes is unusable when something goes
+    /// wrong, so the readable prefix is part of the contract.
+    #[test]
+    fn the_name_stays_readable_and_bounded() {
+        let name = lease_file_name("src/commands/swarm.rs");
+        assert!(name.starts_with("src_commands_swarm.rs-"), "{name}");
+        assert!(name.ends_with(".json"), "{name}");
+
+        // A path longer than any file name a filesystem will accept must
+        // still produce a usable name.
+        let long = format!("deeply/{}/file.rs", "nested/".repeat(200));
+        let name = lease_file_name(&long);
+        assert!(
+            name.len() <= 48 + 1 + 16 + 5,
+            "name is {} chars",
+            name.len()
+        );
+        assert_ne!(name, lease_file_name(&format!("{long}x")));
+    }
+
+    /// A path is attacker-influenced in a swarm, so the name it produces has
+    /// to stay inside the leases directory. The property is that no separator
+    /// survives and the result is a single path component -- not that the
+    /// characters `..` never appear. `.._.._secret-<hash>.json` is an ordinary
+    /// file name; only a separator makes `..` a traversal. The first version
+    /// of this test asserted the stricter thing and failed on a name that was
+    /// perfectly safe.
+    #[test]
+    fn a_name_cannot_escape_the_leases_directory() {
+        for path in [
+            "src/main.rs",
+            r"..\..\etc\passwd",
+            "../../../secret",
+            "..",
+            ".",
+            "",
+        ] {
+            let name = lease_file_name(path);
+            assert!(
+                !name.contains('/') && !name.contains('\\'),
+                "`{path}` produced a name with a separator: {name}"
+            );
+            assert!(
+                name != "." && name != ".." && !name.is_empty(),
+                "`{path}` produced the name {name:?}"
+            );
+            assert_eq!(
+                std::path::Path::new("leases")
+                    .join(&name)
+                    .components()
+                    .count(),
+                2,
+                "`{path}` is not a single path component: {name}"
+            );
+        }
+    }
 }

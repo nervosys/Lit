@@ -565,11 +565,51 @@ impl LitError {
                      flag turns it on for a single invocation",
                 ]
             }
+            // Any other tool with a subcommand selector. Without this, a
+            // tool added later has no arm and its refusals arrive as
+            // "Operation failed" -- which is how `ironvcs_undo` would have
+            // behaved the day it was added.
+            LitError::General(msg) if msg.contains("is not a subcommand") => {
+                vec![
+                    "The message lists the subcommands this tool accepts; `command` has to be \
+                     one of them",
+                    "`tools/list` returns the schema for every tool, including the accepted \
+                     values",
+                ]
+            }
             LitError::General(msg) if msg.contains("needs `command`, one of") => {
                 vec![
                     "The tool needs a `command` argument naming the subcommand to run",
                     "`tools/list` returns the schema for every tool, including which \
                      arguments are required and what values they accept",
+                ]
+            }
+            // A wrongly typed MCP argument. Without an arm these refusals
+            // reached the agent as `{"code":"GENERAL_ERROR","message":
+            // "Operation failed","suggestions":[]}` -- which is how the
+            // air-gap gate came to be unverifiable from outside the binary
+            // earlier in this release. Making the server strict without
+            // making the refusal legible would have traded a silent wrong
+            // action for an unexplained failure, and an agent cannot act on
+            // either.
+            LitError::General(msg)
+                if msg.contains("A wrongly typed argument is refused rather than ignored") =>
+            {
+                vec![
+                    "Send JSON types, not strings that look like them: `true`, not `\"true\"`; \
+                     `2`, not `\"2\"`",
+                    "The argument was refused rather than defaulted, because defaulting it \
+                     would run a different operation than the one asked for and report \
+                     success",
+                    "`tools/list` gives each tool's schema, including the type of every \
+                     argument",
+                ]
+            }
+            LitError::General(msg) if msg.contains("is required and was not sent") => {
+                vec![
+                    "A required argument was missing; the message names which one",
+                    "`tools/list` reports which arguments each tool requires and what types \
+                     they take",
                 ]
             }
             LitError::General(msg) if msg.contains("`index` must be a non-negative integer") => {
@@ -1289,6 +1329,10 @@ mod mcp_subcommand_tests {
                 "ironvcs_config",
                 crate::commands::mcp_serve::CONFIG_SUBCOMMANDS.as_slice(),
             ),
+            (
+                "ironvcs_undo",
+                crate::commands::mcp_serve::UNDO_SUBCOMMANDS.as_slice(),
+            ),
         ] {
             let err = crate::errors::LitError::General(format!(
                 "{}: `nonsense` is not a subcommand. Use one of: {}",
@@ -1302,15 +1346,20 @@ mod mcp_subcommand_tests {
                 tool
             );
             let text = suggestions.join(" ");
-            for value in accepted {
-                assert!(
-                    text.contains(value),
-                    "the suggestion for {} does not mention the accepted value `{}`, so the \
+            // Only the tools with a dedicated arm can name their values; the
+            // generic fallback points at `tools/list` instead, because
+            // `suggestions()` returns `&'static str` and cannot format.
+            if !text.contains("The message lists the subcommands") {
+                for value in accepted {
+                    assert!(
+                        text.contains(value),
+                        "the suggestion for {} does not mention the accepted value `{}`, so the \
                      handler and the advice have drifted: {:?}",
-                    tool,
-                    value,
-                    suggestions
-                );
+                        tool,
+                        value,
+                        suggestions
+                    );
+                }
             }
         }
     }
@@ -1441,6 +1490,34 @@ mod suggestion_guard_tests {
         out
     }
 
+    /// Undo Rust's string-literal line continuations, the way rustc does.
+    ///
+    /// A `\\` at the end of a line inside a string literal removes the newline
+    /// and the leading whitespace of the next line, so
+    ///
+    /// ```text
+    /// "a wrongly typed argument is refused rather \\
+    ///  than ignored"
+    /// ```
+    ///
+    /// is one unbroken sentence at runtime. The scanner searched the raw file,
+    /// so a guard whose literal straddled a continuation looked dead when it
+    /// was not -- which is exactly what happened when rustfmt wrapped a
+    /// message added in this release. Worth fixing rather than shortening the
+    /// guard: a false positive here trains you to edit the guard until the
+    /// test passes, which is the opposite of what it is for, and the wrap
+    /// point moves whenever the surrounding code does.
+    fn join_continuations(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find("\\\n") {
+            out.push_str(&rest[..at]);
+            rest = rest[at + 2..].trim_start_matches([' ', '\t']);
+        }
+        out.push_str(rest);
+        out
+    }
+
     fn collect(dir: &std::path::Path, skip: &std::path::Path, out: &mut String) {
         let entries = match std::fs::read_dir(dir) {
             Ok(e) => e,
@@ -1452,7 +1529,7 @@ mod suggestion_guard_tests {
                 collect(&path, skip, out);
             } else if path.extension().is_some_and(|e| e == "rs") && path != skip {
                 if let Ok(text) = std::fs::read_to_string(&path) {
-                    out.push_str(&text);
+                    out.push_str(&join_continuations(&text));
                     out.push('\n');
                 }
             }
