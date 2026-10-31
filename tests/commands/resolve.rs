@@ -62,7 +62,7 @@ fn setup_merge_conflict(temp: &TempDir) {
 
     // Create and switch to feature branch
     ironvcs::commands::branch::execute(Some("feature".to_string()), false, false).unwrap();
-    ironvcs::commands::checkout::execute("feature".to_string(), false).unwrap();
+    ironvcs::commands::checkout::execute("feature".to_string(), false, false).unwrap();
 
     // Modify on feature
     create_file(
@@ -74,7 +74,7 @@ fn setup_merge_conflict(temp: &TempDir) {
     ironvcs::commands::commit::execute("feature change".to_string(), None).unwrap();
 
     // Switch back to main and make conflicting change
-    ironvcs::commands::checkout::execute("main".to_string(), false).unwrap();
+    ironvcs::commands::checkout::execute("main".to_string(), false, false).unwrap();
     create_file(
         temp.path(),
         "conflict.txt",

@@ -251,11 +251,11 @@ fn status_is_clean_after_a_checkout() {
     ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
     let commit = ironvcs::commands::commit::execute("one".to_string(), None).unwrap();
 
-    ironvcs::commands::checkout::execute(commit.hash.clone(), false).unwrap();
+    ironvcs::commands::checkout::execute(commit.hash.clone(), false, false).unwrap();
     let s = ironvcs::commands::status::execute().unwrap();
     assert!(s.clean, "clean after a detached checkout: {:?}", s);
 
-    ironvcs::commands::checkout::execute("feature".to_string(), true).unwrap();
+    ironvcs::commands::checkout::execute("feature".to_string(), true, false).unwrap();
     let s = ironvcs::commands::status::execute().unwrap();
     assert!(s.clean, "clean after creating a branch here: {:?}", s);
 }

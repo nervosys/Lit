@@ -38,7 +38,7 @@ fn test_merge_fast_forward() {
 
     // Create a branch and add a commit on it
     ironvcs::commands::branch::execute(Some("feature".to_string()), false, false).unwrap();
-    ironvcs::commands::checkout::execute("feature".to_string(), false).unwrap();
+    ironvcs::commands::checkout::execute("feature".to_string(), false, false).unwrap();
     create_commit(
         temp.path(),
         "feature.txt",
@@ -47,7 +47,7 @@ fn test_merge_fast_forward() {
     );
 
     // Switch back to main and merge feature (should fast-forward)
-    ironvcs::commands::checkout::execute("main".to_string(), false).unwrap();
+    ironvcs::commands::checkout::execute("main".to_string(), false, false).unwrap();
     let result = ironvcs::commands::merge::execute("feature".to_string(), None);
     assert!(result.is_ok(), "Merge should succeed: {:?}", result.err());
     let resp = result.unwrap();

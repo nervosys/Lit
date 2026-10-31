@@ -31,7 +31,7 @@ fn delete_branch(name: String) -> Result<serde_json::Value, String> {
 
 #[tauri::command]
 fn checkout_branch(target: String) -> Result<serde_json::Value, String> {
-    let resp = commands::checkout::execute(target, false).map_err(|e| e.to_string())?;
+    let resp = commands::checkout::execute(target, false, false).map_err(|e| e.to_string())?;
     serde_json::to_value(&resp).map_err(|e| e.to_string())
 }
 

@@ -803,6 +803,32 @@ impl LitError {
                      present but broken one does not",
                 ]
             }
+            LitError::General(msg)
+                if msg.contains("holding changes that are not in any commit") =>
+            {
+                vec![
+                    "Nothing was changed -- the branch was not switched and no file \
+                     was written",
+                    // The authored message names the files, and `user_message`
+                    // sanitizes it away; a suggestion is `&'static str` and
+                    // cannot carry them either. Point at the command that
+                    // already publishes exactly these paths rather than
+                    // leaving the caller to guess which files are meant.
+                    hint!(
+                        "`{} status` lists the files this refers to, across its \
+                         `staged`, `modified` and `untracked` fields"
+                    ),
+                    hint!(
+                        "`{} stash` puts the changes aside and makes the checkout \
+                         safe; committing them works too"
+                    ),
+                    "Staging alone is not enough and does not lift this refusal: a \
+                     checkout rebuilds the index, which destroys the only reference to \
+                     the staged blob",
+                    "`--force` discards the changes. They are in no commit, so after \
+                     that there is nothing to recover them from",
+                ]
+            }
             // Both `load_workspace` refusals share this phrase.
             LitError::General(msg) if msg.contains("virtual branches are defined is unknown") => {
                 vec![

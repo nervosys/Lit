@@ -257,6 +257,15 @@ fn load_all_nodes(repo_root: &Path) -> Result<Vec<ClusterNode>, LitError> {
     Ok(nodes)
 }
 
+/// Registration assigns the joining node a range but does not touch the
+/// ranges already stored on the other nodes, so the cluster-wide partition is
+/// not guaranteed to be disjoint. Said outright rather than left to be
+/// discovered, which is the same call made for `tx` and the WAL.
+const RESHARD_CAVEAT: &str = "Note that registering a node does not rebalance \
+     the nodes already in the cluster: their stored shard ranges are left as they \
+     were, so ranges may overlap until a rebalance exists. Nothing reads these \
+     ranges to route data today.";
+
 /// Assign shard ranges to a node based on current cluster state
 fn compute_shard_ranges(node_id: &str, all_nodes: &[ClusterNode], shard_count: u32) -> Vec<String> {
     let active_nodes: Vec<&ClusterNode> = all_nodes
@@ -268,21 +277,33 @@ fn compute_shard_ranges(node_id: &str, all_nodes: &[ClusterNode], shard_count: u
         return (0..shard_count).map(|i| format!("{:02x}", i)).collect();
     }
 
-    let pos = active_nodes
-        .iter()
-        .position(|n| n.node_id == node_id)
-        .unwrap_or(active_nodes.len());
+    // `register` calls this for a node it has not saved yet, so `node_id` is
+    // normally absent from `all_nodes`. The old code took the position from
+    // `unwrap_or(active_nodes.len())` but the divisor from
+    // `active_nodes.len()`, so for every registration `pos == total` and the
+    // range began at or past the end of the shard space. With the default 256
+    // shards and three existing nodes it produced 255..340, and the `% 256`
+    // below wrapped that onto shards 0..83 -- already owned by the first node.
+    // Counting the cluster as it will be once this node joins is what makes
+    // the partition valid.
+    let (pos, total) = match active_nodes.iter().position(|n| n.node_id == node_id) {
+        Some(p) => (p as u32, active_nodes.len() as u32),
+        None => (active_nodes.len() as u32, active_nodes.len() as u32 + 1),
+    };
 
-    let total = active_nodes.len() as u32;
     let shards_per_node = shard_count / total.max(1);
-    let start = pos as u32 * shards_per_node;
-    let end = if pos as u32 == total - 1 {
+    let start = pos * shards_per_node;
+    // The last node absorbs the remainder of an uneven division.
+    let end = if pos == total - 1 {
         shard_count
     } else {
         start + shards_per_node
     };
 
-    (start..end).map(|i| format!("{:02x}", i % 256)).collect()
+    // No `% 256`: the range is now within `shard_count` by construction, and
+    // the modulo aliased distinct shards onto one name whenever `shard_count`
+    // exceeded 256.
+    (start..end).map(|i| format!("{:02x}", i)).collect()
 }
 
 /// Collect Prometheus-style metrics for the local node
@@ -430,11 +451,12 @@ pub fn execute_register_node(
     Ok(DatacenterResponse {
         action: "register-node".into(),
         message: format!(
-            "Node '{}' ({}) registered in region '{}' with {} shard(s)",
+            "Node '{}' ({}) registered in region '{}' with {} shard(s). {}",
             name,
             node_id,
             region,
-            node.shard_ranges.len()
+            node.shard_ranges.len(),
+            RESHARD_CAVEAT
         ),
         details: Some(serde_json::to_value(&node).unwrap_or_default()),
     })

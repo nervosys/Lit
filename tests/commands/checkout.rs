@@ -28,6 +28,101 @@ fn create_commit(repo_path: &std::path::Path, filename: &str, content: &str, mes
     ironvcs::commands::commit::execute(message.to_string(), None).unwrap();
 }
 
+/// A checkout that would overwrite uncommitted work is refused, and the work
+/// is still there afterwards.
+///
+/// Driven before the guard existed: with an uncommitted edit to `a.txt`,
+/// `checkout feature` returned `{"status":"ok"}` and the edit was gone. The
+/// content had never been committed, so no blob for it existed anywhere and it
+/// was recoverable by nothing at all.
+#[test]
+fn a_checkout_that_would_destroy_uncommitted_work_is_refused() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    fs::write(temp.path().join("a.txt"), "committed").unwrap();
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("init".to_string(), None).unwrap();
+    ironvcs::commands::branch::execute(Some("feature".to_string()), false, false).unwrap();
+
+    fs::write(temp.path().join("a.txt"), "UNCOMMITTED").unwrap();
+
+    let result = ironvcs::commands::checkout::execute("feature".to_string(), false, false);
+    assert!(
+        result.is_err(),
+        "checkout overwrote uncommitted work and reported success"
+    );
+    assert_eq!(
+        fs::read_to_string(temp.path().join("a.txt")).unwrap(),
+        "UNCOMMITTED",
+        "the refusal still overwrote the file"
+    );
+
+    // --force is the documented way through, and it really does discard.
+    ironvcs::commands::checkout::execute("feature".to_string(), false, true)
+        .expect("--force should proceed");
+    assert_eq!(
+        fs::read_to_string(temp.path().join("a.txt")).unwrap(),
+        "committed",
+        "--force did not actually check the branch out"
+    );
+}
+
+/// Staging is not enough to lift the refusal.
+///
+/// `add` writes a blob, so the content does survive as an object -- but
+/// `checkout_commit` rebuilds the index from the target tree, destroying the
+/// only reference to that hash. An earlier version of this guard allowed
+/// staged edits through on the reasoning that they were recoverable; they are
+/// not recoverable in any way the tool offers.
+#[test]
+fn staging_does_not_make_a_destructive_checkout_safe() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    fs::write(temp.path().join("a.txt"), "committed").unwrap();
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("init".to_string(), None).unwrap();
+    ironvcs::commands::branch::execute(Some("feature".to_string()), false, false).unwrap();
+
+    fs::write(temp.path().join("a.txt"), "STAGED-ONLY").unwrap();
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+
+    assert!(
+        ironvcs::commands::checkout::execute("feature".to_string(), false, false).is_err(),
+        "a staged-only change was overwritten by a checkout that reported success"
+    );
+    assert_eq!(
+        fs::read_to_string(temp.path().join("a.txt")).unwrap(),
+        "STAGED-ONLY"
+    );
+}
+
+/// `checkout -b` keeps local modifications.
+///
+/// The new branch starts at the current HEAD, so there is nothing to write --
+/// but the old code ran a full tree checkout anyway and so wrote HEAD's
+/// version over every locally modified file.
+#[test]
+fn creating_a_branch_keeps_local_modifications() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    fs::write(temp.path().join("a.txt"), "committed").unwrap();
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("init".to_string(), None).unwrap();
+
+    fs::write(temp.path().join("a.txt"), "WORK IN PROGRESS").unwrap();
+
+    ironvcs::commands::checkout::execute("newbranch".to_string(), true, false)
+        .expect("checkout -b should succeed with a dirty tree");
+    assert_eq!(
+        fs::read_to_string(temp.path().join("a.txt")).unwrap(),
+        "WORK IN PROGRESS",
+        "checkout -b overwrote a local modification with HEAD's version"
+    );
+}
+
 #[test]
 fn test_checkout_create_new_branch() {
     let temp = init_test_repo();
@@ -36,7 +131,7 @@ fn test_checkout_create_new_branch() {
 
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
-    let result = ironvcs::commands::checkout::execute("new-branch".to_string(), true);
+    let result = ironvcs::commands::checkout::execute("new-branch".to_string(), true, false);
     assert!(
         result.is_ok(),
         "Creating and checking out new branch should succeed"
@@ -66,7 +161,7 @@ fn test_checkout_existing_branch() {
     ironvcs::commands::branch::execute(Some("feature".to_string()), false, false).unwrap();
 
     // Checkout the branch
-    let result = ironvcs::commands::checkout::execute("feature".to_string(), false);
+    let result = ironvcs::commands::checkout::execute("feature".to_string(), false, false);
     assert!(
         result.is_ok(),
         "Checking out existing branch should succeed"
@@ -96,7 +191,7 @@ fn test_checkout_switches_working_directory() {
     create_commit(temp.path(), "file2.txt", "content2", "Second commit");
 
     // Checkout branch2 (should have only file1.txt)
-    ironvcs::commands::checkout::execute("branch2".to_string(), false).unwrap();
+    ironvcs::commands::checkout::execute("branch2".to_string(), false, false).unwrap();
 
     // file1.txt should exist, file2.txt should not (it was added after branch creation)
     assert!(
@@ -114,7 +209,7 @@ fn test_checkout_updates_index() {
     let _cwd = super::test_helpers::CwdGuard::new(temp.path());
 
     // Create and checkout new branch
-    ironvcs::commands::checkout::execute("new-branch".to_string(), true).unwrap();
+    ironvcs::commands::checkout::execute("new-branch".to_string(), true, false).unwrap();
 
     // Load index and verify it has the file
     let index = ironvcs::storage::Index::load(temp.path()).unwrap();
@@ -136,7 +231,7 @@ fn test_checkout_creates_branch_at_current_commit() {
     let main_hash = fs::read_to_string(temp.path().join(".ironvcs/refs/heads/main")).unwrap();
 
     // Create new branch
-    ironvcs::commands::checkout::execute("new-branch".to_string(), true).unwrap();
+    ironvcs::commands::checkout::execute("new-branch".to_string(), true, false).unwrap();
 
     // New branch should point to same commit
     let new_branch_hash =
@@ -169,8 +264,20 @@ fn test_checkout_restores_files() {
     let modified_content = fs::read_to_string(temp.path().join("file.txt")).unwrap();
     assert_eq!(modified_content, "modified content");
 
-    // Checkout main again (should restore file)
-    ironvcs::commands::checkout::execute("main".to_string(), false).unwrap();
+    // Checking out the current branch over a modified file discards the
+    // modification, so it now needs `--force`.
+    //
+    // This test used to pass `force: false` and assert that the modification
+    // was gone, which made the defect the specification: an uncommitted edit
+    // destroyed by a branch switch that reported success. The restore it
+    // describes is still available and still tested -- it is just opt-in now.
+    // That the same call without `--force` refuses, and leaves the file alone,
+    // is covered by `a_checkout_that_would_destroy_uncommitted_work_is_refused`.
+    assert!(
+        ironvcs::commands::checkout::execute("main".to_string(), false, false).is_err(),
+        "a checkout that would discard an uncommitted edit should refuse without --force"
+    );
+    ironvcs::commands::checkout::execute("main".to_string(), false, true).unwrap();
 
     // File should be restored
     let restored_content = fs::read_to_string(temp.path().join("file.txt")).unwrap();
@@ -194,7 +301,7 @@ fn test_checkout_with_subdirectory() {
     ironvcs::commands::commit::execute("Commit with subdir".to_string(), None).unwrap();
 
     // Create and checkout new branch
-    let result = ironvcs::commands::checkout::execute("new-branch".to_string(), true);
+    let result = ironvcs::commands::checkout::execute("new-branch".to_string(), true, false);
     assert!(result.is_ok(), "Checkout with subdirectory should succeed");
 
     // Verify subdirectory file still exists
@@ -220,7 +327,7 @@ fn test_checkout_by_commit_hash() {
     create_commit(temp.path(), "file2.txt", "content2", "Second commit");
 
     // Checkout by commit hash (should go to detached HEAD)
-    let result = ironvcs::commands::checkout::execute(commit_hash.clone(), false);
+    let result = ironvcs::commands::checkout::execute(commit_hash.clone(), false, false);
     assert!(result.is_ok(), "Checkout by commit hash should succeed");
 
     // HEAD should be detached
@@ -250,7 +357,7 @@ fn test_checkout_indexes_nested_files_by_full_path() {
     .unwrap();
     ironvcs::commands::commit::execute("nested".to_string(), None).unwrap();
 
-    ironvcs::commands::checkout::execute("main".to_string(), false).unwrap();
+    ironvcs::commands::checkout::execute("main".to_string(), false, false).unwrap();
 
     // The index was previously rebuilt from the root tree's entries alone, so a
     // subdirectory was recorded as if it were a file — "src" carrying the
@@ -295,7 +402,7 @@ fn a_fetched_branch_can_be_checked_out_by_name() {
     // Stand in for what a fetch leaves behind.
     ironvcs::core::write_ref(temp.path(), "remotes/origin/feature", &commit.hash).unwrap();
 
-    let r = ironvcs::commands::checkout::execute("feature".to_string(), false).unwrap();
+    let r = ironvcs::commands::checkout::execute("feature".to_string(), false, false).unwrap();
     assert!(
         !r.is_detached,
         "a remote branch checkout must be committable"
@@ -327,7 +434,8 @@ fn an_explicit_remote_ref_is_detached() {
     let commit = ironvcs::commands::commit::execute("one".to_string(), None).unwrap();
     ironvcs::core::write_ref(temp.path(), "remotes/origin/feature", &commit.hash).unwrap();
 
-    let r = ironvcs::commands::checkout::execute("origin/feature".to_string(), false).unwrap();
+    let r =
+        ironvcs::commands::checkout::execute("origin/feature".to_string(), false, false).unwrap();
     assert!(r.is_detached, "an explicit remote ref is detached: {:?}", r);
     assert!(!r.is_new_branch);
     assert!(
@@ -351,7 +459,7 @@ fn a_branch_on_two_remotes_is_refused_rather_than_guessed() {
     ironvcs::core::write_ref(temp.path(), "remotes/origin/shared", &commit.hash).unwrap();
     ironvcs::core::write_ref(temp.path(), "remotes/upstream/shared", &commit.hash).unwrap();
 
-    let err = ironvcs::commands::checkout::execute("shared".to_string(), false)
+    let err = ironvcs::commands::checkout::execute("shared".to_string(), false, false)
         .expect_err("an ambiguous branch name must be refused");
     let msg = err.internal_message();
     assert!(msg.contains("origin"), "it names the remotes: {}", msg);
@@ -365,7 +473,8 @@ fn a_branch_on_two_remotes_is_refused_rather_than_guessed() {
     );
 
     // The disambiguation the message suggests has to actually work.
-    let r = ironvcs::commands::checkout::execute("upstream/shared".to_string(), false).unwrap();
+    let r =
+        ironvcs::commands::checkout::execute("upstream/shared".to_string(), false, false).unwrap();
     assert!(r.is_detached);
 }
 
@@ -384,7 +493,7 @@ fn a_name_that_is_neither_a_branch_nor_a_hash_says_so() {
     ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
     ironvcs::commands::commit::execute("one".to_string(), None).unwrap();
 
-    let err = ironvcs::commands::checkout::execute("no-such-thing".to_string(), false)
+    let err = ironvcs::commands::checkout::execute("no-such-thing".to_string(), false, false)
         .expect_err("an unknown name must be refused");
     let msg = err.internal_message();
     assert!(

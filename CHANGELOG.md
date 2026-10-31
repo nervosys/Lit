@@ -202,6 +202,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`checkout` silently destroyed uncommitted work and reported success.**
+  The worst defect in the release. `checkout_commit` wrote every blob of the
+  target tree over whatever was on disk, with no check of any kind. Driven:
+
+      $ echo "PRECIOUS UNCOMMITTED WORK" > a.txt
+      $ ironvcs checkout feature
+      {"status":"ok","command":"checkout","target":"feature"}
+      $ cat a.txt
+      v1 committed content
+
+  Because the content had never been staged, no blob for it existed in the
+  object store. Unlike the `stash` defect above, it was recoverable by nothing
+  at all.
+
+  `checkout` now refuses, naming the files, and takes `--force` to proceed.
+  The test is whether the bytes on disk exist in history: a file whose content
+  matches the committed version is replaced harmlessly, and one matching neither
+  HEAD nor the target holds work that exists only on disk.
+
+  **Staging is deliberately not enough to lift the refusal**, and a first
+  version of this guard got that wrong. `add` does write a blob, so the content
+  survives as an object -- but `checkout_commit` rebuilds the index from the
+  target tree, which destroys the only reference to that hash. Recoverable by a
+  hash recorded nowhere is not recoverable, and `git` refuses this case too.
+
+  Two further changes. **`checkout -b` no longer rewrites the working tree**: the
+  new branch starts at the current HEAD, so the write accomplished nothing
+  except putting HEAD's version over every locally modified file. Moving the ref
+  and HEAD is the whole operation. And **`batch`, the MCP server and the HTTP
+  server pass `force: false` and have no way to set it** -- an agent driving the
+  tool cannot see the working tree it is about to overwrite, so `--force` stays
+  something a human types.
+
+  One existing test asserted the old behaviour as correct -- it modified a file,
+  checked out the current branch and required the modification to be gone. It
+  now asserts the refusal and then passes `--force` to get the restore it was
+  really describing. A test that encodes the defect as the specification is
+  noted in HANDOFF.
+
+- **`datacenter register-node` computed a shard range that did not exist.**
+  `compute_shard_ranges` took the node's position from
+  `position(..).unwrap_or(active_nodes.len())` but the divisor from
+  `active_nodes.len()`. Registration computes the range for a node it has not
+  saved yet, so the position was *always* `total` and the range always began at
+  or past the end of the shard space. With the default 256 shards and three
+  existing nodes it produced `255..340`, which the `% 256` then wrapped onto
+  shards 0..83 -- already owned by the first node.
+
+  This was reported as a consequence of a corrupt node file being skipped
+  (`load_all_nodes` drops unparseable records). It is not: the arithmetic is
+  wrong unconditionally, with every node file readable. The fix counts the
+  cluster as it will be once the node joins, and drops the modulo, which
+  aliased distinct shards onto one name whenever `shard_count` exceeded 256.
+
+  **Scope, stated rather than inflated.** `shard_ranges` is written once and
+  read only to report its length, so nothing routes data by it. This is a wrong
+  reported value, not a live routing fault. Registration also still does not
+  rebalance the nodes already in the cluster, so the cluster-wide partition is
+  not guaranteed disjoint; the response now says so outright, as `tx` does
+  about the WAL.
+
 - **`stash push` saved only the top level of the working tree.**
   `collect_files_to_tree` handled `path.is_file()` and had no branch for a
   directory, so it never recursed. An edit anywhere below the repository root

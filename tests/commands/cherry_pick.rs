@@ -33,11 +33,11 @@ fn test_cherry_pick_commit() {
 
     // Create a feature branch with a unique commit
     ironvcs::commands::branch::execute(Some("feature".to_string()), false, false).unwrap();
-    ironvcs::commands::checkout::execute("feature".to_string(), false).unwrap();
+    ironvcs::commands::checkout::execute("feature".to_string(), false, false).unwrap();
     let pick_hash = add_and_commit(&temp, "feature.txt", "feature content", "feature commit");
 
     // Switch back to main
-    ironvcs::commands::checkout::execute("main".to_string(), false).unwrap();
+    ironvcs::commands::checkout::execute("main".to_string(), false, false).unwrap();
 
     // Cherry-pick the feature commit onto main
     let result = ironvcs::commands::cherry_pick::execute(pick_hash);

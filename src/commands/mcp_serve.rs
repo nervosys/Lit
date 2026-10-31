@@ -906,7 +906,7 @@ fn call_tool(
             // worked was one no conforming caller would ever send. Same seam
             // as the stash selector, caught before it could write.
             let create = flag(args, tool, "b")? || flag(args, tool, "create")?;
-            let resp = commands::checkout::execute(target, create)?;
+            let resp = commands::checkout::execute(target, create, false)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_merge" => {

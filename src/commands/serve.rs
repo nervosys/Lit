@@ -560,7 +560,8 @@ pub(crate) fn route_request(
                 .get("create")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            let resp = commands::checkout::execute_at(repo_root.to_path_buf(), target, create)?;
+            let resp =
+                commands::checkout::execute_at(repo_root.to_path_buf(), target, create, false)?;
             Ok((200, resp.to_json_output()))
         }
 

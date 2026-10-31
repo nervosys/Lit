@@ -105,7 +105,7 @@ fn an_entry_is_not_replayed_against_another_branch() {
 
     // Fast-forward `side` to exactly where the `main` entry left HEAD, so the
     // commit hash matches and only the branch name distinguishes them.
-    ironvcs::commands::checkout::execute("side".to_string(), false).unwrap();
+    ironvcs::commands::checkout::execute("side".to_string(), false, false).unwrap();
     ironvcs::commands::merge::execute("main".to_string(), None).unwrap();
     let side_before = head();
 
@@ -121,7 +121,7 @@ fn an_entry_is_not_replayed_against_another_branch() {
     assert_eq!(head(), side_before, "a refused undo must change nothing");
 
     // And it still works on the branch it was recorded for.
-    ironvcs::commands::checkout::execute("main".to_string(), false).unwrap();
+    ironvcs::commands::checkout::execute("main".to_string(), false, false).unwrap();
     ironvcs::commands::undo::execute_undo(None)
         .expect("on its own branch the same entry must apply");
 }
@@ -134,10 +134,10 @@ fn an_unrecorded_move_blocks_the_undo() {
 
     add_and_commit(&temp, "f.txt", "a", "base");
     ironvcs::commands::branch::execute(Some("side".to_string()), false, false).unwrap();
-    ironvcs::commands::checkout::execute("side".to_string(), false).unwrap();
+    ironvcs::commands::checkout::execute("side".to_string(), false, false).unwrap();
     add_and_commit(&temp, "g.txt", "b", "on side");
 
-    ironvcs::commands::checkout::execute("main".to_string(), false).unwrap();
+    ironvcs::commands::checkout::execute("main".to_string(), false, false).unwrap();
     add_and_commit(&temp, "h.txt", "c", "on main");
 
     // A merge commit moves `main` and records no undo entry.

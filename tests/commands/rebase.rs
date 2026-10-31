@@ -36,7 +36,7 @@ fn test_rebase_non_interactive() {
     add_and_commit(&temp, "main-update.txt", "main work", "main commit");
 
     // Switch to feature and add commit
-    ironvcs::commands::checkout::execute("feature".to_string(), false).unwrap();
+    ironvcs::commands::checkout::execute("feature".to_string(), false, false).unwrap();
     add_and_commit(&temp, "feat.txt", "feature work", "feature commit");
 
     // Rebase feature onto main (non-interactive)

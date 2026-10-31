@@ -340,7 +340,7 @@ fn bench_checkout_performance() {
 
     // Create and checkout a branch
     let start = Instant::now();
-    ironvcs::commands::checkout::execute("new-branch".to_string(), true).unwrap();
+    ironvcs::commands::checkout::execute("new-branch".to_string(), true, false).unwrap();
     let duration = start.elapsed();
 
     println!("✓ Checkout branch with 20 files: {:?}", duration);

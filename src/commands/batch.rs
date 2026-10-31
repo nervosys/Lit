@@ -392,7 +392,7 @@ fn execute_single_operation(
         "checkout" => {
             let target = required_text(op, "target")?.to_string();
             let create = flag(op, "create")?;
-            let resp = crate::commands::checkout::execute(target, create)?;
+            let resp = crate::commands::checkout::execute(target, create, false)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "log" => {

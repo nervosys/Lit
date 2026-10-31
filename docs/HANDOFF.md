@@ -884,6 +884,76 @@ Two further notes on these:
   cover both. **A test whose failure message describes a symptom the codebase no
   longer has will mislead the next person to see it fail.**
 
+### A test can hold the defect in place
+
+The `checkout` guard broke exactly one existing test, and that test was
+`test_checkout_restores_files`: modify a file, check out the current branch,
+assert the modification is gone, with the message "File should be restored to
+committed version". It asserted the data loss as the intended behaviour.
+
+So the gate failure was not evidence the fix was wrong. **When a safety fix
+fails a test, the question is which of the two is wrong, and the test is a
+candidate.** This one had taken `git checkout -- <file>` semantics -- restore
+this path -- and applied them to a branch switch. The restore it describes is
+real and still tested; it is now opt-in behind `--force`.
+
+What makes this worth recording is that the test had passed through every gate
+in this release. A green suite is evidence that behaviour has not changed, not
+that the behaviour is right, and the tests that encode a defect are invisible
+precisely because they pass. Changing a test's expectation needs saying out
+loud, which is why the CHANGELOG entry says it and the test now carries a
+comment explaining what it used to assert.
+
+### "Recoverable" needs to mean recoverable by something the tool offers
+
+The first version of the `checkout` guard drew its line at whether the content
+existed in the object store, so a staged-but-unmodified file did not block a
+switch: `add` had written a blob, so nothing was lost. That reasoning is wrong.
+`checkout_commit` rebuilds the index from the target tree, which destroys the
+only record of that hash -- and there is no command that lists dangling blobs.
+The content survives in a form reachable by nothing.
+
+Caught by driving the fix rather than by reading it: case two of the manual run
+succeeded when it should have refused. The general form is worth keeping:
+**when a safety argument depends on data being recoverable, name the command
+that recovers it.** If that sentence cannot be finished, the data is lost.
+
+### Verifying a delegated finding can produce a better bug than the finding
+
+The `datacenter` shard issue arrived as "a corrupt node file is skipped, so the
+shard partition is computed from an incomplete membership view", with worked
+arithmetic. Checking the arithmetic against the source showed the conditional
+framing was wrong: `register` computes the range for a node that is not yet in
+the list, so `position(..).unwrap_or(active_nodes.len())` returns `total`
+*every time*, and every registration produced an out-of-range or wrapped
+range. No corrupt node needed.
+
+That is the third time in this release that verifying a report changed the
+finding -- once refuting it outright, once narrowing a consequence, and now
+widening one. The common thread is that **the subagent reliably located the
+code and less reliably characterised what follows from it**, so the economical
+split is to delegate the search and keep the consequence. Going the other way
+produced both of this release's published inaccuracies.
+
+### A refusal whose content is a list has nowhere to put it
+
+`checkout`'s refusal names the files at risk, and the caller never sees them.
+`user_message()` reduces a `General` error to a fixed phrase by design, and
+`suggestions()` returns `Vec<&'static str>`, which cannot carry a runtime list
+however the arm is written. The guard therefore points at `{cmd} status`, which
+already publishes exactly those paths under `staged`, `modified` and
+`untracked` -- so nothing is being protected here, it is simply unreachable
+through the error channel.
+
+That patch is adequate and the gap is not closed. Any refusal whose actionable
+content is a dynamic set -- which files, which branches, which refs -- can
+currently only gesture at another command. **If one thing is worth building
+next in `errors.rs`, it is a sanitized structured `details` field on
+`LitError`**, carrying repo-relative paths and names but never absolute paths,
+hostnames or key material. Note what the design already assumes: the first
+suggestion in several arms is "Nothing was changed", which is the other half of
+what a caller needs and does fit in a `&'static str`.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

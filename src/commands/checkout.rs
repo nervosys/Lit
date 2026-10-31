@@ -9,8 +9,9 @@ use std::path::Path;
 pub fn execute(
     target: String,
     create_new: bool,
+    force: bool,
 ) -> Result<CheckoutResponse, crate::errors::LitError> {
-    execute_at(find_repo_root()?, target, create_new)
+    execute_at(find_repo_root()?, target, create_new, force)
 }
 
 /// Like [`execute`], but against an explicit repository root instead of
@@ -22,21 +23,29 @@ pub fn execute_at(
     repo_root: std::path::PathBuf,
     target: String,
     create_new: bool,
+    force: bool,
 ) -> Result<CheckoutResponse, crate::errors::LitError> {
     if create_new {
         use crate::core::read_head;
         let head_hash = read_head(&repo_root)?;
         write_ref(&repo_root, &format!("heads/{}", target), &head_hash)?;
         update_head(&repo_root, &target)?;
-        checkout_commit(&repo_root, &ObjectHash::from_hex(head_hash))?;
+        // Deliberately no `checkout_commit` here. The new branch starts at the
+        // current HEAD, so the working tree and index already hold the right
+        // content and rewriting them changes nothing -- except that it wrote
+        // HEAD's version over every locally modified file, which is how
+        // `checkout -b` came to destroy uncommitted work. Moving the ref and
+        // HEAD is the whole operation.
         Ok(CheckoutResponse {
             target,
             is_new_branch: true,
             is_detached: false,
         })
     } else if let Ok(commit_hash) = read_ref(&repo_root, &format!("heads/{}", target)) {
+        let hash = ObjectHash::from_hex(commit_hash);
+        refuse_if_work_would_be_lost(&repo_root, &hash, force, &target)?;
         update_head(&repo_root, &target)?;
-        checkout_commit(&repo_root, &ObjectHash::from_hex(commit_hash))?;
+        checkout_commit(&repo_root, &hash)?;
         Ok(CheckoutResponse {
             target,
             is_new_branch: false,
@@ -53,9 +62,11 @@ pub fn execute_at(
             // back as a missing object. The caller had to read the
             // remote-tracking ref itself and check out the raw hash.
             Remote::Branch { hash, .. } => {
+                let object = ObjectHash::from_hex(hash.clone());
+                refuse_if_work_would_be_lost(&repo_root, &object, force, &target)?;
                 write_ref(&repo_root, &format!("heads/{}", target), &hash)?;
                 update_head(&repo_root, &target)?;
-                checkout_commit(&repo_root, &ObjectHash::from_hex(hash))?;
+                checkout_commit(&repo_root, &object)?;
                 Ok(CheckoutResponse {
                     target,
                     is_new_branch: true,
@@ -177,6 +188,144 @@ fn resolve_remote(
                 .collect(),
         )),
     }
+}
+
+/// Refuse a checkout that would overwrite uncommitted work.
+///
+/// `checkout` wrote every blob of the target tree over whatever was on disk
+/// and returned `{"status":"ok"}`. Driven before this guard existed: with an
+/// uncommitted edit to `a.txt`, `checkout feature` reported success and the
+/// edit was gone.
+///
+/// The test is whether the bytes on disk exist in history. A file whose disk
+/// content matches the committed version is replaced harmlessly -- the old
+/// content is still in HEAD. A file whose disk content matches neither the
+/// committed version nor what the checkout would write holds work that exists
+/// only on disk, and overwriting it destroys it outright.
+///
+/// Staging is deliberately *not* enough to make a file safe. `add` does write
+/// a blob, so the content survives as an object -- but `checkout_commit`
+/// rebuilds the index from the target tree, which destroys the only reference
+/// to that hash. "Recoverable by hash" with the hash recorded nowhere is not
+/// recoverable, and an earlier version of this guard let staged edits through
+/// on exactly that reasoning. It was wrong, and `git` refuses this case too.
+fn refuse_if_work_would_be_lost(
+    repo_root: &Path,
+    commit_hash: &ObjectHash,
+    force: bool,
+    target: &str,
+) -> Result<(), crate::errors::LitError> {
+    if force {
+        return Ok(());
+    }
+    let store = ObjectStore::new(repo_root);
+
+    let mut target_files = std::collections::BTreeMap::new();
+    flatten_tree(
+        &store,
+        &tree_of(&store, commit_hash)?,
+        "",
+        &mut target_files,
+    )?;
+
+    // HEAD's own tree: the content that is already safely in history.
+    let mut committed = std::collections::BTreeMap::new();
+    if let Ok(head) = crate::core::read_head(repo_root) {
+        let head_hash = ObjectHash::from_hex(head);
+        if let Ok(head_tree) = tree_of(&store, &head_hash) {
+            flatten_tree(&store, &head_tree, "", &mut committed)?;
+        }
+    }
+
+    let mut at_risk = Vec::new();
+    for (path, target_blob) in &target_files {
+        let full_path = repo_root.join(path);
+        if !full_path.exists() {
+            // Nothing there to lose; the checkout creates it.
+            continue;
+        }
+        let on_disk = match fs::read(&full_path) {
+            Ok(bytes) => bytes,
+            // Present but unreadable. It cannot be compared, so it cannot be
+            // declared safe to overwrite.
+            Err(_) => {
+                at_risk.push(path.clone());
+                continue;
+            }
+        };
+        if on_disk == blob_bytes(&store, target_blob)? {
+            // The checkout would write what is already there.
+            continue;
+        }
+        let matches_history = match committed.get(path) {
+            Some(head_blob) => on_disk == blob_bytes(&store, head_blob)?,
+            None => false,
+        };
+        if !matches_history {
+            at_risk.push(path.clone());
+        }
+    }
+
+    if at_risk.is_empty() {
+        return Ok(());
+    }
+
+    Err(crate::errors::LitError::general(format!(
+        "Checking out '{}' would overwrite {} file(s) holding changes that are not in \
+         any commit, so they could not be recovered afterwards: {}. Commit them, stash \
+         them, or pass --force to discard them.",
+        target,
+        at_risk.len(),
+        at_risk.join(", ")
+    )))
+}
+
+fn tree_of(store: &ObjectStore, commit_hash: &ObjectHash) -> Result<Tree, crate::errors::LitError> {
+    let commit = match store.read(commit_hash)? {
+        Object::Commit(c) => c,
+        _ => return Err("Not a commit".into()),
+    };
+    match store.read(&commit.tree)? {
+        Object::Tree(t) => Ok(t),
+        _ => Err("Not a tree".into()),
+    }
+}
+
+fn blob_bytes(store: &ObjectStore, hash: &ObjectHash) -> Result<Vec<u8>, crate::errors::LitError> {
+    match store.read(hash)? {
+        Object::Blob(b) => Ok(b.content),
+        _ => Err("Expected blob".into()),
+    }
+}
+
+/// Every blob in `tree`, keyed by full path, following subtrees.
+fn flatten_tree(
+    store: &ObjectStore,
+    tree: &Tree,
+    prefix: &str,
+    out: &mut std::collections::BTreeMap<String, ObjectHash>,
+) -> Result<(), crate::errors::LitError> {
+    for entry in &tree.entries {
+        let path = if prefix.is_empty() {
+            entry.name.clone()
+        } else {
+            format!("{}/{}", prefix, entry.name)
+        };
+        match entry.object_type.as_str() {
+            "blob" => {
+                out.insert(path, entry.hash.clone());
+            }
+            "tree" => {
+                let subtree = match store.read(&entry.hash)? {
+                    Object::Tree(t) => t,
+                    _ => return Err("Expected tree".into()),
+                };
+                flatten_tree(store, &subtree, &path, out)?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 fn checkout_commit(

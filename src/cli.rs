@@ -331,6 +331,10 @@ enum Commands {
         /// Create new branch
         #[arg(short, long)]
         b: bool,
+
+        /// Discard uncommitted changes to files this checkout would overwrite
+        #[arg(long)]
+        force: bool,
     },
 
     /// Join two or more development histories together
@@ -1944,7 +1948,9 @@ fn run() {
         Commands::Branch { name, delete, all } => {
             run!(commands::branch::execute(name, delete, all))
         }
-        Commands::Checkout { target, b } => run!(commands::checkout::execute(target, b)),
+        Commands::Checkout { target, b, force } => {
+            run!(commands::checkout::execute(target, b, force))
+        }
         Commands::Merge { branch, strategy } => {
             run!(commands::merge::execute(branch, strategy))
         }
