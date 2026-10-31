@@ -32,9 +32,11 @@ pub fn execute_begin() -> Result<TransactionResponse, crate::errors::LitError> {
     let lock = lock_path(&repo_root);
 
     if lock.exists() {
-        return Err(
-            "Another transaction is in progress. Use 'lit tx rollback' to abort it.".into(),
-        );
+        return Err(format!(
+            "Another transaction is in progress. Use '{} tx rollback' to abort it.",
+            crate::progname::get()
+        )
+        .into());
     }
 
     let tx_id = uuid::Uuid::new_v4().to_string();

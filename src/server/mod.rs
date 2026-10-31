@@ -227,8 +227,9 @@ impl ServerContext {
         if users.is_empty() {
             return Err(format!(
                 "No accounts exist in {}.\n\
-                 Create the first administrator with:  lit server user add <name> --role admin",
-                options.users_path.display()
+                 Create the first administrator with:  {} server user add <name> --role admin",
+                options.users_path.display(),
+                crate::progname::get()
             ));
         }
 

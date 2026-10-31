@@ -143,8 +143,10 @@ pub fn execute_at(
             fast_forward: false,
             commit_hash: None,
             message: format!(
-                "CONFLICT: Merge of '{}' has {} conflicting file(s). Use 'lit resolve' to resolve.",
-                branch, conflict_count
+                "CONFLICT: Merge of '{}' has {} conflicting file(s). Use '{} resolve' to resolve.",
+                branch,
+                conflict_count,
+                crate::progname::get()
             ),
             has_conflicts: true,
             file_results,

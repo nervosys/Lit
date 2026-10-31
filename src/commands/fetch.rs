@@ -97,7 +97,8 @@ fn get_remote_url(
 
     if !config_path.exists() {
         return Err(format!(
-            "No remotes configured. Use 'lit remote add {} <url>'",
+            "No remotes configured. Use '{} remote add {} <url>'",
+            crate::progname::get(),
             remote_name
         )
         .into());

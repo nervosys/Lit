@@ -213,7 +213,18 @@ impl LitError {
             {
                 vec![
                     "This directory, and no parent of it, holds a .ironvcs or .lit metadata directory",
-                    "Run `ironvcs init` to create a repository here",
+                    {
+                        static INIT_HERE: std::sync::OnceLock<String> =
+                            std::sync::OnceLock::new();
+                        INIT_HERE
+                            .get_or_init(|| {
+                                format!(
+                                    "Run `{} init` to create a repository here",
+                                    crate::progname::get()
+                                )
+                            })
+                            .as_str()
+                    },
                     "Or change to a directory inside an existing repository -- the search walks upwards from the working directory",
                     "A repository created by IronVCS 2.x or Lit uses .lit and is still read, so an old repository is not the cause",
                 ]
@@ -232,6 +243,60 @@ impl LitError {
                     "That is what an interrupted `migrate-layout` leaves behind",
                     "Compare refs/heads and HEAD in each, keep the one with the history you want, and move the other aside rather than deleting it",
                     "Nothing was changed; IronVCS refuses to write until there is one metadata directory",
+                ]
+            }
+            // The four states below are recoverable, and each already had a
+            // message naming the exact command that recovers it. None of those
+            // messages ever reached a caller: `Display` sanitizes every
+            // `General` to "Operation failed", and with no arm here the
+            // suggestions came back empty, so `--json`, `--human` and the
+            // debug log all showed the same four words. A caller could not
+            // tell "you are mid-merge" from "the object store is corrupt",
+            // which for an agent is the difference between one more command
+            // and abandoning the task.
+            //
+            // These are safe to surface: the text is authored here, and the
+            // only caller-derived parts are names the caller itself passed in.
+            LitError::General(msg) | LitError::Repository(msg)
+                if msg.contains("No bisect in progress") =>
+            {
+                vec![
+                    "No bisect is running, so there is no revision to mark good or bad",
+                    "Start one with `bisect start <bad> <good>`, then mark revisions as the search offers them",
+                    "`bisect status` reports whether a search is in progress and how many steps remain",
+                ]
+            }
+            LitError::General(msg) | LitError::Network(msg)
+                if msg.contains("No remotes configured") =>
+            {
+                vec![
+                    "This repository has no remote by that name, so there is nothing to contact",
+                    "Add one with `remote add <name> <url>`, then retry",
+                    "`remote list` reports the remotes this repository knows",
+                ]
+            }
+            // A conflicted merge is a success that needs work, not a failure of
+            // the merge, and the distinction is the whole point: the merge
+            // committed nothing and the working tree now holds the conflicted
+            // files. Reported as "Operation failed" it reads as "nothing
+            // happened", which is the one wrong conclusion.
+            LitError::General(msg) | LitError::Repository(msg)
+                if msg.contains("CONFLICT: Merge of") =>
+            {
+                vec![
+                    "The merge stopped on conflicting files; nothing was committed and the working tree holds the conflict markers",
+                    "`status` lists the conflicted paths",
+                    "Resolve each with `resolve <file> --strategy=ours|theirs`, or edit it by hand, then `resolve --continue`",
+                    "`merge --abort` returns the tree to its pre-merge state if you would rather not resolve now",
+                ]
+            }
+            LitError::General(msg) | LitError::Repository(msg)
+                if msg.contains("Another transaction is in progress") =>
+            {
+                vec![
+                    "A transaction is already open, and transactions do not nest",
+                    "Finish it with `tx commit`, or discard its changes with `tx rollback`",
+                    "An interrupted process leaves the transaction open; the write-ahead log makes a rollback safe",
                 ]
             }
             // A remote's rejection is the remote's answer, not this process's

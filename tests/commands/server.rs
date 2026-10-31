@@ -738,9 +738,15 @@ fn a_server_with_no_accounts_refuses_to_bind() {
         Err(e) => {
             let msg = e.internal_message();
             assert!(msg.contains("No accounts exist"), "{}", msg);
+            // Asserted against `progname` rather than a literal: the message
+            // names whichever of the two installed commands the caller
+            // invoked, and pinning the spelling here would make this test
+            // fail for `lit` users while passing for `ironvcs` ones.
+            let expected = format!("{} server user add", ironvcs::progname::get());
             assert!(
-                msg.contains("lit server user add"),
-                "the refusal should say how to fix it: {}",
+                msg.contains(&expected),
+                "the refusal should say how to fix it, naming `{}`: {}",
+                expected,
                 msg
             );
         }

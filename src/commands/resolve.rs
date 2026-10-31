@@ -136,8 +136,11 @@ pub fn execute(
             resolved_files,
             remaining_conflicts: 0,
             merge_complete: false,
-            message: "All conflicts resolved. Run 'lit resolve --continue' to finalize the merge."
-                .to_string(),
+            message: format!(
+                "All conflicts resolved. Run '{} resolve --continue' to finalize the merge.",
+                crate::progname::get()
+            )
+            .to_string(),
         })
     } else {
         // Write updated conflict state

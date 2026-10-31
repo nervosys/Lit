@@ -1063,6 +1063,6 @@ mod tests {
             Err(e) => e,
         };
         assert!(err.contains("No accounts exist"));
-        assert!(err.contains("lit server user add"));
+        assert!(err.contains("ironvcs server user add"));
     }
 }

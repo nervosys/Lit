@@ -1765,15 +1765,8 @@ fn layout_for_new(compat_layout: bool) -> core::layout::Layout {
 fn parse_args() -> Cli {
     use clap::{CommandFactory, FromArgMatches};
 
-    let invoked_as = std::env::args_os()
-        .next()
-        .map(PathBuf::from)
-        .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()));
-
-    let name = match invoked_as.as_deref() {
-        Some("lit") => "lit",
-        _ => "ironvcs",
-    };
+    // Records the invoked name for every later message, not just for clap.
+    let name = crate::progname::init();
 
     let matches = Cli::command().name(name).bin_name(name).get_matches();
     match Cli::from_arg_matches(&matches) {

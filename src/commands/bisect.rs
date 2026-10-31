@@ -188,7 +188,11 @@ fn collect_commits_between(
 fn load_bisect_state(repo_root: &std::path::Path) -> Result<BisectState, crate::errors::LitError> {
     let path = crate::core::layout::metadata_dir(repo_root).join("bisect.json");
     if !path.exists() {
-        return Err("No bisect in progress. Run `lit bisect start` first.".into());
+        return Err(format!(
+            "No bisect in progress. Run `{} bisect start` first.",
+            crate::progname::get()
+        )
+        .into());
     }
     let data =
         fs::read_to_string(&path).map_err(|e| format!("Failed to read bisect state: {}", e))?;

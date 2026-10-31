@@ -47,6 +47,7 @@ pub mod identity;
 pub mod network;
 /// Machine-readable ontology and JSON Schema generation for agent discovery
 pub mod ontology;
+pub mod progname;
 /// Typed response structs for all 42+ CLI commands
 pub mod response;
 /// Self-hosting server: accounts, roles, sessions, TLS, and audit wiring
