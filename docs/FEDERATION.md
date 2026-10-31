@@ -1,6 +1,6 @@
 # Decentralized Features
 
-IronVCS v1.1 introduces decentralized identity, capability delegation, local-first collaboration tools, and peer-to-peer federation — enabling fully autonomous agent workflows without centralized servers.
+IronVCS 1.1 introduced decentralized identity, capability delegation, local-first collaboration tools, and peer-to-peer federation — enabling fully autonomous agent workflows without centralized servers.
 
 ## DID Identity
 

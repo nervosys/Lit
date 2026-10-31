@@ -380,7 +380,7 @@ IronVCS is ready for deployment in environments where:
 ---
 
 **Project**: IronVCS - The Agentic-First Distributed VCS  
-**Version**: 1.0.0  
+**Version**: 3.0.0  
 **Language**: Rust  
 **License**: AGPL-3.0-or-later  
 **Status**: Production Ready

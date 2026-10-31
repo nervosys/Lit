@@ -34,13 +34,13 @@ ironvcs config set airgap.strict_mode true
 
 ### Enable Airgap Mode (Configuration File)
 
-Create or edit `~/.lit/airgap.toml`:
+Create or edit `~/.ironvcs/airgap.toml` (`~/.lit/` is still read if it already exists):
 
 ```toml
 enabled = true
 strict_mode = false  # Set to true to block network shares
 audit_log = true
-audit_log_path = "~/.lit/airgap_audit.log"
+audit_log_path = "~/.ironvcs/airgap_audit.log"
 
 # Allowed transport types
 allowed_transports = [
@@ -186,7 +186,7 @@ $ ironvcs --airgapped clone file:///mnt/usb/repo.lit
 
 All transport access attempts are logged (enabled by default).
 
-**Log location**: `~/.lit/airgap_audit.log`
+**Log location**: `~/.ironvcs/airgap_audit.log`
 
 ```
 2025-10-24T10:30:45Z | AIRGAP TRANSPORT | FileProtocol | /mnt/usb/repo.lit
@@ -197,7 +197,7 @@ All transport access attempts are logged (enabled by default).
 Disable logging (not recommended for security):
 
 ```bash
-# Edit ~/.lit/airgap.toml
+# Edit ~/.ironvcs/airgap.toml
 audit_log = false
 ```
 
@@ -224,7 +224,7 @@ Attempts to access non-whitelisted paths will be blocked:
 ```bash
 $ ironvcs clone /media/unknown_usb/repo
 Error: 🚫 AIRGAP MODE: Removable media path '/media/unknown_usb/repo' 
-is not in the allowed list. Configure allowed media in ~/.lit/airgap.toml
+is not in the allowed list. Configure allowed media in ~/.ironvcs/airgap.toml
 ```
 
 ---
@@ -290,7 +290,7 @@ Use USB/removable media only.
 
 ### Airgap Configuration File
 
-**Location**: `~/.lit/airgap.toml`
+**Location**: `~/.ironvcs/airgap.toml`
 
 ```toml
 # Enable airgap mode globally
@@ -317,7 +317,7 @@ allowed_shares = []
 audit_log = true
 
 # Audit log path
-audit_log_path = "~/.lit/airgap_audit.log"
+audit_log_path = "~/.ironvcs/airgap_audit.log"
 ```
 
 ### View Current Configuration
@@ -348,9 +348,9 @@ Allowed Networks:
 
 [security]
 Network Audit Log: enabled
-Network Audit Log Path: ~/.lit/audit.log
+Network Audit Log Path: ~/.ironvcs/audit.log
 Airgap Audit Log: enabled
-Airgap Audit Log Path: ~/.lit/airgap_audit.log
+Airgap Audit Log Path: ~/.ironvcs/airgap_audit.log
 ```
 
 ---
@@ -445,7 +445,7 @@ ironvcs commit -m "Classified feature" --sign
 ironvcs config show
 
 # Check audit logs
-tail -f ~/.lit/airgap_audit.log
+tail -f ~/.ironvcs/airgap_audit.log
 ```
 
 ---
@@ -478,7 +478,7 @@ Error: 🚫 AIRGAP MODE: Removable media path '/media/usb2'
 is not in the allowed list.
 ```
 
-**Solution**: Add to `~/.lit/airgap.toml`:
+**Solution**: Add to `~/.ironvcs/airgap.toml`:
 ```toml
 allowed_media = ["/media/usb1", "/media/usb2"]
 ```
@@ -588,7 +588,7 @@ For controlled technical data:
 
 For issues or questions about airgap mode:
 
-1. Check audit logs: `~/.lit/airgap_audit.log`
+1. Check audit logs: `~/.ironvcs/airgap_audit.log`
 2. Review configuration: `ironvcs config show`
 3. Test transport detection: `ironvcs --airgapped clone <test-path>`
 

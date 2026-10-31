@@ -121,6 +121,27 @@ is:
 
 ### Loose ends
 
+Two things found while closing the `checkout` item, both worth keeping in mind
+as patterns rather than as fixed bugs:
+
+- **The eighth instance, and the one that bit me twice.** `LitError`'s `Display`
+  sanitizes every `General` to "Operation failed", so a message is invisible
+  unless `suggestions()` has an arm matching it. Six states had carefully
+  written messages that no caller had ever seen. I then shipped the `checkout`
+  refusals with the same defect *in the same session*, caught only because I
+  ran the real binary rather than trusting the unit tests -- the tests asserted
+  on `internal_message()`, which bypasses the sanitization entirely. **If you
+  add an error whose message is meant to be read, add the `suggestions()` arm
+  in the same change, and verify it through the binary.** A test that reads
+  `internal_message()` proves nothing about what a caller sees.
+
+- **A comment was the authority for a constant, and it was wrong.**
+  `ObjectHash`'s doc comment said hashes are 128 hex characters; they are 192.
+  I took the number from the comment, and the result rejected every real hash.
+  The length is now `ObjectHash::HEX_LEN`, pinned by a test against a hash the
+  code produces. Prefer deriving a fact from the code over copying it from
+  prose next to the code.
+
 - `ironvcs.nervosys.ai` is published in output as of this release and must
   serve two documents: the ontology namespace (`/ontology/v1#`, `/ontology/vcs#`)
   and the JSON-LD API context (`/api/v1/context.jsonld`). `lit-vcs.dev`, the
@@ -139,9 +160,10 @@ is:
   whether anything else in this repository inherited the same `.com` typo
   before it reaches output — the ontology and the API context were the two
   places that published a hostname, and both are now correct.
-- `checkout <name>` still does not fall back to
-  `refs/remotes/<remote>/<name>`, so a branch a clone fetched cannot be checked
-  out by name. Read the remote-tracking ref and check out the hash.
+- ~~`checkout <name>` does not fall back to `refs/remotes/<remote>/<name>`~~ --
+  **done.** A bare name resolves against the remote-tracking refs; one match
+  creates the local branch, `<remote>/<branch>` checks out detached, and a name
+  two remotes claim is refused rather than guessed.
 - `clone` has no `--branch`, `--rev` or `--depth`.
 - No machine credential: there is no long-lived, revocable, read-scoped token,
   so an automated cloner stores a username and password and logs in per clone.

@@ -1,7 +1,7 @@
 # Security Policy
 
 **Project**: IronVCS - Git Over Intranet  
-**Version**: 0.2.0  
+**Version**: 3.0.0  
 **Last Updated**: October 25, 2025
 
 ---
@@ -20,7 +20,7 @@
 If you discover a security vulnerability in IronVCS, please report it responsibly:
 
 1. **DO NOT** open a public GitHub issue
-2. Email: security@lit-vcs.example.com
+2. Email: security@nervosys.ai
 3. Include:
    - Description of the vulnerability
    - Steps to reproduce
@@ -198,7 +198,7 @@ struct DualEncryptionKey {
 
 ## Security Roadmap
 
-### v0.2.0 (Current - October 2025)
+### v0.2.0 (October 2025)
 - ✅ CRITICAL security fixes (memory safety, atomic operations, nonce uniqueness)
 - ✅ HIGH security fixes (strong passphrases, verification hash)
 - ✅ MEDIUM fixes (rate limiting, error sanitization, key distribution docs)
@@ -221,7 +221,7 @@ struct DualEncryptionKey {
 
 ## Security Contacts
 
-- **Security Team**: security@lit-vcs.example.com
+- **Security Team**: security@nervosys.ai
 - **Bug Bounty**: Not currently available
 - **PGP Key**: (Public key for encrypted vulnerability reports)
 

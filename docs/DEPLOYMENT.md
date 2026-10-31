@@ -69,13 +69,15 @@ For air-gapped environments:
    ```
 
 2. Copy binary to target machine:
-   - Windows: `target/release/lit.exe`
-   - Linux/macOS: `target/release/lit`
+   - Windows: `target/release/ironvcs.exe`
+   - Linux/macOS: `target/release/ironvcs`
 
 3. Place in PATH:
-   - Windows: `C:\Program Files\Lit\lit.exe`
-   - Linux: `/usr/local/bin/lit`
-   - macOS: `/usr/local/bin/lit`
+   - Windows: `C:\Program Files\IronVCS\ironvcs.exe`
+   - Linux: `/usr/local/bin/ironvcs`
+   - macOS: `/usr/local/bin/ironvcs`
+
+   `lit` is installed alongside as an alias binary (`C:\Program Files\IronVCS\lit.exe`, `/usr/local/bin/lit`), so existing scripts keep working.
 
 ## Configuration
 
@@ -104,7 +106,7 @@ allowed_hosts = [
 audit_log = true
 
 # Log file location
-audit_log_path = "~/.lit/audit.log"
+audit_log_path = "~/.ironvcs/audit.log"  # ~/.lit/ is still read if it already exists
 ```
 
 ### Network Configuration Steps
@@ -141,13 +143,13 @@ audit_log_path = "~/.lit/audit.log"
 #### File Permissions (Linux/macOS)
 ```bash
 chmod 600 ~/.litconfig
-chmod 700 ~/.lit/
+chmod 700 ~/.ironvcs/
 ```
 
 #### Audit Log Setup
 ```bash
 # Create audit directory
-mkdir -p ~/.lit
+mkdir -p ~/.ironvcs
 
 # Enable logging in config
 # (already in .litconfig)
@@ -325,13 +327,13 @@ cargo install --path .
 #### Audit Log Review
 ```bash
 # View recent activity
-tail -n 50 ~/.lit/audit.log
+tail -n 50 ~/.ironvcs/audit.log
 
 # Search for specific operations
-grep "NETWORK ACCESS" ~/.lit/audit.log
+grep "NETWORK ACCESS" ~/.ironvcs/audit.log
 
 # Monitor in real-time
-tail -f ~/.lit/audit.log
+tail -f ~/.ironvcs/audit.log
 ```
 
 #### Repository Health
@@ -413,13 +415,13 @@ ironvcs <command>
 
 ```bash
 # Count network attempts
-grep -c "NETWORK ACCESS" ~/.lit/audit.log
+grep -c "NETWORK ACCESS" ~/.ironvcs/audit.log
 
 # Find failed attempts (future)
-grep "ERROR" ~/.lit/audit.log
+grep "ERROR" ~/.ironvcs/audit.log
 
 # Activity by date
-grep "2025-10-23" ~/.lit/audit.log
+grep "2025-10-23" ~/.ironvcs/audit.log
 ```
 
 ## Security Checklist
@@ -450,7 +452,7 @@ ironvcs <command> --help    # Command-specific help
 ```
 
 ### Logs
-- Audit log: `~/.lit/audit.log`
+- Audit log: `~/.ironvcs/audit.log`
 - Build log: Check cargo output
 - Application log: stderr output
 
@@ -522,11 +524,11 @@ host.
 ### File Locations
 - **Binary**: `~/.cargo/bin/lit`
 - **Config**: `~/.litconfig`
-- **Audit Log**: `~/.lit/audit.log`
+- **Audit Log**: `~/.ironvcs/audit.log`
 - **Repository**: `.ironvcs/` in project root
 
 ---
 
 **Document Version**: 2.0  
 **Last Updated**: March 2026  
-**For IronVCS Version**: 1.0.0
+**For IronVCS Version**: 3.0.0

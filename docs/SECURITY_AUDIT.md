@@ -1,6 +1,6 @@
-# IronVCS VCS — DoD Security Audit Report
+# IronVCS — DoD Security Audit Report
 
-**Version:** 1.0.0  
+**Version audited:** IronVCS 1.0.0 (historical; not re-run against 3.0.0)  
 **Date:** 2026-04-01  
 **Remediation Date:** 2026-04-01  
 **Auditor:** Automated security analysis  
@@ -11,7 +11,7 @@
 
 ## Executive Summary
 
-IronVCS VCS v1.0.0 demonstrates a **strong security posture** for a v1 release. The codebase uses FIPS-approved cryptographic algorithms, constant-time comparisons for authentication, proper memory zeroization for secrets, and defense-in-depth features (airgap mode, LAN-only network validation, sandboxed execution). **No CRITICAL or HIGH severity findings** were identified. The audit identified **5 MEDIUM**, **4 LOW**, and **5 INFORMATIONAL** findings. **All findings have been remediated** (12 fixed, 2 accepted risk with documented justification).
+IronVCS 1.0.0 demonstrates a **strong security posture** for a v1 release. This is a historical point-in-time audit of 1.0.0; it has not been re-run against the current 3.0.0 release. The codebase uses FIPS-approved cryptographic algorithms, constant-time comparisons for authentication, proper memory zeroization for secrets, and defense-in-depth features (airgap mode, LAN-only network validation, sandboxed execution). **No CRITICAL or HIGH severity findings** were identified. The audit identified **5 MEDIUM**, **4 LOW**, and **5 INFORMATIONAL** findings. **All findings have been remediated** (12 fixed, 2 accepted risk with documented justification).
 
 | Severity | Count |
 | -------- | ----- |

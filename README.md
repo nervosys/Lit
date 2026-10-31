@@ -90,11 +90,11 @@ ironvcs init
 # Stage and commit
 ironvcs add src/
 ironvcs commit -m "implement feature X"
-# → {"status":"ok","command":"commit","hash":"abc123...","tree":"def456..."}
+# → {"status":"ok","command":"commit","hash":"abc123...","short_hash":"abc123d","tree":"def456...","parent":"...","author":"...","message":"implement feature X","timestamp":1719000000}
 
 # Check status
 ironvcs status
-# → {"status":"ok","command":"status","branch":"main","staged":[],"modified":[],"clean":true}
+# → {"status":"ok","command":"status","branch":"main","head":"...","staged":[],"modified":[],"untracked":[],"clean":true}
 
 # Batch operations via JSONL stdin
 echo '{"op":"add","files":["src/a.rs"]}
@@ -254,7 +254,7 @@ Environment hygiene, applied on every platform regardless:
 
 | Measure     | Effect                                                    |
 | ----------- | --------------------------------------------------------- |
-| Working dir | Working tree copied to `.lit/sandboxes/<name>/`, cwd set there |
+| Working dir | Working tree copied to `.ironvcs/sandboxes/<name>/`, cwd set there |
 | Environment | `env_clear()`, then a small allow-list is set             |
 | Home / Temp | HOME, USERPROFILE, TEMP, TMP redirected into the sandbox  |
 | PATH        | Restricted to system directories                          |
@@ -455,13 +455,20 @@ All commands return typed `LitError` values with machine-actionable codes, not f
 {
   "status": "error",
   "command": "commit",
-  "code": "REPO_NOT_FOUND",
-  "message": "Not a lit repository (or any parent up to /)",
-  "suggestions": ["Run 'ironvcs init' to create a new repository"]
+  "error": {
+    "code": "REPO_NOT_FOUND",
+    "message": "Not in an IronVCS repository",
+    "suggestions": [
+      "This directory, and no parent of it, holds a .ironvcs or .lit metadata directory",
+      "Run `ironvcs init` to create a repository here",
+      "Or change to a directory inside an existing repository -- the search walks upwards from the working directory",
+      "A repository created by IronVCS 2.x or Lit uses .lit and is still read, so an old repository is not the cause"
+    ]
+  }
 }
 ```
 
-Error codes: `ENCRYPTION_ERROR`, `IO_ERROR`, `CONFIG_ERROR`, `NETWORK_ERROR`, `REPO_NOT_FOUND`, `OBJECT_NOT_FOUND`, `INDEX_ERROR`, `MERGE_CONFLICT`, `AUTH_FAILURE`, `INVALID_INPUT`, `PERMISSION_DENIED`, `TIMEOUT`, `PROTOCOL_ERROR`, `INTERNAL_ERROR`, `GENERAL_ERROR`.
+Error codes: `REPO_NOT_FOUND`, `REPO_CORRUPT`, `REF_NOT_FOUND`, `REF_CONFLICT`, `MERGE_CONFLICT`, `INDEX_LOCKED`, `AUTH_FAILED`, `TRANSPORT_DENIED`, `CRYPTO_ERROR`, `OBJECT_NOT_FOUND`, `INVALID_INPUT`, `NOT_IMPLEMENTED`, `IO_ERROR`, `CONFIG_ERROR`, `GENERAL_ERROR`.
 
 ## Ontology & JSON Schema
 

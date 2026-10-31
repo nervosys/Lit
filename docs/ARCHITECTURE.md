@@ -362,7 +362,7 @@ my-project/
 
 ```
 ~/.litconfig                     # Global configuration (TOML)
-~/.lit/
+~/.ironvcs/                      # `~/.lit/` is still read if it already exists
     └── audit.log               # Network access log
 ```
 
@@ -411,7 +411,7 @@ my-project/
 4. **Audit Logging**
    - Log all network access attempts
    - Include timestamp and URL
-   - Store in `~/.lit/audit.log`
+   - Store in `~/.ironvcs/audit.log`
 
 ### Access Control Flow
 

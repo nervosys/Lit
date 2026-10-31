@@ -139,16 +139,16 @@ enabled = true
 # Path to the encrypted key file, which stores the salt for key derivation.
 #
 # Leave it out. IronVCS then gives this repository a key file of its own, under
-# ~/.lit/keys/, and writes the path it chose back into this file.
+# ~/.ironvcs/keys/, and writes the path it chose back into this file. (~/.lit/ is still read if it already exists.)
 #
 # Naming one explicitly is supported, but a path shared between repositories
 # can only ever hold one passphrase: the second repository to use it either
 # reuses the first one's passphrase or fails with "Invalid passphrase" for a
-# passphrase that is perfectly correct. `key_file = "~/.lit/encryption.key"`
+# passphrase that is perfectly correct. `key_file = "~/.ironvcs/encryption.key"`
 # was the documented value in every example before 1.6.0, so in practice every
 # repository on a machine collided on one file.
 #
-# key_file = "~/.lit/keys/my-project.key"
+# key_file = "~/.ironvcs/keys/my-project.key"
 
 # FIPS mode (strict FIPS 140-3 compliance)
 fips_mode = true
@@ -161,11 +161,11 @@ cache_timeout_secs = 300
 
 ### Where the Key File Lives
 
-Each repository gets its own key file, under `~/.lit/keys/`, named after the
+Each repository gets its own key file, under `~/.ironvcs/keys/`, named after the
 repository directory and a digest of its path:
 
 ```
-~/.lit/keys/my-project-3f9a1c7b2e40.key
+~/.ironvcs/keys/my-project-3f9a1c7b2e40.key
 ```
 
 Two properties are deliberate:
@@ -272,7 +272,7 @@ expires, where an exported variable lasts as long as the shell.
 
 ### Key File
 
-**Location**: `~/.lit/encryption.key` (user home directory)
+**Location**: `~/.ironvcs/encryption.key` (user home directory)
 
 This file contains:
 - **Salt** (16 bytes): Random salt for PBKDF2 key derivation
@@ -335,7 +335,7 @@ ironvcs log
 
 # Or keep it out of the environment, where other processes running as you can
 # read it, by pointing at a file only you can read.
-export IRONVCS_PASSPHRASE_FILE=~/.lit/passphrase
+export IRONVCS_PASSPHRASE_FILE=~/.ironvcs/passphrase
 ironvcs status
 
 # Clone encrypted repository
@@ -525,17 +525,17 @@ company2024
 
 ### 3. **Key File Protection**
 
-The `~/.lit/encryption.key` file should be:
+The `~/.ironvcs/encryption.key` file should be:
 - **Backed up** securely (without it, different keys will be derived)
 - **Protected** with file permissions (e.g., `chmod 600` on Unix)
 - **Not shared** publicly (contains salt for key derivation)
 
 ```bash
 # Set restrictive permissions on key file
-chmod 600 ~/.lit/encryption.key
+chmod 600 ~/.ironvcs/encryption.key
 
 # Backup key file securely
-cp ~/.lit/encryption.key ~/secure-backup/lit-key-$(date +%Y%m%d).key
+cp ~/.ironvcs/encryption.key ~/secure-backup/lit-key-$(date +%Y%m%d).key
 ```
 
 ### 4. **Data Protection**
@@ -759,10 +759,10 @@ cp -r backup/.ironvcs/objects .ironvcs/
 **Solution**:
 ```bash
 # Restore key file from backup
-cp ~/secure-backup/lit-key-20251024.key ~/.lit/encryption.key
+cp ~/secure-backup/lit-key-20251024.key ~/.ironvcs/encryption.key
 
 # Or re-initialize (will create new salt - incompatible with old data!)
-rm ~/.lit/encryption.key
+rm ~/.ironvcs/encryption.key
 # Next operation will create new key file
 ```
 

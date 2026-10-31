@@ -177,7 +177,7 @@ origin  ironvcs://192.168.1.100/secure-repo.lit
 
 # Try to add invalid remote (Internet)
 $ ironvcs remote add github http://github.com/user/repo.git
-Error: Invalid protocol 'http'. Only 'lit://' protocol is allowed for intranet operations
+Error: Invalid protocol 'http'. Only 'ironvcs://' (or legacy 'lit://') protocol is allowed for intranet operations
 
 # Add another intranet remote
 $ ironvcs remote add backup ironvcs://10.0.1.50/backup-repo.lit
@@ -207,7 +207,7 @@ Allowed Hosts:
 
 [security]
 Audit Log: enabled
-Audit Log Path: ~/.lit/audit.log
+Audit Log Path: ~/.ironvcs/audit.log  (~/.lit/ is still read if it already exists)
 
 # Get specific config value
 $ ironvcs config get network.allowed_networks
@@ -220,12 +220,12 @@ $ ironvcs config get network.allowed_networks
 
 ```bash
 # View audit log
-$ cat ~/.lit/audit.log
+$ cat ~/.ironvcs/audit.log
 2025-10-23T14:50:00Z | NETWORK ACCESS | ironvcs://192.168.1.100/secure-repo.lit
 2025-10-23T14:51:30Z | NETWORK ACCESS | ironvcs://10.0.1.50/backup-repo.lit
 
 # Monitor network access in real-time
-$ tail -f ~/.lit/audit.log
+$ tail -f ~/.ironvcs/audit.log
 ```
 
 ## Example 8: Working with Detached HEAD

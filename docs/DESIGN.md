@@ -149,7 +149,7 @@ $ ironvcs status
 $ ironvcs status --human
 On branch main
 Changes to be committed:
-  modified:   src/main.rs
+  new file:   src/main.rs
 
 Changes not staged for commit:
   modified:   README.md
@@ -193,10 +193,21 @@ echo '{"op":"add","files":["src/a.rs","src/b.rs"]}
 {"op":"commit","message":"refactor auth module","author":"agent-1"}
 {"op":"branch","name":"feature/new-api","create":true}' | ironvcs batch
 
-# Returns one JSON response per operation:
-{"status":"ok","command":"add","files_added":2}
-{"status":"ok","command":"commit","hash":"abc123...","tree":"def456..."}
-{"status":"ok","command":"branch","name":"feature/new-api","created":true}
+# Returns one envelope for the whole batch, with one entry per operation in "results":
+{
+  "status": "ok",
+  "command": "batch",
+  "total": 3,
+  "succeeded": 3,
+  "failed": 0,
+  "atomic": false,
+  "dry_run": false,
+  "results": [
+    {"index": 0, "command": "add", "status": "ok", "result": {"files_added": 2}, "error": null},
+    {"index": 1, "command": "commit", "status": "ok", "result": {"hash": "abc123...", "short_hash": "abc123d", "tree": "def456...", "parent": "789xyz...", "author": "agent-1", "message": "refactor auth module", "timestamp": 1719000000}, "error": null},
+    {"index": 2, "command": "branch", "status": "ok", "result": {"action": "create", "name": "feature/new-api"}, "error": null}
+  ]
+}
 ```
 
 ### HTTP/gRPC API Server
@@ -219,9 +230,13 @@ Authorization: Bearer $IRONVCS_TOKEN
 # Response
 {
   "status": "ok",
+  "command": "commit",
   "hash": "abc123...",
+  "short_hash": "abc123d",
   "tree": "def456...",
   "parent": "789xyz...",
+  "author": "agent-7",
+  "message": "implement feature X",
   "timestamp": 1719000000
 }
 ```
@@ -402,16 +417,24 @@ The `metadata` field is a free-form JSON object that agents can populate with co
           "new_start": 10,
           "new_count": 5,
           "lines": [
-            {"type": "context", "content": "fn main() {"},
-            {"type": "delete",  "content": "    println!(\"old\");"},
-            {"type": "add",     "content": "    println!(\"new\");"},
-            {"type": "add",     "content": "    init_logging();"},
-            {"type": "context", "content": "}"}
+            {"kind": "context", "content": "fn main() {"},
+            {"kind": "remove",  "content": "    println!(\"old\");"},
+            {"kind": "add",     "content": "    println!(\"new\");"},
+            {"kind": "add",     "content": "    init_logging();"},
+            {"kind": "context", "content": "}"}
           ]
         }
       ]
     }
-  ]
+  ],
+  "stats": [
+    {"path": "src/main.rs", "additions": 2, "deletions": 1, "status": "modified"}
+  ],
+  "stat_only": false,
+  "word_diff": false,
+  "files_changed": 1,
+  "total_additions": 2,
+  "total_deletions": 1
 }
 ```
 
@@ -435,27 +458,18 @@ When conflicts occur, they are returned as structured data, not `<<<<<<<` marker
 
 ```json
 {
-  "status": "conflict",
+  "status": "ok",
   "command": "merge",
-  "conflicts": [
-    {
-      "path": "src/auth.rs",
-      "hunks": [
-        {
-          "base": ["fn authenticate() {", "    check_token()"],
-          "ours": ["fn authenticate() {", "    check_token()", "    log_access()"],
-          "theirs": ["fn authenticate() {", "    validate_session()"],
-          "auto_resolution": null
-        }
-      ]
-    }
+  "merged": false,
+  "fast_forward": false,
+  "commit_hash": null,
+  "message": "CONFLICT: Merge of 'feature/auth' has 1 conflicting file(s). Use 'ironvcs resolve' to resolve.",
+  "has_conflicts": true,
+  "file_results": [
+    {"path": "src/auth.rs", "status": "conflict", "conflict_count": 1},
+    {"path": "README.md", "status": "autoresolved", "conflict_count": 0}
   ],
-  "merged_files": ["src/main.rs", "README.md"],
-  "summary": {
-    "total_files": 3,
-    "auto_merged": 2,
-    "conflicted": 1
-  }
+  "strategy": "recursive"
 }
 ```
 
@@ -578,9 +592,9 @@ conflict        — When a merge conflict is detected
 
 Hooks receive structured JSON on stdin with full context about the operation. Hook scripts can be any executable; they receive the event and can return JSON to modify behavior (e.g., a `pre-commit` hook can modify the commit metadata).
 
-### Event Bus (for `ironvcs serve`)
+### Event Bus (for `ironvcs serve`) -- **not implemented**
 
-The API server provides a WebSocket endpoint at `/events` that streams repository events in real-time:
+**Not implemented.** `ironvcs serve` has no WebSocket endpoint and no `/events` route handler; the `/events` values in `src/api/mod.rs` are link entries in the API index, not a live stream. The example below shows the intended event format only and no current code emits it:
 
 ```json
 {
@@ -689,11 +703,6 @@ All errors have a structured code for programmatic handling:
   "error": {
     "code": "REF_CONFLICT",
     "message": "Non-fast-forward update to refs/heads/main",
-    "details": {
-      "local_head": "abc123...",
-      "remote_head": "def456...",
-      "common_ancestor": "789xyz..."
-    },
     "suggestions": [
       "Run 'lit pull origin main' to integrate remote changes",
       "Run 'lit push origin main --force' to overwrite (destructive)"

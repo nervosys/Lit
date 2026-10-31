@@ -8,7 +8,7 @@
 
 ## Overview
 
-This guide provides best practices for securely distributing the IronVCS encryption key file (`~/.lit/encryption.key`) between systems. The key file contains cryptographic material that **must be protected** during transfer.
+This guide provides best practices for securely distributing the IronVCS encryption key file (`~/.ironvcs/encryption.key`; `~/.lit/` is still read if it already exists) between systems. The key file contains cryptographic material that **must be protected** during transfer.
 
 ⚠️ **WARNING**: Improper key distribution can compromise the security of all encrypted repositories.
 
@@ -36,12 +36,12 @@ While the key file itself does not contain the encryption key (which is derived 
 
 1. **Email** - Emails are typically unencrypted and stored on multiple servers
    ```bash
-   ❌ WRONG: echo "~/.lit/encryption.key" | mail -a ~/.lit/encryption.key user@example.com
+   ❌ WRONG: echo "~/.ironvcs/encryption.key" | mail -a ~/.ironvcs/encryption.key user@example.com
    ```
 
 2. **Version Control** - Git repositories may be public or leaked
    ```bash
-   ❌ WRONG: git add ~/.lit/encryption.key
+   ❌ WRONG: git add ~/.ironvcs/encryption.key
    ```
 
 3. **Unencrypted Network Transfer** - Plain FTP, HTTP, or unencrypted network shares
@@ -52,7 +52,7 @@ While the key file itself does not contain the encryption key (which is derived 
 
 4. **Cloud Storage (Without Encryption)** - Dropbox, Google Drive, etc. without encryption
    ```bash
-   ❌ WRONG: cp ~/.lit/encryption.key ~/Dropbox/
+   ❌ WRONG: cp ~/.ironvcs/encryption.key ~/Dropbox/
    ```
 
 5. **Messaging Apps** - WhatsApp, Slack, Discord, Teams (even if "encrypted")
@@ -62,7 +62,7 @@ While the key file itself does not contain the encryption key (which is derived 
 
 6. **Shared Drives** - Network drives accessible by multiple users
    ```bash
-   ❌ WRONG: cp ~/.lit/encryption.key /mnt/shared_drive/
+   ❌ WRONG: cp ~/.ironvcs/encryption.key /mnt/shared_drive/
    ```
 
 ---
@@ -77,12 +77,12 @@ While the key file itself does not contain the encryption key (which is derived 
 
 ```bash
 # On source system
-gpg --encrypt --recipient user@example.com ~/.lit/encryption.key
-scp ~/.lit/encryption.key.gpg user@destination:/tmp/
+gpg --encrypt --recipient user@example.com ~/.ironvcs/encryption.key
+scp ~/.ironvcs/encryption.key.gpg user@destination:/tmp/
 
 # On destination system
-gpg --decrypt /tmp/encryption.key.gpg > ~/.lit/encryption.key
-chmod 600 ~/.lit/encryption.key
+gpg --decrypt /tmp/encryption.key.gpg > ~/.ironvcs/encryption.key
+chmod 600 ~/.ironvcs/encryption.key
 shred -u /tmp/encryption.key.gpg  # Securely delete encrypted file
 ```
 
@@ -90,10 +90,10 @@ shred -u /tmp/encryption.key.gpg  # Securely delete encrypted file
 ```bash
 # Compare checksums to verify integrity
 # On source:
-sha256sum ~/.lit/encryption.key
+sha256sum ~/.ironvcs/encryption.key
 
 # On destination:
-sha256sum ~/.lit/encryption.key
+sha256sum ~/.ironvcs/encryption.key
 # Should match exactly
 ```
 
@@ -119,7 +119,7 @@ mkfs.ext4 /dev/mapper/secure_usb
 mount /dev/mapper/secure_usb /mnt/usb
 
 # Copy key file
-cp ~/.lit/encryption.key /mnt/usb/
+cp ~/.ironvcs/encryption.key /mnt/usb/
 sync
 
 # Unmount and close
@@ -129,8 +129,8 @@ cryptsetup close secure_usb
 # On destination system
 cryptsetup open /dev/sdX secure_usb
 mount /dev/mapper/secure_usb /mnt/usb
-cp /mnt/usb/encryption.key ~/.lit/
-chmod 600 ~/.lit/encryption.key
+cp /mnt/usb/encryption.key ~/.ironvcs/
+chmod 600 ~/.ironvcs/encryption.key
 umount /mnt/usb
 cryptsetup close secure_usb
 ```
@@ -156,13 +156,13 @@ cryptsetup close secure_usb
 **Steps**:
 ```bash
 # Convert key file to base64 for storage
-base64 ~/.lit/encryption.key > key.txt
+base64 ~/.ironvcs/encryption.key > key.txt
 
 # Store key.txt content in password manager secure note
 # On destination:
 # Retrieve from password manager, save to file
-base64 -d > ~/.lit/encryption.key
-chmod 600 ~/.lit/encryption.key
+base64 -d > ~/.ironvcs/encryption.key
+chmod 600 ~/.ironvcs/encryption.key
 ```
 
 ---
@@ -176,10 +176,10 @@ chmod 600 ~/.lit/encryption.key
 ssh-keyscan -H destination.example.com >> ~/.ssh/known_hosts
 
 # Use SCP with strict host checking
-scp -o StrictHostKeyChecking=yes ~/.lit/encryption.key user@destination:~/.lit/
+scp -o StrictHostKeyChecking=yes ~/.ironvcs/encryption.key user@destination:~/.ironvcs/
 
 # On destination, verify permissions
-chmod 600 ~/.lit/encryption.key
+chmod 600 ~/.ironvcs/encryption.key
 ```
 
 ---
@@ -190,17 +190,17 @@ chmod 600 ~/.lit/encryption.key
 
 ```bash
 # On source system
-qrencode -o key_qr.png < ~/.lit/encryption.key
+qrencode -o key_qr.png < ~/.ironvcs/encryption.key
 
 # Display QR code on screen (or print on paper)
 display key_qr.png  # Linux
 open key_qr.png     # macOS
 
 # On destination system (scan with camera)
-zbarcam > ~/.lit/encryption.key  # Linux with webcam
+zbarcam > ~/.ironvcs/encryption.key  # Linux with webcam
 # Or use mobile app to scan and type manually
 
-chmod 600 ~/.lit/encryption.key
+chmod 600 ~/.ironvcs/encryption.key
 
 # Destroy QR code image
 shred -u key_qr.png
@@ -214,14 +214,14 @@ shred -u key_qr.png
 
 ```bash
 # Split key into 5 shares, require 3 to reconstruct
-ssss-split -t 3 -n 5 < ~/.lit/encryption.key
+ssss-split -t 3 -n 5 < ~/.ironvcs/encryption.key
 
 # Distribute shares to different trustees
 # Each share is useless alone, need 3 to reconstruct
 
 # To reconstruct:
-ssss-combine -t 3 > ~/.lit/encryption.key
-chmod 600 ~/.lit/encryption.key
+ssss-combine -t 3 > ~/.ironvcs/encryption.key
+chmod 600 ~/.ironvcs/encryption.key
 ```
 
 ---
@@ -259,7 +259,7 @@ Before transferring the key file, verify:
 
 ```bash
 # Create encrypted backup
-tar czf - ~/.lit/encryption.key | \
+tar czf - ~/.ironvcs/encryption.key | \
     gpg --symmetric --cipher-algo AES256 > \
     encryption_key_backup_$(date +%Y%m%d).tar.gz.gpg
 
@@ -281,7 +281,7 @@ gpg --decrypt encryption_key_backup_YYYYMMDD.tar.gz.gpg | \
    - name: Deploy encryption key
      copy:
        src: "{{ vault_encryption_key }}"  # Encrypted in Ansible Vault
-       dest: ~/.lit/encryption.key
+       dest: ~/.ironvcs/encryption.key
        mode: '0600'
        owner: "{{ user }}"
    ```
@@ -370,8 +370,8 @@ gpg --decrypt encryption_key_backup_YYYYMMDD.tar.gz.gpg | \
 ## Support
 
 For questions about secure key distribution:
-- Email: security@lit-vcs.example.com
-- Documentation: https://github.com/nervosys/lit/docs
+- Email: security@nervosys.ai
+- Documentation: https://github.com/nervosys/Lit/tree/master/docs
 - Security Advisories: SECURITY.md
 
 ---

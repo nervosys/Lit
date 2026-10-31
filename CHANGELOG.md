@@ -119,6 +119,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`checkout <name>` could not check out a branch a clone had just fetched.**
+  It tried `refs/heads/<name>`, and on a miss fell straight through to treating
+  the name as a commit ID -- `ObjectHash::from_hex` validates nothing, so
+  `feature` became an object ID and the checkout failed with a missing object.
+  The caller had to read the remote-tracking ref itself and check out the raw
+  hash, which means every automated consumer needed to know the ref layout to
+  do the most ordinary thing after a clone.
+
+  A bare name now resolves against the remote-tracking refs. One match creates
+  the local branch at that tip and switches to it, which is the only outcome
+  that leaves the caller able to commit. The explicit `<remote>/<branch>`
+  spelling checks out detached, deliberately: a remote-tracking ref is not
+  somewhere commits can go. A name that several remotes claim is **refused**
+  rather than resolved -- either choice would look like a successful checkout,
+  and the wrong one puts the caller on another history's code with nothing to
+  indicate it.
+
+- **`checkout <typo>` reported a missing object.** Any string at all was
+  wrapped as an object ID, so a misspelled branch name arrived as "object not
+  found", which reads as a corrupt object store and sends the reader to verify
+  the repository rather than to check the spelling. A target that is neither a
+  branch nor the full hex form of a hash now says so. The full form is required
+  because the object store resolves no prefixes, so a short hash was never
+  found by this path.
+
+- **Nested ref names came back with backslashes on Windows.** `list_refs` built
+  each name from a relative path through `to_string_lossy`, which yields the
+  platform separator -- so a branch created as `feature/foo` was reported as
+  `feature\foo`:
+
+  ```
+  ironvcs branch feature/foo && ironvcs branch
+  -> {"branches":[{"name":"feature\\foo",...}]}
+  ```
+
+  A ref name is `/`-separated by definition rather than as a rendering choice,
+  so this was wrong in the JSON a caller reads, not equal to the name the
+  caller passed in, and not portable across a fetch between platforms. It also
+  blocked the remote-tracking lookup above, which has to split a ref name.
+
+- **Six recoverable states reported only "Operation failed".** `Display`
+  sanitizes every `General` error, and with no arm in `suggestions()` the list
+  came back empty, so `--json`, `--human` and the debug log all showed the same
+  four words. "You are mid-merge", "there is no such remote", "a transaction is
+  already open", "no bisect is running" and both new `checkout` refusals each
+  carried a message naming the command that fixes them, and not one of those
+  messages ever reached a caller. Each is one command away from resolved, which
+  for an agent is the difference between continuing and abandoning the task.
+
+- **`ObjectHash`'s documented length was wrong by a third.** The comment said
+  "128 hex chars (64 + 64)", conflating bytes with characters in the first term:
+  SHA3-512 produces 64 bytes, which is 128 hex characters, and BLAKE3 adds 64,
+  for 192. The length is now published as `ObjectHash::HEX_LEN` and pinned by a
+  test against a hash the code actually produces, since the first attempt at the
+  `checkout` validation above took the number from that comment and rejected
+  every real hash.
+
 - **`ironvcs status` reported a clean repository as dirty, and always had.**
   `staged` was computed as every entry in the index, with no comparison against
   HEAD, and `commit` does not clear the index. So:
@@ -154,6 +211,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   compare.
 
 ### Breaking
+
+- **The ontology no longer claims ML-KEM, and the FIPS capability is renamed.**
+  `ironvcs ontology` advertised "ML-KEM (Kyber) key encapsulation" as a present
+  capability. There is no ML-KEM dependency and no key-encapsulation code
+  anywhere in the project; `docs/SECURITY.md` has always listed it as planned.
+  A capability the tool does not have is worse in the ontology than in prose,
+  because the ontology is what an agent reads to decide what the tool can do --
+  so it plans against the claim rather than merely believing it.
+
+  `fips-compliance` is now `fips-approved-algorithms`, with a description
+  stating that this is not a CMVP-validated module and that object IDs also use
+  BLAKE3, which is not approved. The id was itself a claim and the wrong one:
+  using approved algorithms is a different thing from being a validated module,
+  and only the second satisfies a control requiring FIPS cryptography. Anything
+  keying on the old id needs updating.
 
 - **A 3.0.0 repository is unreadable by a 2.x binary.** `.ironvcs/` is not a
   name 2.x knows, so it reports "not a repository" rather than anything
