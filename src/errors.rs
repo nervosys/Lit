@@ -482,24 +482,70 @@ impl LitError {
                      `resolve --continue`",
                 ]
             }
-            // `undo` against an empty operation log. The log is only ever
-            // empty: nothing calls `undo::record_operation`, so every repository
-            // reports no operations however much work has been done in it. Left
-            // without an arm this arrived as "Operation failed", which reads
-            // like a bug in `undo` rather than a feature that records nothing.
+            // `undo` with nothing in the log to act on. `commit` and `reset`
+            // record entries; anything else that moves a branch does not, so a
+            // repository whose history was made some other way has an empty
+            // log despite holding work.
             LitError::General(msg)
                 if msg.contains("No operations to undo")
                     || msg.contains("not found or already undone")
                     || msg.contains("not found or not undone") =>
             {
                 vec![
-                    "The operation log is empty, and currently always is: no command records \
-                     an entry in it, so `undo list` returns none and `undo revert` has nothing \
-                     to act on",
-                    "To move a branch back by hand, read `log` for the earlier commit and use \
-                     `reset --hard <hash>`",
-                    "`revert <hash>` is the safe alternative: it adds an inverse commit instead \
-                     of rewriting history, and it works today",
+                    "`undo list` shows the operations that can be undone; only `commit` and \
+                     `reset` record one, so a branch moved by `merge`, `rebase` or a direct \
+                     ref write leaves nothing here",
+                    "`undo list` also marks entries already undone, which cannot be undone again",
+                    "`revert <hash>` works regardless of the log: it adds an inverse commit \
+                     rather than moving the branch",
+                ]
+            }
+            // `undo` refusing because the state it recorded is no longer the
+            // state on disk. This is the guard that makes an incomplete log
+            // safe to act on, so the suggestion has to explain the refusal
+            // rather than make it look like a malfunction.
+            LitError::General(msg) if msg.contains("HEAD has moved since that operation") => {
+                vec![
+                    "Something that does not record an undo entry -- a merge, a rebase, a \
+                     checkout of another commit -- has moved the branch since then",
+                    "Undoing anyway would discard that work with no record of it, so it is \
+                     refused rather than guessed at",
+                    "`log` shows where the branch is now; `reset --hard <hash>` moves it \
+                     deliberately if that is really what you want",
+                ]
+            }
+            LitError::General(msg)
+                if msg.contains("and the current branch is")
+                    || msg.contains("does not record which branch it moved") =>
+            {
+                vec![
+                    "An undo entry belongs to the branch it moved, and replaying it on another \
+                     branch would move a branch it never touched",
+                    "`checkout <branch>` to the branch named in the entry, then `undo revert`",
+                    "`undo list` shows the entries and the branch each one moved",
+                ]
+            }
+            // The accepted keys are a closed set in config.rs, so an unknown
+            // one can simply be answered with the list. Without this the
+            // caller got "Operation failed" and no way to discover them.
+            LitError::General(msg) | LitError::Config(msg)
+                if msg.contains("Unknown configuration key") =>
+            {
+                vec![
+                    "The readable keys are airgap.enabled, airgap.strict_mode, \
+                     network.allowed_networks, network.allowed_hosts, security.audit_log and \
+                     security.audit_log_path",
+                    "Only airgap.enabled and airgap.strict_mode can be set; the rest are \
+                     read-only here",
+                    "`config show` prints the current configuration",
+                ]
+            }
+            LitError::General(msg) if msg.contains("has no prior state to return to") => {
+                vec![
+                    "This is the first commit on the branch, so there is no earlier commit for \
+                     the branch to point at",
+                    "To discard it, delete the branch; to replace its content, commit again on \
+                     top and `undo` that instead",
                 ]
             }
             // `checkout` with a name that resolves to nothing, and `checkout`

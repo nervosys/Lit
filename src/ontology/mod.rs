@@ -391,7 +391,7 @@ fn build_types() -> Vec<TypeDef> {
         TypeDef {
             id: "Branch".to_string(),
             name: "Branch Reference".to_string(),
-            description: "A mutable named pointer to a commit hash, stored in .lit/refs/heads/"
+            description: "A mutable named pointer to a commit hash, stored in .ironvcs/refs/heads/"
                 .to_string(),
             properties: vec![
                 prop("name", "string", "Branch name", true),
@@ -585,7 +585,7 @@ fn build_types() -> Vec<TypeDef> {
         TypeDef {
             id: "RemoteConfig".to_string(),
             name: "Remote Configuration".to_string(),
-            description: "Named remote repository URL configuration stored in .lit/remotes".to_string(),
+            description: "Named remote repository URL configuration stored in .ironvcs/remotes".to_string(),
             properties: vec![
                 prop("name", "string", "Remote name (e.g., 'origin')", true),
                 prop("url", "string", "Remote repository URL", true),
@@ -615,12 +615,12 @@ fn build_commands() -> Vec<CommandDef> {
                 param("bare", "boolean", "Create a bare repository (no working tree)", false, None),
                 param("path", "string", "Directory path (defaults to current directory)", false, None),
             ],
-            "InitResponse", vec!["Creates .lit/ directory structure"], vec![],
+            "InitResponse", vec!["Creates .ironvcs/ directory structure"], vec![],
             vec![ex("Initialize", "ironvcs init", serde_json::json!({"bare": false}))],
             vec!["add", "config"], vec![], true, true),
         cmd("add", "Stage Files", "core", "Add file contents to the staging area (index)",
             vec![param("files", "string[]", "File paths to stage", true, None)],
-            "AddResponse", vec!["Modifies .lit/index"], vec!["Repository must be initialized"],
+            "AddResponse", vec!["Modifies .ironvcs/index"], vec!["Repository must be initialized"],
             vec![ex("Stage files", "ironvcs add src/main.rs", serde_json::json!({"files": ["src/main.rs"]}))],
             vec!["commit", "status"], vec!["init", "checkout"], false, true),
         cmd("commit", "Create Commit", "core", "Record staged changes as a new commit object",
@@ -642,7 +642,7 @@ fn build_commands() -> Vec<CommandDef> {
                 param("oneline", "boolean", "Compact one-line format", false, Some("false")),
             ],
             "LogResponse", vec![], vec!["Repository must have commits"],
-            vec![ex("Recent history", "ironvcs log -n 5", serde_json::json!({"count": 5}))],
+            vec![ex("Recent history", "ironvcs log -c 5", serde_json::json!({"count": 5}))],
             vec!["show", "diff"], vec!["commit"], true, true),
         cmd("diff", "Show Changes", "core", "Show differences between working tree, index, and commits",
             vec![
@@ -720,7 +720,7 @@ fn build_commands() -> Vec<CommandDef> {
                 param("dry_run", "boolean", "Validate without executing", false, Some("false")),
             ],
             "BatchResponse", vec!["Depends on operations"], vec![],
-            vec![ex("Batch", "echo '{\"command\":\"status\"}' | lit batch", serde_json::json!({"atomic": false}))],
+            vec![ex("Batch", "echo '{\"command\":\"status\"}' | ironvcs batch", serde_json::json!({"atomic": false}))],
             vec![], vec![], false, false),
         cmd("search", "Search Repository", "agent", "Full-text search across file contents, commit messages, or agent metadata",
             vec![
@@ -780,7 +780,7 @@ fn build_commands() -> Vec<CommandDef> {
                 param("url", "string", "Remote URL (for add)", false, None),
                 param("verbose", "boolean", "Show URLs in list", false, Some("false")),
             ],
-            "RemoteResponse", vec!["May modify .lit/remotes config"], vec![],
+            "RemoteResponse", vec!["May modify .ironvcs/remotes config"], vec![],
             vec![
                 ex("List remotes", "ironvcs remote list", serde_json::json!({"command": "list"})),
                 ex("Add remote", "ironvcs remote add origin smb://server/repo", serde_json::json!({"command": "add", "name": "origin", "url": "smb://server/repo"})),
@@ -812,7 +812,7 @@ fn build_commands() -> Vec<CommandDef> {
             "ConfigResponse", vec!["May modify <metadata dir>/config"], vec![],
             vec![
                 ex("Show all config", "ironvcs config show", serde_json::json!({"command": "show"})),
-                ex("Get value", "ironvcs config get core.bare", serde_json::json!({"command": "get", "key": "core.bare"})),
+                ex("Get value", "ironvcs config get airgap.enabled", serde_json::json!({"command": "get", "key": "airgap.enabled"})),
             ],
             vec![], vec!["init"], true, true),
         // Tagging
@@ -841,7 +841,7 @@ fn build_commands() -> Vec<CommandDef> {
                 param("message", "string", "Stash message (for push)", false, None),
                 param("index", "integer", "Stash index (for apply/drop)", false, None),
             ],
-            "StashResponse", vec!["May modify .lit/stash and working tree"], vec![],
+            "StashResponse", vec!["May modify .ironvcs/stash and working tree"], vec![],
             vec![
                 ex("Save changes", "ironvcs stash push -m 'WIP'", serde_json::json!({"command": "push", "message": "WIP"})),
                 ex("Restore latest", "ironvcs stash pop", serde_json::json!({"command": "pop"})),
@@ -894,7 +894,7 @@ fn build_commands() -> Vec<CommandDef> {
                 param("command", "string", "Subcommand: start, good, bad, reset", true, None),
                 param("commit", "string", "Commit hash (for good/bad)", false, None),
             ],
-            "BisectResponse", vec!["Updates HEAD to test commits", "Saves state to .lit/bisect.json"], vec![],
+            "BisectResponse", vec!["Updates HEAD to test commits", "Saves state to .ironvcs/bisect.json"], vec![],
             vec![
                 ex("Start bisect", "ironvcs bisect start", serde_json::json!({"command": "start"})),
                 ex("Mark good", "ironvcs bisect good abc123", serde_json::json!({"command": "good", "commit": "abc123"})),
@@ -908,6 +908,30 @@ fn build_commands() -> Vec<CommandDef> {
             "ReflogResponse", vec![], vec![],
             vec![ex("Show reflog", "ironvcs reflog", serde_json::json!({}))],
             vec!["reset", "checkout"], vec![], true, true),
+        cmd("undo list", "List Undoable Operations", "history",
+            "List the operations that can be undone, newest first, each marked with the branch \
+             it moved and whether it has already been undone. Only `commit` and `reset` record \
+             an entry; a branch moved by `merge`, `rebase` or a direct ref write leaves none.",
+            vec![
+                param("count", "integer", "Number of entries to show", false, Some("10")),
+            ],
+            "OpLogResponse", vec![], vec!["Repository must be initialized"],
+            vec![ex("List operations", "ironvcs undo list", serde_json::json!({}))],
+            vec!["undo revert"], vec![], true, true),
+        cmd("undo revert", "Undo an Operation", "history",
+            "Move the current branch back to where it pointed before a recorded operation. \
+             This does NOT restore the working tree or the index. It is refused if the entry \
+             was recorded on another branch, if the branch has moved since by something that \
+             records no entry, or if the operation is the first commit on the branch -- in each \
+             case undoing would discard work with no record of it.",
+            vec![
+                param("id", "integer", "Operation id from `undo list` (default: the most recent)", false, None),
+            ],
+            "OpLogResponse",
+            vec!["Moves the current branch ref", "Marks the operation undone in the log"],
+            vec!["The entry must name the current branch", "HEAD must be where the operation left it"],
+            vec![ex("Undo the last operation", "ironvcs undo revert", serde_json::json!({}))],
+            vec!["undo list", "revert"], vec![], false, false),
         cmd("resolve", "Resolve Conflicts", "branching", "Resolve merge conflicts using a specified strategy or finalize a merge after manual resolution",
             vec![
                 param("file", "string", "Specific file to resolve", false, None),
@@ -931,17 +955,22 @@ fn build_commands() -> Vec<CommandDef> {
             vec![ex("Watch with filter", "ironvcs watch --filter '*.rs'", serde_json::json!({"filter": "*.rs"}))],
             vec!["snapshot"], vec![], true, true),
         // Transactions
-        cmd("tx begin", "Begin Transaction", "agent", "Start a new transaction with write-ahead log for crash recovery",
+        cmd("tx begin", "Create Transaction Marker", "agent",
+            "Create a transaction marker. This serializes writers -- a second `tx begin` is \
+             refused while it is held -- and nothing more: no command records an undo log, so \
+             `tx rollback` cannot restore anything.",
             vec![],
-            "TransactionResponse", vec!["Creates .lit/transaction.json and .lit/transaction.lock"], vec!["No other transaction active"],
+            "TransactionResponse", vec!["Creates .ironvcs/transaction.json and .ironvcs/transaction.lock"], vec!["No other transaction active"],
             vec![ex("Begin transaction", "ironvcs tx begin", serde_json::json!({}))],
             vec!["tx commit", "tx rollback"], vec![], false, false),
-        cmd("tx commit", "Commit Transaction", "agent", "Commit the current transaction, finalizing all operations within it",
+        cmd("tx commit", "End Transaction, Keeping Changes", "agent",
+            "Clear the transaction marker. Nothing is finalized by this call: commands write \
+             to the repository as they run, so the work was already durable before it.",
             vec![],
             "TransactionResponse", vec!["Removes transaction lock"], vec!["Transaction must be active"],
             vec![ex("Commit transaction", "ironvcs tx commit", serde_json::json!({}))],
             vec![], vec!["tx begin"], false, false),
-        cmd("tx rollback", "Clear Transaction Marker", "agent",
+        cmd("tx rollback", "End Transaction, Restoring Nothing", "agent",
             "Clear the current transaction marker. Does NOT undo the operations run under it: \
              no command records an undo log, so the response reports `restored: 0` and the \
              repository is left exactly as the operations left it.",
@@ -1574,6 +1603,86 @@ pub fn generate_command_schema(command_id: &str) -> Option<serde_json::Value> {
             "safe": cmd.safe,
         })
     })
+}
+
+#[cfg(test)]
+mod command_list_tests {
+    /// No two commands may share an id or a title.
+    ///
+    /// Renaming `tx commit` and `tx rollback` to describe what they actually
+    /// do left both titled "Clear Transaction Marker". An agent choosing
+    /// between them by title had two identical options, and nothing
+    /// complained -- the list is built by hand, so a collision is invisible
+    /// until someone reads the output. Found by reading the output.
+    #[test]
+    fn command_ids_and_titles_are_unique() {
+        let commands = super::build_commands();
+        assert!(
+            commands.len() > 40,
+            "the command list is suspiciously short, so this test is checking nothing: {}",
+            commands.len()
+        );
+
+        for (field, values) in [
+            (
+                "id",
+                commands.iter().map(|c| c.id.clone()).collect::<Vec<_>>(),
+            ),
+            (
+                "title",
+                commands.iter().map(|c| c.name.clone()).collect::<Vec<_>>(),
+            ),
+        ] {
+            let mut seen = std::collections::BTreeSet::new();
+            let mut duplicates = std::collections::BTreeSet::new();
+            for v in &values {
+                if !seen.insert(v.clone()) {
+                    duplicates.insert(v.clone());
+                }
+            }
+            assert!(
+                duplicates.is_empty(),
+                "two or more commands share a {}, so a caller cannot tell them apart: {:?}",
+                field,
+                duplicates
+            );
+        }
+    }
+
+    /// Every example must invoke the command it is an example of.
+    ///
+    /// The examples are free text beside the id, so one can drift from the
+    /// other: this release found `ironvcs log -n 5` for a flag that is `-c`,
+    /// and a `config get core.bare` for a key that does not exist. Checking
+    /// that the example at least names its own command catches the cheapest
+    /// half of that -- a copied example left pointing at another command.
+    #[test]
+    fn every_example_invokes_its_own_command() {
+        for command in super::build_commands() {
+            for example in &command.examples {
+                let cli = &example.cli;
+                // `contains`, not `starts_with`: an example may legitimately
+                // pipe into the tool rather than begin with it.
+                assert!(
+                    cli.contains("ironvcs "),
+                    "`{}` has an example that does not invoke the tool, or still names the                      old binary: {:?}",
+                    command.id,
+                    cli
+                );
+                // The id's first word is the subcommand; nested ids such as
+                // "server user" carry theirs in order.
+                let head = command.id.split_whitespace().next().unwrap_or("");
+                assert!(
+                    cli.contains(head),
+                    "the example for `{}` never mentions `{}`, so it is an example of \
+                     something else: {:?}",
+                    command.id,
+                    head,
+                    cli
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -69,6 +69,22 @@ pub fn execute_at(
         commit_hash.as_str(),
     )?;
 
+    // Record where the branch was, so `undo` has something to undo. Until
+    // this call existed, `undo::record_operation` had no caller at all and
+    // `undo list` was empty in every repository however much work was in it.
+    //
+    // A failure to record must not fail the commit: the commit is already
+    // durable, and reporting an error for it would be worse than a missing
+    // oplog entry. `undo` refuses when HEAD does not match what it recorded,
+    // so a gap here makes `undo` decline rather than act on stale state.
+    let _ = crate::commands::undo::record_operation(
+        &repo_root,
+        "commit",
+        &format!("commit: {}", message.lines().next().unwrap_or("")),
+        parent_str.as_deref().unwrap_or(""),
+        commit_hash.as_str(),
+    );
+
     Ok(CommitResponse {
         hash: commit_hash.to_string(),
         short_hash: commit_hash.short().to_string(),

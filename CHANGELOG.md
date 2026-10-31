@@ -23,6 +23,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > can read, and `migrate-layout` to convert an existing repository when you
 > are ready. Upgrading the binary migrates nothing.
 
+### Added
+
+- **`undo` works.** It had existed for a long time and done nothing:
+  `record_operation` had no caller, so `undo list` was empty in every
+  repository however much work was in it, and `undo revert` always failed.
+  `commit` and `reset` now record an entry, and `undo revert` moves the current
+  branch back to where it pointed before that operation.
+
+  What it does **not** do is restore the working tree or the index, and the
+  response says so outright rather than calling it a restore -- the lesson from
+  `tx rollback`, which reported a restore it had not performed.
+
+  The log is deliberately incomplete: a branch moved by `merge`, `rebase` or a
+  direct ref write records nothing. An incomplete log is only safe if acting on
+  it is guarded, so `undo revert` refuses in three cases rather than guess:
+
+  - the entry was recorded on a different branch,
+  - the branch has moved since by something that records no entry, or
+  - the operation is the first commit on the branch, which has no prior state.
+
+  The branch check exists because the first implementation did not have it.
+  Checking the commit hash alone looked sufficient until a test run
+  fast-forwarded a second branch onto the recorded commit: the hash matched,
+  and `undo` moved a branch the entry had never touched. It was harmless only
+  because both branches had reached that commit by the same route.
+
+  `undo list` and `undo revert` are also now in the ontology, which did not
+  list them. An agent had no advertised way to recover from its own mistake.
+
 ### Changed
 
 - **The project is IronVCS.** The crate is `ironvcs` (was `litvc`), the library
@@ -118,6 +147,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `~/.litconfig.toml` still read; the new name wins if both exist.
 
 ### Fixed
+
+- **`tx begin` still claimed a write-ahead log.** The `transactions` capability
+  and the `tx rollback` entry were corrected earlier in this release and this
+  one was missed, so the same false claim was still being published from a
+  different field. `tx commit` likewise said it was "finalizing all operations
+  within it" when it finalizes nothing -- commands write as they run.
+
+- **Two commands shared a title, and two examples did not run.** Renaming
+  `tx commit` and `tx rollback` to describe what they do left both titled
+  "Clear Transaction Marker", so an agent choosing between them by title had
+  two identical options for commands with opposite intent. The ontology's
+  example for `log` was `log -n 5`, and `-n` is rejected outright -- the flag is
+  `-c`/`--count`; the example for `config get` used `core.bare`, which is not a
+  configuration key. One example still named `lit` after the rename, in a
+  pipeline where the binary name was not at the start of the string.
+
+  All four were invisible because the list is written by hand beside the thing
+  it describes -- the shape this release has now corrected four times. Two tests
+  now check the list itself: ids and titles must be unique, and every example
+  must invoke the command it is an example of. The second one failed on its
+  first run and found the stale `lit` pipeline.
+
+- **Eight effect strings still described `.lit/`.** The default metadata
+  directory has been `.ironvcs/` since the rename; `.lit/` is what
+  `--compat-layout` produces. An agent reading these would have looked for
+  files that are not there.
+
+- **`config get` with an unknown key returned no suggestions.** The accepted
+  keys are a closed set in `config.rs`, so the answer is simply to list them,
+  and to say which of them can be written -- only the two airgap keys can.
 
 - **A second `merge` discarded the first one's unresolved conflicts.** Nothing
   checked for a merge already in progress, so `merge <other>` overwrote
@@ -476,19 +535,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mapping — but widening authorization is a decision about the server's threat
   model and it is not made here.
 
-- **Transactions and `undo` have no storage behind them.** `record_wal` and
-  `undo::record_operation` are both written, tested by nothing, and called by
-  nothing. The commands above now say so rather than implying otherwise, which
-  stops the harm but does not deliver the feature: an agent still has no way to
-  attempt a change and withdraw it.
+- **Transactions still have no storage behind them.** `record_wal` is written,
+  tested by nothing, and called by nothing, so `tx rollback` restores nothing.
+  The commands now say so rather than implying otherwise, which stops the harm
+  but does not deliver the feature.
 
-  Either implement it or withdraw the commands. Implementing it means choosing
-  what a transaction covers -- the working tree only, or refs and objects too --
-  and then recording a before-image on every write path, including the ones
-  added later, which is the part that rots. Withdrawing it means `tx` and `undo`
-  stop existing, which is honest and loses nothing that currently works. What
-  should not persist is a third state where the commands exist, succeed, and do
-  nothing.
+  `undo` was the same defect and has been implemented instead (see Added),
+  which is the precedent for what is left: either record the data or withdraw
+  the command. For transactions, recording means choosing what a transaction
+  covers -- the working tree only, or refs and objects too -- and writing a
+  before-image on every write path, including the ones added later, which is
+  the part that rots. Withdrawing means `tx` stops existing, which is honest
+  and loses nothing that works. What should not persist is the third state,
+  where the commands exist, succeed, and do nothing.
 
 - **`ironvcs.nervosys.ai` must serve two documents.** The ontology namespace
   (`/ontology/v1#`, and `/ontology/vcs#`) and the JSON-LD API context

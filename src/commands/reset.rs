@@ -31,8 +31,29 @@ pub fn execute(
         "mixed"
     };
 
+    // Where the branch was, read before anything moves it.
+    let head_before = read_head(&repo_root).unwrap_or_default();
+
     // Soft: move HEAD only
     move_head(&repo_root, &commit_hash)?;
+
+    // See the note in commit.rs: recording must not be able to fail the
+    // operation, and `undo` refuses rather than act on a stale entry.
+    //
+    // For `--hard` this records only the branch movement. Undoing it returns
+    // the branch and leaves the working tree as the reset left it, which the
+    // undo response states outright rather than calling it a restore.
+    let _ = crate::commands::undo::record_operation(
+        &repo_root,
+        "reset",
+        &format!(
+            "reset --{} to {}",
+            mode,
+            &commit_hash[..16.min(commit_hash.len())]
+        ),
+        &head_before,
+        &commit_hash,
+    );
 
     if mode != "soft" {
         // Mixed + Hard: reset index to match commit's tree

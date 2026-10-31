@@ -249,6 +249,45 @@ messages, the `command` field full of error codes, the rollback that rolled
 nothing back, and this -- were all invisible from the source and obvious from
 one invocation.
 
+### `undo` was implemented, and the first version of it had the same bug class
+
+`undo` was the other half of the tenth instance: `record_operation` had no
+caller, so the log was empty in every repository. Unlike the write-ahead log,
+this one was cheap to make real -- an entry is a branch name and two commit
+hashes, and undoing is a ref write -- so it was implemented rather than
+withdrawn. `commit` and `reset` record; `merge`, `rebase` and direct ref writes
+do not.
+
+**An incomplete log is only safe if acting on it is guarded**, so `undo revert`
+refuses when the entry names another branch, when the branch has moved since by
+something unrecorded, or when the operation is the first commit. Recording from
+everything would be better, but refusing is correct whether or not that happens,
+and it does not rot as write paths are added.
+
+**The near-miss, which is the part worth keeping.** The first version guarded
+only on the commit hash: if HEAD is where the entry left it, replay is safe.
+That reasoning is wrong, and the test run that found it is worth repeating:
+
+```
+commit on main        -> entry{before: X, after: Y}
+checkout side         (side is at X)
+merge main            -> fast-forward, side is now at Y
+undo revert           -> hash matches, so side is moved to X
+```
+
+`side` was moved by an entry recorded for `main`. It was harmless only because
+both branches had reached Y by the same route; had `side` arrived at Y any other
+way, its history would have been discarded silently -- the exact harm the guard
+existed to prevent. **A commit hash is not a unique key for a branch
+operation.** The entry now records its branch, and `OpLogEntry.branch` is
+`#[serde(default)]` for forward compatibility even though no log with entries
+has ever existed in the wild.
+
+This is the second time in this release that a guard which read as sufficient
+turned out not to be, and both times the gap showed up only when the command
+was driven rather than read. The aliasing case -- two names for one value -- is
+the one to probe first.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

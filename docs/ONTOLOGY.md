@@ -364,7 +364,7 @@ sequencing relationships (preceded_by / follows).
 | Command       | Description                                     | Safe | Idempotent |
 | ------------- | ----------------------------------------------- | ---- | ---------- |
 | `tx begin`    | Create the transaction marker                   | ❌    | ❌          |
-| `tx commit`   | Finalize transaction                            | ❌    | ❌          |
+| `tx commit`   | Clear the marker, keeping changes               | ❌    | ❌          |
 | `tx rollback` | Clear the marker. Restores nothing — see below   | ❌    | ❌          |
 
 ---

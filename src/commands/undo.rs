@@ -14,6 +14,18 @@ pub struct OpLogEntry {
     pub before_snapshot: String,
     /// Snapshot hash after the operation
     pub after_snapshot: String,
+    /// The branch this operation moved.
+    ///
+    /// Without it, `undo` matched on the commit hash alone, and a hash is not
+    /// unique to a branch: a fast-forward leaves two branches at the same
+    /// commit, so an entry recorded on one could be replayed against the
+    /// other and move it to a commit it had never pointed at. Found by doing
+    /// exactly that -- the hash guard passed and the wrong branch was moved.
+    ///
+    /// Defaulted for entries written before this field existed; `undo`
+    /// refuses on an entry whose branch is unknown rather than guess.
+    #[serde(default)]
+    pub branch: String,
     /// Whether this entry has been undone
     pub undone: bool,
 }
@@ -97,6 +109,7 @@ pub fn record_operation(
         description: description.to_string(),
         before_snapshot: before_snapshot.to_string(),
         after_snapshot: after_snapshot.to_string(),
+        branch: crate::core::get_current_branch(repo_root).unwrap_or_default(),
         undone: false,
     });
     save_oplog(repo_root, &entries)?;
@@ -118,6 +131,11 @@ pub fn execute_list(count: usize) -> Result<OpLogResponse, LitError> {
 }
 
 /// Undo the last operation (or a specific operation by ID)
+///
+/// What this does is move the current branch back to where it pointed before
+/// the recorded operation. It does not restore the working tree or the index,
+/// and the response says so -- a partial restore described as an undo is how
+/// `tx rollback` came to report success for doing nothing.
 pub fn execute_undo(target_id: Option<u64>) -> Result<OpLogResponse, LitError> {
     let repo_root = find_repo_root()?;
     let mut entries = load_oplog(&repo_root);
@@ -141,23 +159,73 @@ pub fn execute_undo(target_id: Option<u64>) -> Result<OpLogResponse, LitError> {
             .ok_or_else(|| LitError::general("No operations to undo"))?
     };
 
-    // Restore the before-snapshot state
     let before = target.before_snapshot.clone();
+    let after = target.after_snapshot.clone();
     let description = target.description.clone();
+    let recorded_branch = target.branch.clone();
+
+    // The first commit on a branch has nothing before it. Moving the branch to
+    // an empty hash is not a thing that can be done, and marking the entry
+    // undone while leaving the branch alone would report an undo that did not
+    // happen.
+    if before.is_empty() {
+        return Err(LitError::general(
+            "that operation has no prior state to return to: it is the first commit on \
+             this branch, so there is no commit for the branch to point at",
+        ));
+    }
+
+    let branch = crate::core::get_current_branch(&repo_root).unwrap_or_else(|_| "main".to_string());
+
+    // An entry belongs to the branch it moved. Checking the commit hash alone
+    // is not enough, because a fast-forward puts two branches on the same
+    // commit and the entry would then match a branch it knows nothing about.
+    if recorded_branch.is_empty() {
+        return Err(LitError::general(format!(
+            "that entry does not record which branch it moved, so it cannot be replayed \
+             safely against '{}'",
+            branch
+        )));
+    }
+    if recorded_branch != branch {
+        return Err(LitError::general(format!(
+            "that operation was on branch '{}', and the current branch is '{}'. Undoing it \
+             here would move a branch it never touched",
+            recorded_branch, branch
+        )));
+    }
+
+    // Not every operation that moves a branch records an entry here. If HEAD is
+    // not where this entry left it, something unrecorded has moved it since,
+    // and replaying this entry would discard that work silently. Refusing is
+    // the only safe answer: the log is allowed to be incomplete, but it is not
+    // allowed to be wrong about the state it is undoing.
+    let head_now = crate::core::read_head(&repo_root)
+        .map_err(|e| LitError::general(format!("Failed to read HEAD: {}", e)))?;
+    if head_now != after {
+        return Err(LitError::general(format!(
+            "HEAD has moved since that operation, so undoing it would discard whatever moved \
+             it. The operation left HEAD at {}, and HEAD is now at {}",
+            &after[..16.min(after.len())],
+            &head_now[..16.min(head_now.len())]
+        )));
+    }
+
     target.undone = true;
     let undone_entry = target.clone();
 
-    // Restore HEAD to the before-snapshot state
-    let branch = crate::core::get_current_branch(&repo_root).unwrap_or_else(|_| "main".to_string());
-    if !before.is_empty() {
-        crate::core::write_ref(&repo_root, &format!("heads/{}", branch), &before)?;
-    }
+    crate::core::write_ref(&repo_root, &format!("heads/{}", branch), &before)?;
 
     save_oplog(&repo_root, &entries)?;
 
     Ok(OpLogResponse {
         action: "undo".into(),
-        message: format!("Undone: {}", description),
+        message: format!(
+            "Undone: {}. The branch now points at {}; the working tree and index were not \
+             touched",
+            description,
+            &before[..16.min(before.len())]
+        ),
         entries: None,
         undone_entry: Some(undone_entry),
     })
