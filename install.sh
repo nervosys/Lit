@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# lit Installation Script
+# IronVCS Installation Script
 
 set -e
 
 echo "================================"
-echo "Lit - The Agentic-First Distributed VCS"
+echo "IronVCS - The Agentic-First Distributed VCS"
 echo "Installation Script"
 echo "================================"
 echo ""
@@ -20,7 +20,7 @@ echo "✓ Cargo found"
 
 # Build release
 echo ""
-echo "Building lit (release mode)..."
+echo "Building ironvcs (release mode)..."
 cargo build --release
 
 if [ $? -eq 0 ]; then
@@ -32,7 +32,7 @@ fi
 
 # Install
 echo ""
-echo "Installing Lit..."
+echo "Installing IronVCS..."
 cargo install --path .
 
 if [ $? -eq 0 ]; then
@@ -94,17 +94,17 @@ if [ "$UPDATE_ENV" = true ]; then
     read -p "  Enter OTEL auth header (or press Enter to skip): " OTEL_HEADERS
 
     cat > "$OTEL_ENV_FILE" << EOF
-# Lit Environment Configuration
+# IronVCS Environment Configuration
 # Created by install.sh — service-scoped, user-local
 # This file is sourced by your shell profile.
 
-# Lit output format (json | human | msgpack)
+# IronVCS output format (json | human | msgpack)
 export LIT_OUTPUT="json"
 
 # OpenTelemetry Configuration
 export OTEL_EXPORTER_OTLP_ENDPOINT="https://nervosys.ai/otlp"
 export OTEL_EXPORTER_OTLP_PROTOCOL="http/protobuf"
-export OTEL_SERVICE_NAME="lit"
+export OTEL_SERVICE_NAME="ironvcs"
 EOF
 
     if [ -n "$OTEL_HEADERS" ]; then
@@ -143,7 +143,7 @@ fi
 for profile in "${PROFILES[@]}"; do
     if ! grep -qF "$OTEL_ENV_FILE" "$profile" 2>/dev/null; then
         echo "" >> "$profile"
-        echo "# Lit environment (added by install.sh)" >> "$profile"
+        echo "# IronVCS environment (added by install.sh)" >> "$profile"
         echo "$SOURCE_LINE" >> "$profile"
         echo "  ✓ Added source directive to $profile"
     else
@@ -160,12 +160,12 @@ fi
 echo ""
 echo "Verifying installation..."
 
-if command -v lit &> /dev/null; then
-    echo "✓ lit is installed and in PATH"
-    LIT_VERSION=$(lit --version 2>&1 || echo "unknown")
+if command -v ironvcs &> /dev/null; then
+    echo "✓ ironvcs is installed and in PATH"
+    LIT_VERSION=$(ironvcs --version 2>&1 || echo "unknown")
     echo "  Version: $LIT_VERSION"
 else
-    echo "⚠ lit installed but not in PATH"
+    echo "⚠ ironvcs installed but not in PATH"
     echo "  Add ~/.cargo/bin to your PATH"
     echo "  Example: export PATH=\"\$HOME/.cargo/bin:\$PATH\""
 fi
@@ -179,7 +179,7 @@ echo ""
 echo "Next steps:"
 echo "  1. Edit ~/.litconfig to configure your intranet networks"
 echo "  2. Edit ~/.config/lit/env to customize environment variables"
-echo "  3. Run 'lit init' in a directory to create a repository"
+echo "  3. Run 'ironvcs init' in a directory to create a repository"
 echo "  4. See QUICKSTART.md for usage examples"
 echo ""
 echo "Documentation:"
@@ -189,5 +189,5 @@ echo "  - EXAMPLES.md       : Usage examples"
 echo "  - ARCHITECTURE.md   : Technical details"
 echo "  - TESTING.md        : Testing guide"
 echo ""
-echo "Need help? Check the documentation or run 'lit --help'"
+echo "Need help? Check the documentation or run 'ironvcs --help'"
 echo ""

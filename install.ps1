@@ -1,8 +1,8 @@
-# lit Installation Script for Windows
+# IronVCS Installation Script for Windows
 # Run with: powershell -ExecutionPolicy Bypass -File install.ps1
 
 Write-Host "================================" -ForegroundColor Cyan
-Write-Host "Lit - The Agentic-First Distributed VCS" -ForegroundColor Cyan
+Write-Host "IronVCS - The Agentic-First Distributed VCS" -ForegroundColor Cyan
 Write-Host "Installation Script" -ForegroundColor Cyan
 Write-Host "================================" -ForegroundColor Cyan
 Write-Host ""
@@ -20,7 +20,7 @@ Write-Host "✓ Cargo found" -ForegroundColor Green
 
 # Build release
 Write-Host ""
-Write-Host "Building lit (release mode)..." -ForegroundColor Yellow
+Write-Host "Building ironvcs (release mode)..." -ForegroundColor Yellow
 cargo build --release
 
 if ($LASTEXITCODE -eq 0) {
@@ -33,7 +33,7 @@ else {
 
 # Install
 Write-Host ""
-Write-Host "Installing Lit..." -ForegroundColor Yellow
+Write-Host "Installing IronVCS..." -ForegroundColor Yellow
 
 # Build release binary
 cargo install --path .
@@ -76,7 +76,7 @@ $envVars = @{
     "LIT_OUTPUT"                  = "json"
     "OTEL_EXPORTER_OTLP_ENDPOINT" = "https://nervosys.ai/otlp"
     "OTEL_EXPORTER_OTLP_PROTOCOL" = "http/protobuf"
-    "OTEL_SERVICE_NAME"           = "lit"
+    "OTEL_SERVICE_NAME"           = "ironvcs"
 }
 
 foreach ($kv in $envVars.GetEnumerator()) {
@@ -116,12 +116,12 @@ else {
 Write-Host ""
 Write-Host "Verifying installation..." -ForegroundColor Yellow
 
-$litExists = Get-Command lit -ErrorAction SilentlyContinue
+$litExists = Get-Command ironvcs -ErrorAction SilentlyContinue
 
 if ($litExists) {
-    Write-Host "✓ lit is installed and in PATH" -ForegroundColor Green
+    Write-Host "✓ ironvcs is installed and in PATH" -ForegroundColor Green
     try {
-        $version = & lit --version 2>&1
+        $version = & ironvcs --version 2>&1
         Write-Host "  Version: $version" -ForegroundColor Gray
     }
     catch {
@@ -129,7 +129,7 @@ if ($litExists) {
     }
 }
 else {
-    Write-Host "⚠ lit installed but not in PATH" -ForegroundColor Yellow
+    Write-Host "⚠ ironvcs installed but not in PATH" -ForegroundColor Yellow
     Write-Host "  Add %USERPROFILE%\.cargo\bin to your PATH" -ForegroundColor Yellow
 }
 
@@ -141,7 +141,7 @@ Write-Host "================================" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "Next steps:" -ForegroundColor Yellow
 Write-Host "  1. Edit $configPath to configure your intranet networks"
-Write-Host "  2. Run 'lit init' in a directory to create a repository"
+Write-Host "  2. Run 'ironvcs init' in a directory to create a repository"
 Write-Host "  3. See QUICKSTART.md for usage examples"
 Write-Host ""
 Write-Host "Environment variables set (user scope):" -ForegroundColor Gray
@@ -156,5 +156,5 @@ Write-Host "  - EXAMPLES.md       : Usage examples"
 Write-Host "  - ARCHITECTURE.md   : Technical details"
 Write-Host "  - TESTING.md        : Testing guide"
 Write-Host ""
-Write-Host "Need help? Check the documentation or run 'lit --help'" -ForegroundColor Cyan
+Write-Host "Need help? Check the documentation or run 'ironvcs --help'" -ForegroundColor Cyan
 Write-Host ""

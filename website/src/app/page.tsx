@@ -50,10 +50,10 @@ export default function Home() {
       {/* Hero */}
       <section className="text-center mb-20">
         <div className="inline-block mb-4 px-3 py-1 text-xs font-medium rounded-full bg-brand-100 dark:bg-brand-900 text-brand-700 dark:text-brand-300">
-          v1.0.0 — AGPL-3.0-or-later
+          v3.0.0 — AGPL-3.0-or-later
         </div>
         <h1 className="text-5xl font-bold tracking-tight mb-4">
-          <span className="text-brand-600 dark:text-brand-400">Lit</span> Version Control
+          <span className="text-brand-600 dark:text-brand-400">IronVCS</span> Version Control
         </h1>
         <p className="text-xl text-[var(--muted)] max-w-2xl mx-auto mb-8">
           The first universal agentic-first version control system. Version anything —
@@ -80,7 +80,7 @@ export default function Home() {
         <div className="max-w-lg mx-auto">
           <div className="relative rounded-lg border border-[var(--border)] bg-[var(--code-bg)] px-4 py-3 text-sm font-mono text-center">
             <span className="text-[var(--muted)] select-none">$ </span>
-            <span>cargo install lit-vcs</span>
+            <span>cargo install ironvcs</span>
           </div>
         </div>
       </section>
@@ -104,7 +104,7 @@ export default function Home() {
 
       {/* Comparison table */}
       <section className="mb-20">
-        <h2 className="text-2xl font-bold text-center mb-2">Lit vs Git</h2>
+        <h2 className="text-2xl font-bold text-center mb-2">IronVCS vs Git</h2>
         <p className="text-center text-[var(--muted)] mb-8">
           Everything Git does, plus security and AI-native capabilities.
         </p>
@@ -113,7 +113,7 @@ export default function Home() {
             <thead>
               <tr className="bg-[var(--sidebar-bg)]">
                 <th className="text-left px-4 py-3 font-semibold">Feature</th>
-                <th className="text-center px-4 py-3 font-semibold text-brand-600 dark:text-brand-400">Lit</th>
+                <th className="text-center px-4 py-3 font-semibold text-brand-600 dark:text-brand-400">IronVCS</th>
                 <th className="text-center px-4 py-3 font-semibold">Git</th>
               </tr>
             </thead>

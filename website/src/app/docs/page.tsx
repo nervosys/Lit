@@ -3,7 +3,7 @@ import Link from "next/link";
 const SECTIONS = [
   {
     title: "Getting Started",
-    description: "Install Lit, learn the basics, and understand the design philosophy.",
+    description: "Install IronVCS, learn the basics, and understand the design philosophy.",
     docs: [
       { slug: "QUICKSTART", label: "Quick Start Guide", desc: "Installation and first steps" },
       { slug: "EXAMPLES", label: "Examples", desc: "Common workflows and command usage" },
@@ -12,7 +12,7 @@ const SECTIONS = [
   },
   {
     title: "Architecture",
-    description: "Deep dive into Lit's internal architecture and type system.",
+    description: "Deep dive into IronVCS's internal architecture and type system.",
     docs: [
       { slug: "ARCHITECTURE", label: "Architecture", desc: "System architecture and module organization" },
       { slug: "ONTOLOGY", label: "Ontology", desc: "Type graph and semantic relationships" },
@@ -63,7 +63,7 @@ export default function DocsIndex() {
     <div className="max-w-3xl">
       <h1 className="text-3xl font-bold tracking-tight mb-2">Documentation</h1>
       <p className="text-[var(--muted)] mb-10">
-        Welcome to the Lit VCS documentation. Choose a topic below or use the
+        Welcome to the IronVCS documentation. Choose a topic below or use the
         sidebar to navigate.
       </p>
       {SECTIONS.map((section) => (

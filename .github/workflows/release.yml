@@ -17,19 +17,19 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            artifact: lit
+            artifact: ironvcs lit
           - os: ubuntu-latest
             target: aarch64-unknown-linux-gnu
-            artifact: lit
+            artifact: ironvcs lit
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            artifact: lit.exe
+            artifact: ironvcs.exe lit.exe
           - os: macos-latest
             target: x86_64-apple-darwin
-            artifact: lit
+            artifact: ironvcs lit
           - os: macos-latest
             target: aarch64-apple-darwin
-            artifact: lit
+            artifact: ironvcs lit
 
     steps:
       - name: Checkout repository
@@ -64,19 +64,19 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           cd target/${{ matrix.target }}/release
-          tar czf ../../../lit-${{ github.ref_name }}-${{ matrix.target }}.tar.gz ${{ matrix.artifact }}
+          tar czf ../../../ironvcs-${{ github.ref_name }}-${{ matrix.target }}.tar.gz ${{ matrix.artifact }}
 
       - name: Package artifact (windows)
         if: runner.os == 'Windows'
         run: |
           cd target/${{ matrix.target }}/release
-          Compress-Archive -Path ${{ matrix.artifact }} -DestinationPath ../../../lit-${{ github.ref_name }}-${{ matrix.target }}.zip
+          Compress-Archive -Path ${{ matrix.artifact }} -DestinationPath ../../../ironvcs-${{ github.ref_name }}-${{ matrix.target }}.zip
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: lit-${{ matrix.target }}
-          path: lit-${{ github.ref_name }}-${{ matrix.target }}.*
+          name: ironvcs-${{ matrix.target }}
+          path: ironvcs-${{ github.ref_name }}-${{ matrix.target }}.*
 
   release:
     name: Create GitHub Release

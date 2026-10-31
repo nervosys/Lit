@@ -4,11 +4,12 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 1.0.x   | :white_check_mark: |
+| 3.0.x   | :white_check_mark: |
+| 1.0.x   | :x:                |
 
 ## Reporting a Vulnerability
 
-If you discover a security vulnerability in Lit, please report it responsibly.
+If you discover a security vulnerability in IronVCS, please report it responsibly.
 
 **Do not open a public GitHub issue for security vulnerabilities.**
 

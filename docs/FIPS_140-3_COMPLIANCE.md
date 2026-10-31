@@ -2,11 +2,11 @@
 
 ## Executive Summary
 
-IronVCS version control system implements **FIPS 140-3 Level 1** cryptographic security requirements for software-based cryptographic modules. This document provides evidence of compliance with Federal Information Processing Standard Publication 140-3 and associated NIST Special Publications.
+IronVCS version control system is built to the **FIPS 140-3 Level 1** requirements for software-based cryptographic modules, and meets some of them. It is not a validated module, and three of the requirements it does not meet are recorded below: no algorithm is gated on the FIPS-mode flag, the DRBG health tests and the pairwise consistency test are absent, and BLAKE3 -- which is not approved -- is used for every object identifier. This document records a self-assessment against Federal Information Processing Standard Publication 140-3 and associated NIST Special Publications.
 
-**Compliance Status**: ✅ FIPS 140-3 Level 1 Implementation Complete  
+**Compliance Status**: Not validated. This document records a self-assessment against FIPS 140-3 Level 1 requirements; no CMVP certificate exists and none has been applied for.  
 **Last Updated**: October 24, 2025  
-**Module Version**: 1.0.0  
+**Module Version**: 1.0.0 (the `FipsModule` constant in `src/crypto/fips.rs`; the IronVCS release is 3.0.0)  
 **Security Level**: Level 1 (Software Cryptographic Module)
 
 ---
@@ -45,7 +45,7 @@ FIPS 140-3 defines four security levels (1-4), with increasing security requirem
 
 - **Module Name**: IronVCS Cryptographic Module
 - **Module Type**: Software
-- **Module Version**: 1.0.0
+- **Module Version**: 1.0.0 (the `FipsModule` constant in `src/crypto/fips.rs`; the IronVCS release is 3.0.0)
 - **Security Level**: FIPS 140-3 Level 1
 - **Embodiment**: Multi-chip standalone (software running on general-purpose hardware)
 
@@ -53,10 +53,13 @@ FIPS 140-3 defines four security levels (1-4), with increasing security requirem
 
 **Physical Boundary**: The computing device on which IronVCS executes  
 **Logical Boundary**: IronVCS cryptographic module components:
-- `src/crypto/encryption.rs` - AES-256-GCM encryption engine
+- `src/crypto/encryption.rs` - AES-256-GCM encryption engine and key file handling
 - `src/crypto/fips.rs` - FIPS 140-3 self-tests and validation
 - `src/crypto/mod.rs` - Cryptographic configuration
-- `src/crypto/random.rs` - the module's SP 800-90A DRBG
+- `src/crypto/random.rs` - the random bit generator (HMAC_DRBG via `ic-drbg`)
+- `src/crypto/signatures.rs` - ML-DSA-87 signatures (FIPS 204), wrapping `ic_mldsa::sign87`
+- `src/crypto/agent.rs` - passphrase agent process that holds a passphrase between commands
+- `ic-core` - traits, errors, and constant-time comparison
 - `ic-cipher` - AES and AES-GCM
 - `ic-kdf` - PBKDF2 key derivation
 - `ic-mac` - HMAC
@@ -64,9 +67,7 @@ FIPS 140-3 defines four security levels (1-4), with increasing security requirem
 - `ic-drbg` - HMAC_DRBG
 - `ic-mldsa` - ML-DSA-87
 
-All six are IronCrypto crates (the IronSecurity stack), pure Rust with no C and
-no build scripts, which makes the boundary above the whole of what executes —
-there is no vendored object code inside it.
+The cryptographic primitives are executed by the external IronCrypto `ic-*` crates (the IronSecurity stack), which are not in this repository. The in-repo files listed above are wrappers around them, so the boundary spans code that is outside this repository. Those crates are described as pure Rust with no C and no build scripts; this repository does not contain their source.
 
 ### Approved Algorithms
 
@@ -92,11 +93,11 @@ that must demonstrate validated cryptography needs a validated module, and
 
 ### Non-Approved Algorithms
 
-The following algorithms are available but **not used in FIPS mode**:
-- BLAKE3 (not FIPS approved)
-- Post-quantum signatures (ML-DSA-87 — NIST FIPS 204, standardized August 2024)
+BLAKE3 is available and is not FIPS approved.
 
-When `fips_mode = true`, only approved algorithms are permitted.
+ML-DSA-87 (NIST FIPS 204, standardized August 2024) is approved, is listed under Approved Algorithms above, and is used for signatures in `src/crypto/signatures.rs`.
+
+The `fips_mode` flag does not currently gate either algorithm: it is recorded but not enforced (see Operating Modes).
 
 ---
 
@@ -107,7 +108,7 @@ When `fips_mode = true`, only approved algorithms are permitted.
 ✅ **Module identification**: Documented above  
 ✅ **Security Level**: Level 1 clearly specified  
 ✅ **Approved algorithms**: All listed with standards references  
-✅ **Modes of operation**: Single mode (approved operations only in FIPS mode)
+**Modes of operation**: Single mode in effect. A `fips_mode` flag is recorded but not enforced, so no approved-only mode is currently in effect (see Operating Modes)
 
 ### 2. Cryptographic Module Interfaces (IG 2.X)
 
@@ -149,10 +150,10 @@ When `fips_mode = true`, only approved algorithms are permitted.
 ### 8. Sensitive Security Parameter Management (IG 8.X)
 
 ✅ **Key Generation**: PBKDF2 with 600,000 iterations  
-✅ **Key Storage**: Encrypted key file (`~/.lit/encryption.key`) stores salt only  
+✅ **Key Storage**: Per-repository key file under `~/.ironvcs/keys/` (see `default_key_file` in `src/crypto/encryption.rs`) stores the salt, a version byte, and a passphrase-verification hash. `~/.lit/` is still read for compatibility. The earlier shared `~/.lit/encryption.key` path caused collisions between repositories and was changed.  
 ✅ **Key Zeroization**: Automatic via `ZeroizeOnDrop` trait  
 ✅ **Key Derivation**: NIST SP 800-132 compliant PBKDF2  
-✅ **Random Number Generation**: OS CSPRNG (NIST SP 800-90A Rev. 1)
+✅ **Random Number Generation**: HMAC_DRBG (NIST SP 800-90A Rev. 1), seeded from OS entropy (see Random Number Generation below)
 
 **Sensitive Parameters**:
 - AES-256 encryption keys (derived from passphrase)
@@ -173,12 +174,12 @@ When `fips_mode = true`, only approved algorithms are permitted.
 
 ✅ **IG 9.7: Conditional Self-Tests**
   - Algorithm-specific tests before cryptographic operations
-  - Pair-wise consistency test for key generation
+  - Not implemented: a pair-wise consistency test for key generation. No such test exists in the code.
 
 ✅ **IG 9.8: DRBG Health Tests**
-  - Continuous random number generator testing
+  - Continuous test at the point of use: the generator refuses a seed whose bytes repeat, and the module enters its error state (`src/crypto/random.rs`)
   - Entropy source validation
-  - Instantiate, generate, reseed health tests
+  - Not implemented: the SP 800-90A instantiate, generate, and reseed health tests as separate tests. No such tests exist in the code.
 
 **Implementation**: See `src/crypto/fips.rs::power_on_self_test()`
 
@@ -236,7 +237,7 @@ When `fips_mode = true`, only approved algorithms are permitted.
 - **Output key length**: 256 bits (32 bytes)
 
 **Security Properties**:
-- Slow key derivation (600,000 iterations ≈ 200-500ms on modern CPU)
+- Slow key derivation: 600,000 iterations take 614 ms with the pinned `ic-kdf` 0.2.24 and 298 ms with `ic-kdf` 0.2.25 (the two measurements recorded in `Cargo.toml`)
 - Random salt prevents rainbow table attacks
 - Output key suitable for AES-256
 
@@ -258,16 +259,17 @@ When `fips_mode = true`, only approved algorithms are permitted.
 
 **Purpose**: Generate nonces, salts, and cryptographic keys
 
-**Implementation**: OS-provided CSPRNG (Cryptographically Secure Pseudo-Random Number Generator)
+**Implementation**: HMAC_DRBG over SHA-256 (`ic_drbg::Rng`, from the IronCrypto `ic-drbg` crate), in `src/crypto/random.rs`. One generator is instantiated per process with `Rng::from_os()` and used behind a lock. The operating system's CSPRNG is the entropy source that seeds the generator; it is not the generator itself. The OS sources are:
 - **Windows**: `BCryptGenRandom` (CNG API)
 - **Linux**: `/dev/urandom` (kernel entropy pool)
 - **macOS**: `SecRandomCopyBytes` (Security framework)
 
 **Compliance**:
-- ✅ NIST SP 800-90A Rev. 1 (DRBG)
+- ✅ NIST SP 800-90A Rev. 1 (HMAC_DRBG construction)
 - ✅ Sufficient entropy for cryptographic operations
-- ✅ Continuous health testing (OS-level)
-- ✅ No manual seeding required
+- ✅ Seeded from OS entropy at instantiation (48 bytes of OS entropy plus a 16-byte nonce), and reseeded from the OS before its reseed interval is reached
+- ✅ Continuous test at the point of use: the generator refuses a seed whose bytes repeat, and the module enters its error state rather than returning bytes
+- Not implemented: the SP 800-90A instantiate, generate, and reseed health tests as separate tests (see section 9)
 
 **Usage**:
 - AES-GCM nonces: 96 bits per encryption operation
@@ -281,15 +283,15 @@ When `fips_mode = true`, only approved algorithms are permitted.
 ### Key Lifecycle
 
 1. **Key Generation**
-   - User provides passphrase (minimum 8 characters)
-   - Random 128-bit salt generated via OS CSPRNG
+   - User provides passphrase (minimum 16 characters)
+   - Random 128-bit salt generated by the module's HMAC_DRBG (see Random Number Generation)
    - PBKDF2-HMAC-SHA512 derives 256-bit AES key
-   - Salt stored in `~/.lit/encryption.key`
+   - Salt, version byte, and passphrase-verification hash stored in the per-repository key file under `~/.ironvcs/keys/` (see Key Storage above)
    - Key held in memory only (never written to disk)
 
 2. **Key Storage**
    - **Passphrase**: Never stored (user knowledge)
-   - **Salt**: Stored in key file, world-readable (not secret)
+   - **Salt**: Stored in the key file, which is restricted to the owner (`restrict_to_owner`). The salt is not secret, so the restriction is defense in depth rather than confidentiality
    - **Derived key**: In-memory only, zeroized on drop
    - **Caching**: Optional in-memory cache (5-minute timeout)
 
@@ -304,7 +306,7 @@ When `fips_mode = true`, only approved algorithms are permitted.
    - Rust ownership ensures timely cleanup
    - Cache cleared on timeout or process exit
 
-5. **Key Rotation** (Planned)
+5. **Key Rotation** (implemented in `src/commands/rotate_key.rs`)
    - `ironvcs rotate-key` command
    - Decrypt all data with old key
    - Derive new key from new passphrase
@@ -316,7 +318,7 @@ When `fips_mode = true`, only approved algorithms are permitted.
 | --------------- | --------- | ---------------------- | ------------ |
 | AES-256 key     | Symmetric | 256 bits (Category 5)  | Per-session  |
 | PBKDF2 salt     | Public    | N/A (not secret)       | Permanent    |
-| User passphrase | Symmetric | Variable (min 8 chars) | User-managed |
+| User passphrase | Symmetric | Variable (min 16 chars) | User-managed |
 
 **Category 5**: Provides 256 bits of security strength, suitable for protecting TOP SECRET information and quantum-resistant applications.
 
@@ -375,17 +377,14 @@ All KATs use NIST CAVP test vectors:
 cargo test --release fips
 
 # Expected output:
-running 8 tests
-test crypto::fips::tests::test_fips_self_tests ... ok
 test crypto::fips::tests::test_fips_power_on_self_test ... ok
 test crypto::fips::tests::test_sha256_kat ... ok
 test crypto::fips::tests::test_sha512_kat ... ok
 test crypto::fips::tests::test_sha3_512_kat ... ok
 test crypto::fips::tests::test_hmac_sha256_kat ... ok
-test crypto::fips::tests::test_hmac_sha512_kat ... ok
-test crypto::fips::tests::test_continuous_rng_test ... ok
-
-test result: ok. 8 passed; 0 failed
+test crypto::fips::tests::test_fips_hash_sha512 ... ok
+test crypto::fips::tests::test_fips_hmac ... ok
+test crypto::fips::tests::test_secure_key_zeroization ... ok
 ```
 
 ---
@@ -394,28 +393,21 @@ test result: ok. 8 passed; 0 failed
 
 ### FIPS Mode (fips_mode = true)
 
-When FIPS mode is enabled in `.ironvcs/encryption.toml`:
+The `fips_mode` flag in `.ironvcs/encryption.toml` is recorded but not enforced. Setting it to `true` does not restrict the module to approved algorithms: no algorithm is gated on this flag. `is_fips_mode()` in `src/crypto/fips.rs` has no caller outside that file, and no code path reads the flag to permit or disable an algorithm. BLAKE3 and ML-DSA-87 remain available whether the flag is set or not.
 
-✅ **Approved algorithms only**:
-  - AES-256-GCM for encryption
-  - PBKDF2-HMAC-SHA512 for key derivation
-  - SHA-256, SHA-512, SHA3-512 for hashing
-  - HMAC-SHA-256, HMAC-SHA-512 for authentication
+The intended behavior, which is not implemented, would be:
+  - Approved algorithms only: AES-256-GCM, PBKDF2-HMAC-SHA512, SHA-256, SHA-512, SHA3-512, HMAC-SHA-256, HMAC-SHA-512, ML-DSA-87
+  - BLAKE3 disabled
 
-❌ **Non-approved algorithms disabled**:
-  - BLAKE3 hashing
-  - Post-quantum signatures (not yet standardized)
-  - Any experimental cryptography
-
-✅ **Self-tests executed**: Power-on and conditional self-tests run
+Conditional self-tests: `conditional_self_test` exists in `src/crypto/fips.rs`, but nothing in the source calls it, so conditional self-tests are not run before cryptographic operations.
 
 ✅ **Error handling**: All cryptographic failures result in safe error states
 
 ### Non-FIPS Mode (fips_mode = false)
 
-Allows use of additional algorithms for research/development:
-- BLAKE3 (high-performance hashing)
-- ML-DSA-87 (post-quantum signatures, NIST FIPS 204)
+Because the flag is not enforced, the same algorithms are available in both settings:
+- BLAKE3 (high-performance hashing; not FIPS approved)
+- ML-DSA-87 (NIST FIPS 204; approved, and used for signatures)
 - Hybrid classical+post-quantum schemes
 
 **Not recommended for federal compliance use cases.**
@@ -442,12 +434,12 @@ Allows use of additional algorithms for research/development:
 
 ### Data Output
 
-**Policy**: All repository data encrypted before writing to disk
+**Policy**: When encryption is enabled, repository data is encrypted before writing to disk. Encryption is opt-in: `EncryptionConfig::default()` sets `enabled: false`, so a repository without explicit configuration writes its data unencrypted
 - Objects encrypted individually (`.ironvcs/objects/`)
 - Index encrypted (`.ironvcs/index`)
 - Refs encrypted (`.ironvcs/refs/*`)
 - HEAD encrypted (`.ironvcs/HEAD`)
-- Only ciphertext written to filesystem
+- When encryption is enabled, only ciphertext is written to the filesystem
 
 ### Roles and Services
 
@@ -473,7 +465,7 @@ Allows use of additional algorithms for research/development:
 IronVCS's cryptographic implementation can be validated through:
 
 1. **Self-Tests**: Run `cargo test --release fips` to execute all KATs
-2. **Algorithm Validation**: Underlying crates use CAVP-validated implementations
+2. **Algorithm Validation**: the underlying crates agree with NIST's published test vectors. This is not CAVP validation — see "Vector-checked libraries, not validated ones" below.
 3. **Integration Testing**: Full encryption workflow tested (38/38 tests passing)
 4. **Compliance Audit**: This document + source code review
 
@@ -519,10 +511,12 @@ To maintain FIPS 140-3 compliance:
 
 IronVCS implements **FIPS 140-3 Level 1** requirements suitable for software cryptographic modules. This provides:
 
-✅ Approved algorithms  
-✅ Self-tests  
 ✅ Key zeroization  
-✅ Secure random number generation  
+✅ Secure random number generation (HMAC_DRBG seeded from OS entropy)  
+⚠️ Self-tests — power-on KATs run; the DRBG health tests and the pairwise  
+consistency test required at Level 1 are not implemented  
+❌ An enforced approved mode — `fips_mode` is recorded but gates nothing  
+❌ Approved algorithms only — BLAKE3 is half of every object identifier  
 
 ❌ Physical tamper protection (requires Level 2+ hardware)  
 ❌ Role-based authentication (single user per repository)  
@@ -530,22 +524,41 @@ IronVCS implements **FIPS 140-3 Level 1** requirements suitable for software cry
 
 ### Validation Status
 
-**Current Status**: Implementation complete, ready for validation
+**Current Status**: Not validated, and not ready to be submitted.
+
+A module is not ready for validation while the mode it documents is not
+enforced. `fips_mode` is recorded and never read, so there is no approved mode
+of operation to test -- which is Section 4.1's central requirement, not a
+detail. The absent DRBG health tests and pairwise consistency test are
+likewise Section 4.9 requirements. Those three gaps are the work between this
+document and a submission, and none of them is in the laboratory's half.
 
 For formal FIPS 140-3 validation:
 - Module must be submitted to CMVP (Cryptographic Module Validation Program)
 - Testing performed by accredited laboratory
 - Validation certificate issued by NIST
 
-**This document demonstrates implementation compliance**, but does not constitute official FIPS 140-3 validation.
+**This document is a self-assessment.** It does not constitute validation,
+and "implementation compliance" is not a status FIPS defines -- a module is
+validated or it is not. Read the gaps above before relying on any row in the
+tables that follow.
 
 ### Use Cases
 
 **Appropriate for**:
-- Federal civilian agencies (NIST SP 800-171)
-- Commercial applications requiring FIPS compliance
-- Sensitive but unclassified (SBU) data
-- Controlled Unclassified Information (CUI)
+- Applications that want FIPS-approved algorithms and a documented
+  cryptographic boundary, without a validation requirement
+- Sensitive but unclassified (SBU) data, where no control names a validated
+  module
+
+**Note on "requiring FIPS compliance"**: this list previously said the module
+suited commercial applications requiring FIPS compliance. That is the one case
+it does not suit. A requirement for FIPS compliance is, in practice, a
+requirement for a CMVP certificate, and there is none. Using approved
+algorithms is a different thing from being a validated module, and only the
+second satisfies such a requirement.
+
+NIST SP 800-171 control 03.13.11 requires a FIPS-validated module, and `docs/NIST_800-171.md` records it as not met. A deployment handling CUI cannot rely on this module to satisfy that control.
 
 **Not sufficient for**:
 - TOP SECRET classified information (requires Level 3+ hardware)
@@ -588,7 +601,7 @@ For formal FIPS 140-3 validation:
 ## Contact Information
 
 **Project**: IronVCS Version Control System  
-**Repository**: https://github.com/nervosys/lit  
+**Repository**: https://github.com/nervosys/Lit  
 **Documentation**: See `ENCRYPTION.md`, `ENCRYPTION_ENHANCEMENTS.md`  
 **Security Contact**: security@nervosys.ai  
 
@@ -600,7 +613,7 @@ For formal FIPS 140-3 validation:
 
 | Version | Date       | Changes                                     | Author          |
 | ------- | ---------- | ------------------------------------------- | --------------- |
-| 1.0.0   | 2025-10-24 | Initial FIPS 140-3 compliance documentation | Lit Crypto Team |
+| 1.0.0   | 2025-10-24 | Initial FIPS 140-3 compliance documentation | IronVCS Crypto Team |
 
 ---
 

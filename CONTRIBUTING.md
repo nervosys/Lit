@@ -1,6 +1,6 @@
-# Contributing to Lit
+# Contributing to IronVCS
 
-Thank you for your interest in contributing to Lit. This document covers the process for contributing to this project.
+Thank you for your interest in contributing to IronVCS. This document covers the process for contributing to this project.
 
 ## Getting Started
 

@@ -14,9 +14,9 @@ export function generateStaticParams() {
 export function generateMetadata({ params }: { params: { slug: string } }) {
   try {
     const doc = getDoc(params.slug);
-    return { title: `${doc.title} — Lit VCS` };
+    return { title: `${doc.title} — IronVCS` };
   } catch {
-    return { title: "Not Found — Lit VCS" };
+    return { title: "Not Found — IronVCS" };
   }
 }
 

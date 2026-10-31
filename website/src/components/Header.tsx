@@ -24,9 +24,9 @@ export function Header() {
             <span className="font-mono font-bold text-lg text-[var(--accent)]">L</span>
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="font-bold text-lg tracking-tight text-[var(--fg)]">Lit</span>
+            <span className="font-bold text-lg tracking-tight text-[var(--fg)]">IronVCS</span>
             <span className="hidden sm:inline font-mono text-[10px] tracking-widest uppercase text-[var(--muted)]">
-              v1.0.0
+              v3.0.0
             </span>
           </div>
         </Link>
