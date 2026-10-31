@@ -202,7 +202,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **An unreadable remote branch ref was read as "the remote has no such
+- **The refusal an agent gets when no bisect is running told it to run two
+  commands, and neither exists.** `bisect start <bad> <good>` takes no
+  positional arguments at all -- driving it gives
+  `error: unexpected argument 'HEAD' found` -- and there is no
+  `bisect status`; `bisect` with no subcommand is the status command. So an
+  agent that hit this refusal was handed two wrong instructions, one of which
+  was its only way forward. Both corrected against the real interface:
+  `bisect start`, then `bisect bad <commit>` and `bisect good <commit>`, and
+  bare `bisect` for progress.
+
+  Found by a new test, `every_command_named_in_a_suggestion_exists` in
+  `src/cli.rs`. `documented_command_tests` checks the documentation and
+  nothing checked `suggestions()`, which is the gap the previous commit
+  recorded as the next thing worth closing. It matters more than the
+  documentation: `LitError`'s `Display` reduces a `General` message to a fixed
+  phrase, so for most refusals **the suggestion list is the entire content
+  that reaches the caller**. The scanner pulls backticked spans out of
+  `errors.rs`, keeps those whose first token is a real subcommand -- taken
+  from clap via `CommandFactory`, so it cannot drift from the CLI -- and runs
+  each through `Cli::try_parse_from`.
+
+  It shipped broken, and the way it was broken is worth recording. The first
+  version passed every span to `invocations`, which requires the binary name
+  as its first token; suggestions write `ai commit-message`, not
+  `ironvcs ai commit-message`. So every span was dropped, nothing reached
+  clap, and the test reported success. Its vacuity guard did not catch this
+  because it counted *spans found* rather than *argv lists parsed* -- it was
+  guarding the wrong number. There is now a guard on each, and the second one
+  is the one that means anything. This was caught by the negative test
+  failing to fail: reintroducing `ai commit-message --local` left the test
+  green.
+
+  One real limitation, deliberately kept narrow: a span can name a command in
+  order to say it does not exist -- "There is no `merge --abort`" -- and the
+  scanner reported that string, which is telling the truth. A span whose
+  preceding words end in "no" or "not" is skipped.
+
+
   branch", and the push overwrote it.** `push` took
   `remote_repo.read_branch_ref(&branch).ok()`, which collapses every error into
   `None`. `None` is how `push` represents "the remote does not have this

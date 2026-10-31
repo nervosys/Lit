@@ -3575,6 +3575,182 @@ mod documented_command_tests {
         );
     }
 
+    /// Every subcommand name and alias clap knows about, taken from clap so
+    /// that it cannot drift from the real CLI.
+    fn real_subcommands() -> std::collections::HashSet<String> {
+        use clap::CommandFactory;
+        let mut out = std::collections::HashSet::new();
+        for sc in Cli::command().get_subcommands() {
+            out.insert(sc.get_name().to_string());
+            for a in sc.get_all_aliases() {
+                out.insert(a.to_string());
+            }
+        }
+        out
+    }
+
+    /// `src/errors.rs` with Rust's `\`-continuations collapsed, alongside a
+    /// map from each byte offset to the line it came from.
+    ///
+    /// A suggestion string is often written across several source lines, so a
+    /// backticked command can be split mid-word by a continuation. Collapsing
+    /// first is what makes the spans readable; the map is what keeps the
+    /// failure locatable.
+    fn collapsed_errors_source() -> (String, Vec<usize>) {
+        const SOURCE: &str = include_str!("errors.rs");
+        let mut out = String::new();
+        let mut lines = Vec::new();
+        for (i, line) in SOURCE.lines().enumerate() {
+            let body = match line.strip_suffix('\\') {
+                // A continuation strips the newline and the next line's
+                // leading whitespace -- the same rule the whitespace scanner
+                // in errors.rs is about.
+                Some(head) => head.trim_start(),
+                None => line.trim_start(),
+            };
+            for _ in body.chars() {
+                lines.push(i + 1);
+            }
+            out.push_str(body);
+            if !line.ends_with('\\') {
+                out.push('\n');
+                lines.push(i + 1);
+            }
+        }
+        (out, lines)
+    }
+
+    /// Backticked spans in `errors.rs` whose first token is a real
+    /// subcommand, with the line each came from.
+    fn suggested_commands() -> Vec<(usize, String)> {
+        let (text, line_of) = collapsed_errors_source();
+        let subs = real_subcommands();
+        let bytes: Vec<char> = text.chars().collect();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] != '`' {
+                i += 1;
+                continue;
+            }
+            let start = i + 1;
+            let mut j = start;
+            while j < bytes.len() && bytes[j] != '`' && bytes[j] != '\n' {
+                j += 1;
+            }
+            if j >= bytes.len() || bytes[j] == '\n' {
+                i = j + 1;
+                continue;
+            }
+            let span: String = bytes[start..j].iter().collect();
+            let first = span
+                .trim()
+                .trim_start_matches("ironvcs ")
+                .trim_start_matches("lit ")
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_string();
+            // A span can name a command in order to say it does *not* exist:
+            // "There is no `merge --abort`". Checking those reports the
+            // string that is telling the truth about them, so a span the
+            // prose has just negated is skipped. Narrow on purpose -- it
+            // looks only at the words immediately before the backtick.
+            let before: String = bytes[..i].iter().rev().take(24).collect();
+            let negated = {
+                let head = before.chars().rev().collect::<String>();
+                let head = head.trim_end();
+                head.ends_with(" no") || head.ends_with(" not") || head.ends_with("There is no")
+            };
+            if subs.contains(&first) && !negated {
+                // `invocations` requires the binary name as the first token.
+                // A suggestion almost never writes it -- it says
+                // `ai commit-message`, not `ironvcs ai commit-message`. The
+                // first version of this scanner passed every span through
+                // unprefixed, so `invocations` dropped all of them and the
+                // test checked nothing while reporting success.
+                let normalised = if span.trim_start().starts_with("ironvcs ")
+                    || span.trim_start().starts_with("lit ")
+                {
+                    span.trim().to_string()
+                } else {
+                    format!("ironvcs {}", span.trim())
+                };
+                out.push((line_of.get(start).copied().unwrap_or(0), normalised));
+            }
+            i = j + 1;
+        }
+        out
+    }
+
+    /// A command named in a suggestion must be a command that exists.
+    ///
+    /// `documented_command_tests` above checks the documentation. It does not
+    /// check `suggestions()`, and the suggestions are the part an agent
+    /// actually reads: a refusal's message is sanitized to a fixed phrase, so
+    /// the suggestion list is the whole of what reaches the caller. This was
+    /// added after a suggestion drafted in this release advised
+    /// `ai commit-message --local`, a flag that has never existed -- caught by
+    /// reading `AiCommands` rather than by any test.
+    #[test]
+    fn every_command_named_in_a_suggestion_exists() {
+        let found = suggested_commands();
+        // Vacuity guard, as above: if the scanner stops matching, this test
+        // silently checks nothing.
+        assert!(
+            found.len() > 40,
+            "only {} suggested commands were found, so the scanner has stopped matching \
+             and this test now checks nothing",
+            found.len()
+        );
+
+        let mut bad: Vec<String> = Vec::new();
+        let mut parsed = 0usize;
+        for (line_no, span) in &found {
+            for (toks, optional) in invocations(span) {
+                for variant in variants(&toks, &optional) {
+                    let mut argv = vec!["ironvcs".to_string()];
+                    argv.extend(variant.iter().cloned());
+                    parsed += 1;
+                    if let Err(e) = Cli::try_parse_from(&argv) {
+                        if matches!(
+                            e.kind(),
+                            ErrorKind::UnknownArgument | ErrorKind::InvalidSubcommand
+                        ) {
+                            bad.push(format!(
+                                "src/errors.rs:{}: `{}` -> {:?}",
+                                line_no,
+                                variant.join(" "),
+                                e.kind()
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        // The guard that matters is this one, not the span count above.
+        // Counting spans proved only that the scanner found backticks; the
+        // first version of this test found 50-odd spans and parsed none of
+        // them, and said nothing was wrong.
+        assert!(
+            parsed > 40,
+            "{} spans were found but only {} reached clap, so the extractor is dropping \
+             them and this test now checks nothing",
+            found.len(),
+            parsed
+        );
+
+        assert!(
+            bad.is_empty(),
+            "{} suggestion(s) name a command or flag the CLI does not have. A suggestion \
+             is the only part of a refusal an agent can act on, so a wrong one sends it \
+             somewhere that does not exist:\n  {}",
+            bad.len(),
+            bad.join("\n  ")
+        );
+    }
+
     /// The extractor has to survive the shapes the documentation actually
     /// uses. If these stop working, the test above silently narrows.
     #[test]

@@ -667,6 +667,56 @@ five again. The higher-value target is the gap in the paragraph above -- a test
 that extracts the `ironvcs ...` invocations out of `suggestions()` strings and
 runs them through clap, the way `documented_command_tests` does for the docs.
 
+### A vacuity guard has to count the thing that matters
+
+The gap named at the end of the previous section got closed, and closing it
+immediately found a defect: the refusal an agent receives when no bisect is
+running told it to run `bisect start <bad> <good>` and `bisect status`.
+Neither exists. `bisect start` takes no positional arguments and bare
+`bisect` is the status command. An agent that hit that refusal was handed two
+wrong instructions, one of which was its only way forward.
+
+**Suggestions matter more than documentation here, and that is a property of
+this codebase specifically.** `LitError`'s `Display` reduces a `General`
+message to a fixed phrase, so for most refusals the suggestion list is the
+entire content that reaches the caller. The documentation had a test for two
+rounds before the suggestions did.
+
+The test is `every_command_named_in_a_suggestion_exists` in `src/cli.rs`. It
+takes the subcommand list from clap through `CommandFactory` rather than
+writing one down, which is the same reason the transport wordings are pinned
+in the files that write them.
+
+**It shipped broken, and the shape of that is the thing to carry forward.**
+The first version handed every backticked span to `invocations`, which
+requires the binary name as its first token -- suggestions write
+`ai commit-message`, not `ironvcs ai commit-message`. Every span was dropped,
+nothing reached clap, and the test passed. The vacuity guard did not catch it
+because it counted *spans found* rather than *argv lists parsed*: there were
+fifty-odd spans, so the guard was satisfied, while the number that decided
+whether the test checked anything was zero.
+
+**A vacuity guard must count the last step, not the first.** Counting what
+the scanner found proves only that it found something; what matters is how
+much survived to the assertion. Both counts are now guarded and the second is
+the real one.
+
+Two process notes:
+
+- **The negative test is what caught this**, by failing to fail.
+  Reintroducing `ai commit-message --local` left the test green. The first
+  attempt at that negative test was itself worthless -- the `sed` matched zero
+  lines, because the string I was editing had been rewritten earlier in the
+  session, and I read the resulting "pass" as a pass. **Check that a negative
+  test actually changed the source before believing its result.** A
+  substitution that matched nothing and a defect that was not detected look
+  identical from the test output.
+- **Scanners over source text keep needing a negation rule.** "There is no
+  `merge --abort`" is a true sentence that names a command that does not
+  exist, and the scanner reported it. The rule is narrow on purpose: skip a
+  span whose preceding words end in "no" or "not". A broader rule would start
+  hiding real defects, which is the opposite of the point.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

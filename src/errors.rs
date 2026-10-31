@@ -446,8 +446,10 @@ impl LitError {
             {
                 vec![
                     "No bisect is running, so there is no revision to mark good or bad",
-                    "Start one with `bisect start <bad> <good>`, then mark revisions as the search offers them",
-                    "`bisect status` reports whether a search is in progress and how many steps remain",
+                    "Start one with `bisect start`, which takes no revisions, then mark \
+                     them with `bisect bad <commit>` and `bisect good <commit>`",
+                    "`bisect` with no subcommand reports whether a search is in progress \
+                     and how many commits are left to test",
                 ]
             }
             LitError::General(msg) | LitError::Network(msg)
