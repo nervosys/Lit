@@ -90,7 +90,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rewritten, because the stored string is what a peer signed over.
 
 - **New ontology IRIs, with the old namespace still bound and `owl:sameAs`
-  published.** `https://ironvcs.dev/ontology/v1#` replaces
+  published.** `https://ironvcs.nervosys.ai/ontology/v1#` replaces
   `https://lit-vcs.dev/ontology/v1#`, and both prefixes are in the JSON-LD
   context. An IRI is a name other people's data points at: a triple store that
   ingested `lit-vcs.dev/ontology/v1#Commit` still holds it, and dropping the
@@ -202,11 +202,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so a branch a clone fetched cannot be checked out by name. The workaround is
   to read the remote-tracking ref and check out the hash.
 
-- **The hostnames now referenced do not necessarily resolve.**
-  `ironvcs.dev` (ontology namespace) and `ironvcs.nervosys.ai` (JSON-LD API
-  context) are published in output as of this release and need to serve those
-  documents for a strict JSON-LD consumer. `lit-vcs.dev` should keep resolving
-  or redirect, for as long as responses written by 2.x are still being read.
+- **`ironvcs.nervosys.ai` must serve two documents.** The ontology namespace
+  (`/ontology/v1#`, and `/ontology/vcs#`) and the JSON-LD API context
+  (`/api/v1/context.jsonld`) are both published in output as of this release,
+  and a strict JSON-LD consumer dereferences them. `lit-vcs.dev`, which carried
+  the 2.x ontology namespace, should keep resolving or redirect, for as long as
+  responses written by 2.x are still being read.
+
+  Both now sit under the company domain rather than a project-specific one. An
+  IRI is a name, and the thing most likely to outlive this project's branding
+  is the organization that holds the domain — a namespace under a per-product
+  domain has to be migrated again the next time the product is renamed, and
+  each migration leaves another prefix that can never be unpublished.
 
   The JSON-LD context is the exception, and it was already broken before this
   release: 2.x emitted `https://lit.nervosys.com/api/v1/context.jsonld`, on

@@ -452,7 +452,7 @@ mod schema_tests {
             schema["$schema"],
             "https://json-schema.org/draft/2020-12/schema"
         );
-        assert_eq!(schema["$id"], "https://ironvcs.dev/schema/v1");
+        assert_eq!(schema["$id"], "https://ironvcs.nervosys.ai/schema/v1");
         assert_eq!(schema["title"], "Lit VCS Schema");
         assert!(schema["$defs"].is_object(), "$defs must be an object");
         assert!(schema["commands"].is_object(), "commands must be an object");
@@ -499,7 +499,7 @@ mod schema_tests {
         );
         assert_eq!(
             schema["$id"],
-            "https://ironvcs.dev/schema/v1/commands/commit"
+            "https://ironvcs.nervosys.ai/schema/v1/commands/commit"
         );
         assert!(schema["input"]["properties"].is_object());
         let props = schema["input"]["properties"].as_object().unwrap();

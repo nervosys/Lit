@@ -15,8 +15,8 @@
 //! ## Usage
 //!
 //! ```no_run
-//! use lit::commands;
-//! use lit::ontology;
+//! use ironvcs::commands;
+//! use ironvcs::ontology;
 //!
 //! // Generate the full JSON Schema for agent SDK integration
 //! let schema = ontology::generate_schemas();

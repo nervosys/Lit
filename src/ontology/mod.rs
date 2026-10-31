@@ -41,6 +41,13 @@ pub struct LitOntology {
 /// store that ingested `https://lit-vcs.dev/ontology/v1#Commit` last year
 /// still holds it, and dropping the prefix would turn every one of those
 /// statements into a dangling reference rather than a renamed one.
+///
+/// The new namespace is under `nervosys.ai`, the company's domain, rather than
+/// a project-specific one. There is no third prefix for an intermediate
+/// `ironvcs.dev` spelling because 3.0.0 was never released with it: nothing
+/// outside this repository ever saw that IRI, so it needs no bridge. Only
+/// published names need compatibility, which is the whole test to apply
+/// before adding a binding here.
 #[derive(Debug, Serialize)]
 pub struct OntologyContext {
     /// The current namespace for this project's own terms.
@@ -224,10 +231,10 @@ pub struct ErrorCategory {
 pub fn get_ontology() -> LitOntology {
     LitOntology {
         context: OntologyContext {
-            ironvcs: "https://ironvcs.dev/ontology/v1#",
+            ironvcs: "https://ironvcs.nervosys.ai/ontology/v1#",
             lit: "https://lit-vcs.dev/ontology/v1#",
             schema: "https://schema.org/",
-            vcs: "https://ironvcs.dev/ontology/vcs#",
+            vcs: "https://ironvcs.nervosys.ai/ontology/vcs#",
             vcs_legacy: "https://lit-vcs.dev/ontology/vcs#",
             mcp: "https://modelcontextprotocol.io/schema/v1#",
             owl: "http://www.w3.org/2002/07/owl#",
@@ -235,11 +242,11 @@ pub fn get_ontology() -> LitOntology {
         owl: OntologyOwl {
             same_as: vec![
                 [
-                    "https://ironvcs.dev/ontology/v1#",
+                    "https://ironvcs.nervosys.ai/ontology/v1#",
                     "https://lit-vcs.dev/ontology/v1#",
                 ],
                 [
-                    "https://ironvcs.dev/ontology/vcs#",
+                    "https://ironvcs.nervosys.ai/ontology/vcs#",
                     "https://lit-vcs.dev/ontology/vcs#",
                 ],
             ],
@@ -1624,7 +1631,7 @@ pub fn generate_schemas() -> serde_json::Value {
 
     serde_json::json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": "https://ironvcs.dev/schema/v1",
+        "$id": "https://ironvcs.nervosys.ai/schema/v1",
         "title": "Lit VCS Schema",
         "description": "JSON Schema for the Lit version control system — types and command interfaces for agent discovery",
         "version": ont.version,
@@ -1641,7 +1648,7 @@ pub fn generate_command_schema(command_id: &str) -> Option<serde_json::Value> {
     ont.commands.iter().find(|c| c.id == command_id).map(|cmd| {
         serde_json::json!({
             "$schema": "https://json-schema.org/draft/2020-12/schema",
-            "$id": format!("https://ironvcs.dev/schema/v1/commands/{}", cmd.id),
+            "$id": format!("https://ironvcs.nervosys.ai/schema/v1/commands/{}", cmd.id),
             "title": format!("lit {}", cmd.name),
             "description": cmd.description,
             "input": command_input_schema(cmd),

@@ -6,12 +6,21 @@ formal knowledge graph. For the machine-readable (JSON) equivalent, run `ironvcs
 
 ## Namespace Prefixes
 
-| Prefix    | URI                                          | Purpose                    |
-| --------- | -------------------------------------------- | -------------------------- |
-| `lit:`    | `https://lit-vcs.dev/ontology/v1#`           | IronVCS-specific concepts      |
-| `vcs:`    | `https://lit-vcs.dev/ontology/vcs#`          | Version control primitives |
-| `schema:` | `https://schema.org/`                        | General-purpose types      |
-| `mcp:`    | `https://modelcontextprotocol.io/schema/v1#` | Model Context Protocol     |
+| Prefix        | URI                                           | Purpose                              |
+| ------------- | --------------------------------------------- | ------------------------------------ |
+| `ironvcs:`    | `https://ironvcs.nervosys.ai/ontology/v1#`    | IronVCS-specific concepts            |
+| `vcs:`        | `https://ironvcs.nervosys.ai/ontology/vcs#`   | Version control primitives           |
+| `lit:`        | `https://lit-vcs.dev/ontology/v1#`            | `ironvcs:` through 2.0.0, still bound |
+| `vcs_legacy:` | `https://lit-vcs.dev/ontology/vcs#`           | `vcs:` through 2.0.0, still bound     |
+| `schema:`     | `https://schema.org/`                         | General-purpose types                |
+| `mcp:`        | `https://modelcontextprotocol.io/schema/v1#`  | Model Context Protocol               |
+| `owl:`        | `http://www.w3.org/2002/07/owl#`              | The `owl:sameAs` namespace bridge    |
+
+The two `lit-vcs.dev` prefixes are not deprecated spellings to avoid — they are
+still published, and `owl:sameAs` states that a term under `lit:` denotes the
+same resource as the identically-named term under `ironvcs:`. A triple store
+that ingested `ironvcs:Commit` under 2.0.0 still holds those statements, and they
+remain true. Run `ironvcs ontology` for the bindings and the bridge as JSON.
 
 ---
 
@@ -21,7 +30,7 @@ formal knowledge graph. For the machine-readable (JSON) equivalent, run `ironvcs
 | -------------- | -------------------------------------------------------------- |
 | **Name**       | IronVCS                                                            |
 | **Type**       | `schema:SoftwareApplication` / `vcs:VersionControlSystem`      |
-| **Version**    | 1.0.0                                                          |
+| **Version**    | 3.0.0                                                          |
 | **Language**   | Rust (edition 2021)                                            |
 | **License**    | AGPL-3.0-or-later                                              |
 | **Repository** | `github.com/nervosys/Lit`                                      |
@@ -130,7 +139,7 @@ vcs:Reference (abstract)
 
 ### 3.4 Derived / Supporting Types
 
-#### `lit:ObjectHash`
+#### `ironvcs:ObjectHash`
 192-character hex string: SHA3-512 (128 chars) + BLAKE3 (64 chars) concatenated.
 
 | Segment      | Algorithm | Length  | Standard      |
@@ -138,7 +147,7 @@ vcs:Reference (abstract)
 | `[0..128)`   | SHA3-512  | 128 hex | NIST FIPS 202 |
 | `[128..192)` | BLAKE3    | 64 hex  | —             |
 
-#### `lit:AgentMetadata`
+#### `ironvcs:AgentMetadata`
 | Property        | Type     | Required | Description                                           |
 | --------------- | -------- | -------- | ----------------------------------------------------- |
 | `agent_id`      | `string` | ❌        | Unique identifier of the agent                        |
@@ -150,26 +159,26 @@ vcs:Reference (abstract)
 | `parent_task`   | `string` | ❌        | Reference to a parent task for hierarchical workflows |
 | `session_id`    | `string` | ❌        | Conversation or session identifier                    |
 
-#### `lit:PQSignature`
+#### `ironvcs:PQSignature`
 | Property    | Type     | Required | Description                        |
 | ----------- | -------- | -------- | ---------------------------------- |
 | `algorithm` | `string` | ✅        | `"ML-DSA-87"`                      |
 | `signature` | `bytes`  | ✅        | Raw signature bytes (~4,627 bytes) |
 
-#### `lit:PQKeyPair`
+#### `ironvcs:PQKeyPair`
 | Property     | Type    | Required | Description                         |
 | ------------ | ------- | -------- | ----------------------------------- |
 | `public_key` | `bytes` | ✅        | ML-DSA-87 public key (~2,592 bytes) |
 | `secret_key` | `bytes` | ✅        | ML-DSA-87 secret key (~4,880 bytes) |
 
-#### `lit:IndexEntry`
+#### `ironvcs:IndexEntry`
 | Property | Type     | Required | Description                      |
 | -------- | -------- | -------- | -------------------------------- |
 | `path`   | `string` | ✅        | Relative file path               |
 | `hash`   | `string` | ✅        | Object hash of staged content    |
 | `mode`   | `string` | ✅        | File mode (100644, 100755, etc.) |
 
-#### `lit:DiffHunk`
+#### `ironvcs:DiffHunk`
 | Property    | Type         | Required | Description                      |
 | ----------- | ------------ | -------- | -------------------------------- |
 | `old_start` | `integer`    | ✅        | Starting line number in original |
@@ -178,13 +187,13 @@ vcs:Reference (abstract)
 | `new_count` | `integer`    | ✅        | Number of lines in modified      |
 | `lines`     | `DiffLine[]` | ✅        | Individual line changes          |
 
-#### `lit:DiffLine`
+#### `ironvcs:DiffLine`
 | Property  | Type     | Required | Description                         |
 | --------- | -------- | -------- | ----------------------------------- |
 | `kind`    | `string` | ✅        | `"context"`, `"add"`, or `"remove"` |
 | `content` | `string` | ✅        | Line content                        |
 
-#### `lit:FileLease`
+#### `ironvcs:FileLease`
 | Property      | Type      | Required | Description                  |
 | ------------- | --------- | -------- | ---------------------------- |
 | `agent_id`    | `string`  | ✅        | The agent holding the lease  |
@@ -192,7 +201,7 @@ vcs:Reference (abstract)
 | `acquired_at` | `integer` | ✅        | Unix timestamp when acquired |
 | `expires_at`  | `integer` | ✅        | Unix timestamp when expires  |
 
-#### `lit:EncryptionConfig`
+#### `ironvcs:EncryptionConfig`
 | Property         | Type      | Required | Description                      |
 | ---------------- | --------- | -------- | -------------------------------- |
 | `enabled`        | `boolean` | ✅        | Whether encryption is active     |
@@ -200,28 +209,28 @@ vcs:Reference (abstract)
 | `salt`           | `bytes`   | ✅        | Random salt for key derivation   |
 | `kdf_iterations` | `integer` | ✅        | PBKDF2 iteration count (600,000) |
 
-#### `lit:LfsPointer`
+#### `ironvcs:LfsPointer`
 | Property  | Type      | Required | Description                            |
 | --------- | --------- | -------- | -------------------------------------- |
 | `version` | `string`  | ✅        | LFS pointer format version             |
 | `oid`     | `string`  | ✅        | Object identifier (`sha3-blake3:hash`) |
 | `size`    | `integer` | ✅        | Original file size in bytes            |
 
-#### `lit:PackFile`
+#### `ironvcs:PackFile`
 | Property       | Type      | Required | Description                   |
 | -------------- | --------- | -------- | ----------------------------- |
 | `magic`        | `string`  | ✅        | File magic bytes: `LITP`      |
 | `version`      | `integer` | ✅        | Pack format version           |
 | `object_count` | `integer` | ✅        | Number of objects in the pack |
 
-#### `lit:TransactionState`
+#### `ironvcs:TransactionState`
 | Property     | Type       | Required | Description                       |
 | ------------ | ---------- | -------- | --------------------------------- |
 | `tx_id`      | `string`   | ✅        | Unique transaction identifier     |
 | `started_at` | `integer`  | ✅        | Unix timestamp when began         |
 | `operations` | `object[]` | ✅        | Operations within the transaction |
 
-#### `lit:ReflogEntry`
+#### `ironvcs:ReflogEntry`
 | Property    | Type         | Required | Description                   |
 | ----------- | ------------ | -------- | ----------------------------- |
 | `index`     | `integer`    | ✅        | Entry index (0 = most recent) |

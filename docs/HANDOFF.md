@@ -36,7 +36,7 @@ That is the whole reason none of them is a flag day.
 | `LIT_*` | `IRONVCS_*` | Variables are set by scripts and CI, often far from here. |
 | `lit_*` MCP tools, `lit://` resources | `ironvcs_*`, `ironvcs://` | Cached tool lists and prompts written months ago. |
 | `.litignore`, `~/.litconfig.toml` | `.ironvcsignore`, `~/.ironvcsconfig.toml` | Checked into repositories. |
-| `https://lit-vcs.dev/ontology/v1#` | `https://ironvcs.dev/ontology/v1#` | An IRI is what other people's triples point at. Old prefix still bound, `owl:sameAs` published. |
+| `https://lit-vcs.dev/ontology/v1#` | `https://ironvcs.nervosys.ai/ontology/v1#` | An IRI is what other people's triples point at. Old prefix still bound, `owl:sameAs` published. |
 
 Two of these are subtler than "accept both":
 
@@ -121,10 +121,17 @@ is:
 
 ### Loose ends
 
-- `ironvcs.dev` and `ironvcs.nervosys.ai` are published in output as of this
-  release (ontology namespace, JSON-LD context). They need to serve those
-  documents, and `lit-vcs.dev` should keep resolving or redirect, for as long
-  as 2.x-written responses are being read.
+- `ironvcs.nervosys.ai` is published in output as of this release and must
+  serve two documents: the ontology namespace (`/ontology/v1#`, `/ontology/vcs#`)
+  and the JSON-LD API context (`/api/v1/context.jsonld`). `lit-vcs.dev`, the
+  2.x ontology namespace, should keep resolving or redirect for as long as
+  2.x-written responses are being read.
+
+  Both are under the company domain deliberately. A namespace under a
+  per-product domain has to migrate again at the next rename, and every
+  migration leaves a prefix that can never be unpublished — the cost of
+  getting this wrong compounds, which is why it was worth changing before the
+  release rather than after.
 
   The JSON-LD context URL has no compatibility path, because the name it is
   replacing never worked: 2.x published `lit.nervosys.com`, and the company
