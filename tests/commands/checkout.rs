@@ -274,3 +274,156 @@ fn test_checkout_indexes_nested_files_by_full_path() {
         "status must survive a checkout in a repository with subdirectories"
     );
 }
+
+/// A branch a clone fetched must be checkable out by name.
+///
+/// It was not. `checkout <name>` tried `refs/heads/<name>`, and on a miss fell
+/// straight through to treating the name as a commit hash --
+/// `ObjectHash::from_hex` validates nothing, so `feature` became an object ID
+/// and the checkout failed with a missing object. The caller had to read the
+/// remote-tracking ref itself and check out the raw hash, which means every
+/// automated consumer had to know the ref layout.
+#[test]
+fn a_fetched_branch_can_be_checked_out_by_name() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    create_file(temp.path(), "a.txt", "one");
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    let commit = ironvcs::commands::commit::execute("one".to_string(), None).unwrap();
+
+    // Stand in for what a fetch leaves behind.
+    ironvcs::core::write_ref(temp.path(), "remotes/origin/feature", &commit.hash).unwrap();
+
+    let r = ironvcs::commands::checkout::execute("feature".to_string(), false).unwrap();
+    assert!(
+        !r.is_detached,
+        "a remote branch checkout must be committable"
+    );
+    assert!(r.is_new_branch, "it creates the local branch: {:?}", r);
+
+    // The local branch now exists at the remote's tip, so a commit can follow.
+    assert_eq!(
+        ironvcs::core::read_ref(temp.path(), "heads/feature").unwrap(),
+        commit.hash
+    );
+    assert_eq!(
+        ironvcs::core::get_current_branch(temp.path()).unwrap(),
+        "feature"
+    );
+}
+
+/// Spelled `<remote>/<branch>`, the checkout is detached on purpose: a
+/// remote-tracking ref is not somewhere commits can go, and quietly creating a
+/// local branch whose name contains a slash would be a different thing from
+/// what was asked for.
+#[test]
+fn an_explicit_remote_ref_is_detached() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    create_file(temp.path(), "a.txt", "one");
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    let commit = ironvcs::commands::commit::execute("one".to_string(), None).unwrap();
+    ironvcs::core::write_ref(temp.path(), "remotes/origin/feature", &commit.hash).unwrap();
+
+    let r = ironvcs::commands::checkout::execute("origin/feature".to_string(), false).unwrap();
+    assert!(r.is_detached, "an explicit remote ref is detached: {:?}", r);
+    assert!(!r.is_new_branch);
+    assert!(
+        ironvcs::core::read_ref(temp.path(), "heads/origin/feature").is_err(),
+        "no local branch should be created for the explicit spelling"
+    );
+}
+
+/// Two remotes with the same branch name is the case where guessing is worst:
+/// either choice looks like a successful checkout, and the wrong one puts the
+/// caller on another history's code with nothing to indicate it.
+#[test]
+fn a_branch_on_two_remotes_is_refused_rather_than_guessed() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    create_file(temp.path(), "a.txt", "one");
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    let commit = ironvcs::commands::commit::execute("one".to_string(), None).unwrap();
+
+    ironvcs::core::write_ref(temp.path(), "remotes/origin/shared", &commit.hash).unwrap();
+    ironvcs::core::write_ref(temp.path(), "remotes/upstream/shared", &commit.hash).unwrap();
+
+    let err = ironvcs::commands::checkout::execute("shared".to_string(), false)
+        .expect_err("an ambiguous branch name must be refused");
+    let msg = err.internal_message();
+    assert!(msg.contains("origin"), "it names the remotes: {}", msg);
+    assert!(msg.contains("upstream"), "it names the remotes: {}", msg);
+
+    // Refused, and nothing was changed on the way to refusing.
+    assert!(ironvcs::core::read_ref(temp.path(), "heads/shared").is_err());
+    assert_eq!(
+        ironvcs::core::get_current_branch(temp.path()).unwrap(),
+        "main"
+    );
+
+    // The disambiguation the message suggests has to actually work.
+    let r = ironvcs::commands::checkout::execute("upstream/shared".to_string(), false).unwrap();
+    assert!(r.is_detached);
+}
+
+/// A name that is neither a branch nor a hash says so, instead of reporting a
+/// missing object.
+///
+/// `ObjectHash::from_hex` wraps any string at all, so a typo used to arrive as
+/// "object not found" -- which reads as a corrupt object store, and sends the
+/// reader to verify the repository rather than to check the spelling.
+#[test]
+fn a_name_that_is_neither_a_branch_nor_a_hash_says_so() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    create_file(temp.path(), "a.txt", "one");
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("one".to_string(), None).unwrap();
+
+    let err = ironvcs::commands::checkout::execute("no-such-thing".to_string(), false)
+        .expect_err("an unknown name must be refused");
+    let msg = err.internal_message();
+    assert!(
+        msg.contains("not a branch"),
+        "it should name what it looked for, not report a missing object: {}",
+        msg
+    );
+}
+
+/// A ref name is '/'-separated by definition, on every platform.
+///
+/// `list_refs` built the name from a relative path via `to_string_lossy`, so on
+/// Windows a branch created as `feature/foo` was reported as `feature\foo`:
+/// wrong in the JSON a caller reads, not equal to the name the caller passed
+/// in, and not portable across a fetch between platforms.
+#[test]
+fn nested_ref_names_use_forward_slashes() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    create_file(temp.path(), "a.txt", "one");
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    let commit = ironvcs::commands::commit::execute("one".to_string(), None).unwrap();
+
+    ironvcs::core::write_ref(temp.path(), "heads/feature/foo", &commit.hash).unwrap();
+
+    let names: Vec<String> = ironvcs::core::list_refs(temp.path(), "heads")
+        .unwrap()
+        .into_iter()
+        .map(|r| r.name)
+        .collect();
+    assert!(
+        names.contains(&"feature/foo".to_string()),
+        "a nested ref keeps its separator: {:?}",
+        names
+    );
+    assert!(
+        !names.iter().any(|n| n.contains('\\')),
+        "no ref name may contain a backslash: {:?}",
+        names
+    );
+}

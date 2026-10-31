@@ -7,11 +7,24 @@ use std::fmt;
 
 /// Object hash type (SHA3-512 + BLAKE3 composite)
 /// Uses NIST-approved SHA-3 as primary hash with BLAKE3 for quantum resistance
-/// Format: sha3_512(data) || blake3(data) = 128 hex chars (64 + 64)
+///
+/// Format: `sha3_512(data) || blake3(data)`, hex, [`ObjectHash::HEX_LEN`]
+/// characters. That is 128 + 64: SHA3-512 produces 64 *bytes*, which is 128 hex
+/// characters, and BLAKE3's default output is 32 bytes, which is 64. The
+/// comment here previously said "128 hex chars (64 + 64)", conflating bytes
+/// with characters in the first term and understating the total by a third.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ObjectHash(pub String);
 
 impl ObjectHash {
+    /// Length of the hex form, in characters.
+    ///
+    /// Callers that have to tell a hash from a branch name need this, and a
+    /// number written out at the call site drifts from the hash it describes --
+    /// which is exactly what happened to the comment above. Pinned by
+    /// `the_published_length_matches_a_real_hash`.
+    pub const HEX_LEN: usize = 192;
+
     /// Create a quantum-resistant hash from bytes
     /// Combines SHA3-512 (NIST FIPS 202) and BLAKE3 for defense-in-depth
     pub fn from_bytes(data: &[u8]) -> Self {
@@ -54,6 +67,24 @@ impl ObjectHash {
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod hex_len_tests {
+    use super::*;
+
+    /// If the hash composition changes, this fails rather than letting
+    /// `HEX_LEN` quietly describe the old format.
+    #[test]
+    fn the_published_length_matches_a_real_hash() {
+        let h = ObjectHash::from_bytes(b"whatever");
+        assert_eq!(
+            h.as_str().len(),
+            ObjectHash::HEX_LEN,
+            "HEX_LEN must match what from_bytes produces"
+        );
+        assert!(h.as_str().chars().all(|c| c.is_ascii_hexdigit()));
     }
 }
 

@@ -299,6 +299,30 @@ impl LitError {
                     "An interrupted process leaves the transaction open; the write-ahead log makes a rollback safe",
                 ]
             }
+            // `checkout` with a name that resolves to nothing, and `checkout`
+            // with a name several remotes claim. Both are the caller's own
+            // input being wrong, so both are fixable from the message -- and
+            // both arrive sanitized without an arm here, which is how the
+            // first version of this fix shipped a message no one could read.
+            LitError::General(msg) | LitError::Repository(msg)
+                if msg.contains("is not a branch, a remote branch, or a commit hash") =>
+            {
+                vec![
+                    "That name is not a local branch, not a branch on any remote, and not a full commit hash",
+                    "`branch` lists local branches; a fetched branch can be checked out by its bare name",
+                    "A commit hash must be given in full: the object store resolves no prefixes, so a short hash is never found",
+                ]
+            }
+            LitError::General(msg) | LitError::Repository(msg)
+                if msg.contains("is a branch on more than one remote") =>
+            {
+                vec![
+                    "More than one remote has a branch by this name, so checking out the bare name would be a guess",
+                    "Name it as <remote>/<branch> to choose; that checks out detached, since a remote-tracking ref is not somewhere commits can go",
+                    "To work on it, check out the one you want and then create a local branch with `checkout -b <name>`",
+                    "Nothing was changed by the refusal",
+                ]
+            }
             // A remote's rejection is the remote's answer, not this process's
             // internal state, and sanitizing it away leaves a clone or a push
             // indistinguishable from a network failure -- the same "Operation

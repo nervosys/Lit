@@ -288,11 +288,17 @@ pub fn list_refs(repo_path: &Path, prefix: &str) -> Result<Vec<Reference>, Strin
 
         if entry.file_type().is_file() {
             let path = entry.path();
+            // A ref name is always '/'-separated -- that is what it is, not a
+            // rendering of it. `to_string_lossy` on a relative path gives the
+            // platform separator, so on Windows a branch created as
+            // `feature/foo` came back as `feature\foo`: wrong in the JSON a
+            // caller reads, not comparable against the name it passed in, and
+            // not portable across a fetch between platforms.
             let name = path
                 .strip_prefix(&refs_dir)
                 .map_err(|e| format!("Path error: {}", e))?
                 .to_string_lossy()
-                .to_string();
+                .replace('\\', "/");
 
             if seen.contains(&name) {
                 continue;
