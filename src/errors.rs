@@ -193,6 +193,44 @@ impl ErrorCode {
         }
     }
 
+    /// [`Self::description`] and [`Self::suggested_action`] with `{cmd}`
+    /// resolved, for use as the last-resort content of
+    /// [`LitError::suggestions`].
+    ///
+    /// Both halves are chosen by code rather than authored at a call site, so
+    /// no path, hostname or key material can reach a caller through them --
+    /// the property [`Self::user_message`] exists to preserve.
+    ///
+    /// The strings are cached in a `static`, which is what makes returning
+    /// `&'static str` possible after substituting the program name.
+    pub fn caller_guidance(&self) -> Vec<&'static str> {
+        static TABLE: std::sync::OnceLock<Vec<(ErrorCode, String, String)>> =
+            std::sync::OnceLock::new();
+        let table = TABLE.get_or_init(|| {
+            let cmd = crate::progname::get();
+            Self::PRODUCED
+                .iter()
+                .map(|c| {
+                    (
+                        c.clone(),
+                        c.description().replace("{cmd}", cmd),
+                        c.suggested_action().replace("{cmd}", cmd),
+                    )
+                })
+                .collect()
+        });
+        match table.iter().find(|(c, _, _)| c == self) {
+            Some((_, description, action)) => vec![description.as_str(), action.as_str()],
+            // A code outside `PRODUCED`. Saying that is more use to a caller
+            // than saying nothing, and `PRODUCED` is kept honest by
+            // `ontology_categories_match_the_produced_codes`.
+            None => vec![
+                "This error code is not produced by any condition in this build, so \
+                 receiving it means the taxonomy and the code have drifted apart",
+            ],
+        }
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             ErrorCode::RepoNotFound => "REPO_NOT_FOUND",
@@ -765,6 +803,133 @@ impl LitError {
                      present but broken one does not",
                 ]
             }
+            // Both `load_workspace` refusals share this phrase.
+            LitError::General(msg) if msg.contains("virtual branches are defined is unknown") => {
+                vec![
+                    "Nothing was changed. `workspace create` rewrites the whole \
+                     workspace file, so an unreadable one is refused rather than \
+                     replaced by a file holding only the new branch",
+                    hint!(
+                        "The underlying branch refs are untouched by this refusal -- \
+                         `{} branch` still lists them"
+                    ),
+                    "Repair or delete the workspace file; deleting it loses the virtual \
+                     branch grouping and the per-branch file assignments, but no commit \
+                     and no ref",
+                ]
+            }
+            // All three `load_oplog` refusals share this phrase.
+            LitError::General(msg) if msg.contains("so the undo history is unknown") => {
+                vec![
+                    "Nothing was changed: an unreadable log is refused rather than \
+                     overwritten, because recording an operation rewrites the whole \
+                     file",
+                    "`commit` and `reset` still succeed with an unreadable log -- \
+                     they warn on stderr and leave it alone, so no work is blocked \
+                     by this",
+                    "Removing the operation log loses the undo history but nothing \
+                     else; it is a record of operations, not a copy of any data",
+                ]
+            }
+            LitError::General(msg)
+                if msg.contains("so which files still need encrypting is unknown") =>
+            {
+                vec![
+                    "Nothing was changed -- migration refuses rather than encrypting \
+                     part of the repository and reporting all of it",
+                    "A directory under the repository metadata could not be listed; the \
+                     message names it, and it is usually a permissions problem",
+                    "Objects left in plaintext by a partial migration would not be \
+                     reported anywhere, which is why this cannot skip them",
+                ]
+            }
+            LitError::General(msg)
+                if msg.contains("so which branches and tags need migrating is unknown") =>
+            {
+                vec![
+                    "Nothing was changed. This refusal exists because the step after it \
+                     deletes the loose ref files, so an empty list here used to mean \
+                     every branch and tag was deleted without being migrated",
+                    hint!("`{} verify` reports whether the ref store can be read"),
+                    "Fix the underlying read error before migrating; the refs are still \
+                     where they were",
+                ]
+            }
+            LitError::General(msg)
+                if msg.contains("they were not written into the encrypted index") =>
+            {
+                vec![
+                    "No ref has been deleted -- migration stopped at that point",
+                    "Only heads/, tags/ and remotes/ are migrated into the encrypted \
+                     index; a loose ref anywhere else under refs/ would be deleted \
+                     without a copy existing",
+                    "Move those refs under one of the three migrated prefixes, or delete \
+                     them if they are stale, then run the command again",
+                ]
+            }
+            LitError::General(msg)
+                if msg.contains("so which patterns are tracked by LFS is unknown") =>
+            {
+                vec![
+                    "`.litattributes` is present but unreadable, which is not the same \
+                     as no patterns being tracked",
+                    "The usual cause on Windows is a UTF-16 file: PowerShell's `>` and \
+                     `Out-File` write UTF-16 by default. Re-save it as UTF-8",
+                ]
+            }
+            LitError::General(msg) if msg.contains("would discard every line already in it") => {
+                vec![
+                    "Nothing was written -- `.litattributes` is unchanged",
+                    "This command rewrites that file whole, so it cannot proceed without \
+                     reading what is already there; your non-LFS lines would be lost",
+                    "The usual cause on Windows is a UTF-16 file: PowerShell's `>` and \
+                     `Out-File` write UTF-16 by default. Re-save it as UTF-8",
+                ]
+            }
+            LitError::General(msg)
+                if msg.contains("permitted paths of that profile are unknown") =>
+            {
+                vec![
+                    "A registered profile overrides the built-in with the same id, so \
+                     skipping an unparseable one would report the built-in's trust level \
+                     as this profile's",
+                    "Repair that JSON file, or remove it to fall back to the built-in \
+                     profile deliberately rather than silently",
+                    hint!(
+                        "`{} agent-profile list` is refused for the same reason: the \
+                         list it returned would not be the set of profiles in effect"
+                    ),
+                ]
+            }
+            LitError::General(msg)
+                if msg.contains("so which files still need re-encrypting is unknown") =>
+            {
+                vec![
+                    "Nothing was changed -- the rotation refused before deriving the new \
+                     key, so the old passphrase still works",
+                    "A directory under the repository metadata could not be listed, \
+                     usually a permissions problem; the message names it",
+                    "This has to refuse rather than skip: rotation deletes the old key \
+                     file when it finishes, so anything it fails to re-encrypt would be \
+                     left under a passphrase that no longer exists",
+                ]
+            }
+            // Both of the refusals raised after the key file has been written.
+            // The message itself names what is on disk, because what that is
+            // differs between them; what is common is that the new passphrase
+            // is already the repository's key.
+            LitError::General(msg) if msg.contains("while finishing rotation") => {
+                vec![
+                    "The key file already holds the new passphrase, so the old one is \
+                     no longer the repository's key -- do not run `rotate-key` again \
+                     with it",
+                    "Rotation cannot be unwound from here; what recovers the repository \
+                     is finishing it, and the message names exactly what is left on \
+                     disk and what to do with each piece",
+                    "Until that is done the repository is part-rotated: reads of the \
+                     files still holding old-passphrase content will fail to decrypt",
+                ]
+            }
             LitError::General(msg)
                 if msg.contains("whether this repository is already encrypted is unknown") =>
             {
@@ -1308,7 +1473,28 @@ impl LitError {
                     "Check encryption configuration",
                 ]
             }
-            _ => vec![],
+            // No arm matched this error.
+            //
+            // `user_message` is sanitized to a fixed phrase per code and the
+            // authored text stays in `internal_message` for the log, so
+            // `suggestions` is the only channel that reaches a caller. An
+            // empty list here is a refusal that tells the caller nothing at
+            // all, and that shipped three times in this release -- each time
+            // as a new refusal written without its arm, and each time found
+            // by driving the binary rather than by a test, because the
+            // dead-guard test checks the opposite direction: an arm with no
+            // message, not a message with no arm.
+            //
+            // Deriving the fallback from the code fixes the class rather
+            // than the instances. A source scan counted roughly 130 refusal
+            // literals with no matching arm -- approximate, because it is a
+            // regex over `src/` and the arms use three different predicates
+            // -- but the order of magnitude is the point: writing an arm for
+            // each would have been the wrong answer, since most of those
+            // messages are internal detail that `user_message` is right to
+            // withhold. What was missing was a floor on what every caller
+            // gets.
+            _ => self.code().caller_guidance(),
         }
     }
 
@@ -1602,6 +1788,61 @@ mod password_limit_tests {
 /// `cli.rs`, a `migrate-layout` refusal, and two ontology descriptions that
 /// agents read. It is invisible in review because the source looks correctly
 /// indented; only the output is wrong. So it is checked instead.
+#[cfg(test)]
+mod fallback_guidance_tests {
+    use super::*;
+
+    /// A refusal with no `suggestions()` arm must still tell the caller
+    /// something.
+    ///
+    /// `user_message` sanitizes the authored text away, so the suggestion
+    /// list is the whole of what arrives. This release shipped an empty list
+    /// three times; it is a test now rather than a habit.
+    #[test]
+    fn an_unmatched_refusal_still_tells_the_caller_something() {
+        let e = LitError::general(
+            "zzqq-unmatched-sentinel: a refusal phrased so that no suggestions arm matches it",
+        );
+        assert_eq!(e.user_message(), "Operation failed");
+        let s = e.suggestions();
+        assert!(
+            !s.is_empty(),
+            "an unmatched refusal gave the caller nothing at all: the message is sanitized \
+             to {:?} and the suggestion list was empty",
+            e.user_message()
+        );
+        for t in &s {
+            assert!(!t.contains("{cmd}"), "unresolved {{cmd}} in {t:?}");
+        }
+    }
+
+    /// Every code a caller can actually receive offers guidance, with the
+    /// program name resolved.
+    #[test]
+    fn every_produced_code_offers_resolved_guidance() {
+        for code in ErrorCode::PRODUCED {
+            let guidance = code.caller_guidance();
+            assert!(
+                guidance.len() == 2,
+                "{:?} offers {} guidance line(s), expected its description and action",
+                code,
+                guidance.len()
+            );
+            for t in &guidance {
+                assert!(!t.is_empty(), "{code:?} has an empty guidance line");
+                assert!(
+                    !t.contains("{cmd}"),
+                    "{code:?} leaves {{cmd}} unresolved: {t:?}"
+                );
+                assert!(
+                    !t.contains("not produced"),
+                    "{code:?} is in PRODUCED but its action says it is not produced"
+                );
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod literal_whitespace_tests {
     /// Every Rust source file in the crate.

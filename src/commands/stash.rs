@@ -91,7 +91,19 @@ fn collect_files_to_tree(
             continue;
         }
 
-        if path.is_file() {
+        if path.is_dir() {
+            // Without this, `stash push` captured only the top level of the
+            // working tree while reporting "Saved working directory and index
+            // state". Edits in any subdirectory were neither stashed nor
+            // reverted, so the tree was not clean and the stash did not hold
+            // them -- and anything that later overwrote those files took work
+            // with it that `stash pop` could not bring back.
+            //
+            // The tree format already supports this: entries are keyed by the
+            // full relative path built below, and `restore_to_commit` joins
+            // that onto the repo root and creates the parent directories.
+            collect_files_to_tree(repo_root, &path, tree, store)?;
+        } else if path.is_file() {
             let content = fs::read(&path).map_err(|e| format!("Failed to read file: {}", e))?;
             let blob = crate::core::Blob::new(content);
             let blob_hash = store.write(&Object::Blob(blob))?;

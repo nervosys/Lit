@@ -52,16 +52,33 @@ fn encrypt_file(
 }
 
 /// Every regular file under `dir`, if it exists.
-fn files_under(dir: &Path) -> Vec<PathBuf> {
+/// Every file under `dir`, with a walk error refused rather than skipped.
+///
+/// An unreadable directory used to contribute nothing, which left its objects
+/// in plaintext while the response reported the repository as encrypted -- and
+/// below, where this feeds a deletion, it would have deleted nothing while
+/// claiming to have removed the loose refs.
+fn files_under(dir: &Path) -> Result<Vec<PathBuf>, String> {
     if !dir.exists() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    walkdir::WalkDir::new(dir)
-        .into_iter()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_file())
-        .map(|e| e.path().to_path_buf())
-        .collect()
+    let mut out = Vec::new();
+    for entry in walkdir::WalkDir::new(dir) {
+        let entry = entry.map_err(|e| {
+            format!(
+                "{} could not be listed ({}), so which files still need encrypting is \
+                 unknown. Encrypting now would leave the ones it could not list in \
+                 plaintext while reporting the repository as encrypted. Nothing has \
+                 been changed.",
+                dir.display(),
+                e
+            )
+        })?;
+        if entry.file_type().is_file() {
+            out.push(entry.path().to_path_buf());
+        }
+    }
+    Ok(out)
 }
 
 /// Encrypt an existing repository in place.
@@ -92,7 +109,7 @@ pub fn execute() -> Result<MigrateEncryptionResponse, crate::errors::LitError> {
     // encrypting them then produced files `read_ref` could not read, and
     // `branch` and `show` broke. Now that both sides of refs go through the
     // cipher, they migrate with the rest.
-    for path in files_under(&lit.join("objects")) {
+    for path in files_under(&lit.join("objects"))? {
         if encrypt_file(&path, &encryption)? {
             objects_encrypted += 1;
         } else {
@@ -105,7 +122,21 @@ pub fn execute() -> Result<MigrateEncryptionResponse, crate::errors::LitError> {
     // and tag name readable however well the contents were encrypted.
     let mut refs_encrypted = 0usize;
     for prefix in ["heads", "tags", "remotes"] {
-        for reference in crate::core::list_refs(&repo, prefix).unwrap_or_default() {
+        // `unwrap_or_default()` here was the most destructive default in the
+        // codebase. An error from `list_refs` became zero refs, so nothing was
+        // written into the encrypted index -- and the loop below then deleted
+        // every loose ref file unconditionally. The result was a repository with
+        // no branches and no tags, reported as a successful migration.
+        let listed = crate::core::list_refs(&repo, prefix).map_err(|e| {
+            format!(
+                "The {} refs could not be listed ({}), so which branches and tags need \
+                 migrating is unknown. Migrating now would write none of them into the \
+                 encrypted index and then delete the loose copies, losing them. \
+                 Nothing has been changed.",
+                prefix, e
+            )
+        })?;
+        for reference in listed {
             crate::core::write_ref(
                 &repo,
                 &format!("{}/{}", prefix, reference.name),
@@ -116,7 +147,34 @@ pub fn execute() -> Result<MigrateEncryptionResponse, crate::errors::LitError> {
     }
 
     // With the index written, the loose files are what leaks the names.
-    for path in files_under(&lit.join("refs")) {
+    //
+    // This walks all of `refs/`, not just the three prefixes migrated above, so
+    // a loose ref under any other subdirectory would be deleted having never
+    // been written into the index. Refuse instead of losing it.
+    let refs_dir = lit.join("refs");
+    let loose = files_under(&refs_dir)?;
+    let unmigrated: Vec<String> = loose
+        .iter()
+        .filter(|p| {
+            let rel = p.strip_prefix(&refs_dir).unwrap_or(p);
+            !["heads", "tags", "remotes"]
+                .iter()
+                .any(|prefix| rel.starts_with(prefix))
+        })
+        .map(|p| p.display().to_string())
+        .collect();
+    if !unmigrated.is_empty() {
+        return Err(format!(
+            "These loose refs are not under heads/, tags/ or remotes/, so they were not \
+             written into the encrypted index, and removing the loose copies would lose \
+             them: {}. The objects and HEAD have already been encrypted; migration \
+             stopped before deleting any ref. Move or delete these yourself and run \
+             the command again.",
+            unmigrated.join(", ")
+        )
+        .into());
+    }
+    for path in loose {
         fs::remove_file(&path)
             .map_err(|e| format!("Failed to remove {}: {}", path.display(), e))?;
     }
@@ -168,7 +226,7 @@ pub fn execute() -> Result<MigrateEncryptionResponse, crate::errors::LitError> {
             objects_unpacked += 1;
         }
 
-        for entry in files_under(&packs_dir) {
+        for entry in files_under(&packs_dir)? {
             fs::remove_file(&entry)
                 .map_err(|e| format!("Failed to remove {}: {}", entry.display(), e))?;
             packs_expanded += 1;

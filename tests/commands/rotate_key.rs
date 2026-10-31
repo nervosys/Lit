@@ -54,6 +54,71 @@ fn packed_encrypted_repo() -> (TempDir, std::path::PathBuf) {
     (temp, key)
 }
 
+/// The undo log is one of the blobs the repository encrypts, so rotation has
+/// to re-encrypt it.
+///
+/// It was not in `encrypted_blobs`, so it stayed under the retired passphrase.
+/// The symptom is quiet: `undo`'s `load_oplog` maps a decrypt failure to an
+/// empty log, so `undo list` reported "Showing 0 operation(s)" for a repository
+/// whose history was intact -- and the next commit would have overwritten the
+/// file with a single entry.
+#[test]
+fn test_rotation_keeps_the_undo_log_readable() {
+    let (temp, key) = packed_encrypted_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+    std::env::set_var("IRONVCS_PASSPHRASE", OLD_PASSPHRASE);
+
+    fs::write(temp.path().join("s.txt"), SECRET).unwrap();
+    ironvcs::commands::add::execute(vec!["s.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("recorded in the oplog".to_string(), None).unwrap();
+
+    // The premise: the commit recorded an operation, and the log is encrypted.
+    let before = ironvcs::commands::undo::execute_list(10).unwrap();
+    let recorded = before.entries.as_ref().map(|e| e.len()).unwrap_or(0);
+    assert!(
+        recorded > 0,
+        "nothing was recorded in the oplog, so this test cannot show anything: {:?}",
+        before.message
+    );
+    let oplog = temp.path().join(".ironvcs").join("oplog.json");
+    assert!(oplog.exists(), "no oplog.json was written");
+    assert!(
+        ironvcs::crypto::encryption::EncryptionManager::is_encrypted_payload(
+            &fs::read(&oplog).unwrap()
+        ),
+        "the oplog is not encrypted, so rotation would not need to touch it"
+    );
+
+    ironvcs::commands::rotate_key::rotate_with_passphrases(OLD_PASSPHRASE, NEW_PASSPHRASE)
+        .expect("rotation failed");
+
+    std::env::set_var("IRONVCS_PASSPHRASE", NEW_PASSPHRASE);
+    ironvcs::crypto::encryption::clear_derived_key_cache();
+
+    // Both failure modes are covered, because the two fixes interlock. With the
+    // `encrypted_blobs` half removed, `load_oplog` refuses by name rather than
+    // reporting an empty history; before the `undo` half it was a silent zero.
+    // Either way the log has not survived.
+    let after = ironvcs::commands::undo::execute_list(10).unwrap_or_else(|e| {
+        panic!(
+            "the undo log did not survive rotation -- `undo list` refused: {}",
+            e.internal_message()
+        )
+    });
+    assert_eq!(
+        after.entries.as_ref().map(|e| e.len()).unwrap_or(0),
+        recorded,
+        "the undo log did not survive rotation: {} entries before, and afterwards \
+         `undo list` said {:?}",
+        recorded,
+        after.message
+    );
+
+    std::env::remove_var("IRONVCS_PASSPHRASE");
+    let _ = fs::remove_file(&key);
+    let _ = fs::remove_file(key.with_extension("key.throttle"));
+}
+
 #[test]
 fn test_rotate_key_re_encrypts_the_whole_repository() {
     let (temp, key) = packed_encrypted_repo();

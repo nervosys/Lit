@@ -68,24 +68,38 @@ impl LfsPointer {
 }
 
 /// Get LFS tracking patterns from .litattributes
-fn load_track_patterns(repo_root: &Path) -> Vec<String> {
+/// An absent `.litattributes` has no patterns; one that is present and
+/// unreadable is an error.
+///
+/// Both used to yield an empty list, and the caller presents the result as the
+/// full tracked set -- so an unreadable file reported "no patterns tracked"
+/// about a file full of them.
+fn load_track_patterns(repo_root: &Path) -> Result<Vec<String>, crate::errors::LitError> {
     let attrs_path = repo_root.join(".litattributes");
-    if let Ok(content) = fs::read_to_string(&attrs_path) {
-        content
-            .lines()
-            .filter_map(|line| {
-                let line = line.trim();
-                if line.contains("filter=lfs") {
-                    // Format: "pattern filter=lfs diff=lfs merge=lfs -text"
-                    line.split_whitespace().next().map(|s| s.to_string())
-                } else {
-                    None
-                }
-            })
-            .collect()
-    } else {
-        Vec::new()
+    if !attrs_path.exists() {
+        return Ok(Vec::new());
     }
+    let content = fs::read_to_string(&attrs_path).map_err(|e| {
+        crate::errors::LitError::general(format!(
+            "{} exists but could not be read ({}), so which patterns are tracked by LFS \
+             is unknown. It is not an empty file. A common cause on Windows is UTF-16 \
+             content, written by PowerShell redirection; this file must be UTF-8.",
+            attrs_path.display(),
+            e
+        ))
+    })?;
+    Ok(content
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if line.contains("filter=lfs") {
+                // Format: "pattern filter=lfs diff=lfs merge=lfs -text"
+                line.split_whitespace().next().map(|s| s.to_string())
+            } else {
+                None
+            }
+        })
+        .collect())
 }
 
 /// Save LFS tracking patterns to .litattributes
@@ -95,9 +109,23 @@ fn save_track_patterns(
 ) -> Result<(), crate::errors::LitError> {
     let attrs_path = repo_root.join(".litattributes");
 
-    // Read existing non-LFS lines
+    // Read existing non-LFS lines.
+    //
+    // This file is user-authored and this function rewrites it whole, so
+    // `unwrap_or_default()` here did not merely lose the LFS patterns: every
+    // non-LFS line the user had written was replaced by nothing, and `lfs track`
+    // reported success.
     let existing = if attrs_path.exists() {
-        fs::read_to_string(&attrs_path).unwrap_or_default()
+        fs::read_to_string(&attrs_path).map_err(|e| {
+            crate::errors::LitError::general(format!(
+                "{} exists but could not be read ({}), and this command rewrites that \
+                 file in place -- continuing would discard every line already in it. \
+                 Nothing has been written. A common cause on Windows is UTF-16 \
+                 content, written by PowerShell redirection; this file must be UTF-8.",
+                attrs_path.display(),
+                e
+            ))
+        })?
     } else {
         String::new()
     };
@@ -183,7 +211,7 @@ pub fn read_lfs_object(
 pub fn execute_track(patterns: Vec<String>) -> Result<LfsTrackResponse, crate::errors::LitError> {
     let repo_root = find_repo_root()?;
 
-    let mut current = load_track_patterns(&repo_root);
+    let mut current = load_track_patterns(&repo_root)?;
     let mut added = Vec::new();
 
     for pat in &patterns {
@@ -212,7 +240,7 @@ pub fn execute_migrate(
     let repo_root = find_repo_root()?;
     let threshold = threshold.unwrap_or(10 * 1024 * 1024); // 10MB default
 
-    let patterns = load_track_patterns(&repo_root);
+    let patterns = load_track_patterns(&repo_root)?;
     let mut files_migrated = 0u64;
     let mut bytes_saved = 0u64;
 

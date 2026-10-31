@@ -78,21 +78,47 @@ fn oplog_path(repo_root: &std::path::Path) -> std::path::PathBuf {
 /// this release and shipped plaintext; it goes through the same path as the
 /// index now.
 ///
-/// A failure to decrypt yields an empty log rather than an error: the log is
-/// an aid, and a locked repository should still be able to commit.
-fn load_oplog(repo_root: &std::path::Path) -> Vec<OpLogEntry> {
+/// An absent log is an empty log; a log that is present and unreadable is an
+/// error. Both used to return `Vec::new()`, and the difference matters because
+/// [`record_operation`] writes the result back: a log it could not read was
+/// replaced by a single entry, and `undo list` then reported
+/// "Showing 1 operation(s)" for a history it had just destroyed.
+///
+/// The original rationale for failing open -- "the log is an aid, and a locked
+/// repository should still be able to commit" -- is kept, but it belongs at the
+/// *call* sites rather than here. A locked repository still commits, because
+/// `commit` now warns instead of failing; what it no longer does is overwrite.
+fn load_oplog(repo_root: &std::path::Path) -> Result<Vec<OpLogEntry>, LitError> {
     let path = oplog_path(repo_root);
     if !path.exists() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let raw = match std::fs::read(&path) {
-        Ok(r) => r,
-        Err(_) => return Vec::new(),
-    };
-    match decrypt_oplog(repo_root, &raw) {
-        Ok(data) => serde_json::from_slice(&data).unwrap_or_default(),
-        Err(_) => Vec::new(),
-    }
+    let raw = std::fs::read(&path).map_err(|e| {
+        LitError::general(format!(
+            "The operation log at {} exists but could not be read ({}), so the undo \
+             history is unknown. It is not empty -- the file is there.",
+            path.display(),
+            e
+        ))
+    })?;
+    let data = decrypt_oplog(repo_root, &raw).map_err(|e| {
+        LitError::general(format!(
+            "The operation log at {} could not be decrypted ({}), so the undo history \
+             is unknown. In an encrypted repository this usually means the log is \
+             still encrypted under a passphrase that has been rotated away.",
+            path.display(),
+            e
+        ))
+    })?;
+    serde_json::from_slice(&data).map_err(|e| {
+        LitError::general(format!(
+            "The operation log at {} could not be parsed ({}), so the undo history is \
+             unknown. Recording a new operation would replace the whole log with a \
+             single entry, so it is refused until the file is repaired or removed.",
+            path.display(),
+            e
+        ))
+    })
 }
 
 /// Save the operation log, encrypting it when the repository is encrypted.
@@ -134,7 +160,9 @@ pub fn record_operation(
     before_snapshot: &str,
     after_snapshot: &str,
 ) -> Result<(), LitError> {
-    let mut entries = load_oplog(repo_root);
+    // `save_oplog` rewrites the whole file, so reading it is a precondition for
+    // appending to it, not a convenience.
+    let mut entries = load_oplog(repo_root)?;
     let id = entries.last().map(|e| e.id + 1).unwrap_or(1);
     entries.push(OpLogEntry {
         id,
@@ -153,7 +181,7 @@ pub fn record_operation(
 /// List the operation log
 pub fn execute_list(count: usize) -> Result<OpLogResponse, LitError> {
     let repo_root = find_repo_root()?;
-    let entries = load_oplog(&repo_root);
+    let entries = load_oplog(&repo_root)?;
     let shown: Vec<OpLogEntry> = entries.into_iter().rev().take(count).collect();
 
     Ok(OpLogResponse {
@@ -172,7 +200,7 @@ pub fn execute_list(count: usize) -> Result<OpLogResponse, LitError> {
 /// `tx rollback` came to report success for doing nothing.
 pub fn execute_undo(target_id: Option<u64>) -> Result<OpLogResponse, LitError> {
     let repo_root = find_repo_root()?;
-    let mut entries = load_oplog(&repo_root);
+    let mut entries = load_oplog(&repo_root)?;
 
     if entries.is_empty() {
         return Err(LitError::general("No operations to undo"));
@@ -268,7 +296,7 @@ pub fn execute_undo(target_id: Option<u64>) -> Result<OpLogResponse, LitError> {
 /// Redo a previously undone operation
 pub fn execute_redo(target_id: Option<u64>) -> Result<OpLogResponse, LitError> {
     let repo_root = find_repo_root()?;
-    let mut entries = load_oplog(&repo_root);
+    let mut entries = load_oplog(&repo_root)?;
 
     let target = if let Some(id) = target_id {
         entries

@@ -43,7 +43,11 @@ pub fn execute(
     // For `--hard` this records only the branch movement. Undoing it returns
     // the branch and leaves the working tree as the reset left it, which the
     // undo response states outright rather than calling it a restore.
-    let _ = crate::commands::undo::record_operation(
+    // Still not fatal, for the reason above -- but no longer silent. The
+    // failure that matters is a log that is present and unreadable, which now
+    // refuses rather than being overwritten with a single entry, and a caller
+    // that is told nothing cannot know its undo history has stopped advancing.
+    if let Err(e) = crate::commands::undo::record_operation(
         &repo_root,
         "reset",
         &format!(
@@ -53,7 +57,13 @@ pub fn execute(
         ),
         &head_before,
         &commit_hash,
-    );
+    ) {
+        eprintln!(
+            "WARNING: this reset was not recorded in the operation log, so `undo` \
+             will not offer it: {}",
+            e.internal_message()
+        );
+    }
 
     if mode != "soft" {
         // Mixed + Hard: reset index to match commit's tree

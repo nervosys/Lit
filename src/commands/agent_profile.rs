@@ -529,10 +529,25 @@ fn load_all_profiles(repo_root: &Path) -> Result<Vec<AgentProfile>, LitError> {
             {
                 let json =
                     fs::read_to_string(entry.path()).map_err(|e| LitError::io(e.to_string()))?;
-                if let Ok(p) = serde_json::from_str::<AgentProfile>(&json) {
-                    profiles.retain(|b| b.profile_id != p.profile_id);
-                    profiles.push(p);
-                }
+                // Dropping a parse failure here was not just an undercount. A
+                // registered profile overrides the built-in with the same id, so
+                // a corrupt override left the *built-in* in place and
+                // `agent-profile show` reported the built-in's trust level as
+                // this profile's -- which is the one field a caller is most
+                // likely to be asking about.
+                let p: AgentProfile = serde_json::from_str(&json).map_err(|e| {
+                    LitError::general(format!(
+                        "The agent profile at {} could not be parsed ({}), so the trust \
+                         level and permitted paths of that profile are unknown. A \
+                         registered profile overrides the built-in of the same id, so \
+                         skipping it would report the built-in's trust level instead of \
+                         the one that was registered. Repair or remove that file.",
+                        entry.path().display(),
+                        e
+                    ))
+                })?;
+                profiles.retain(|b| b.profile_id != p.profile_id);
+                profiles.push(p);
             }
         }
     }
@@ -543,7 +558,7 @@ fn load_all_profiles(repo_root: &Path) -> Result<Vec<AgentProfile>, LitError> {
 
 /// List all agent profiles, optionally filtered by domain
 pub fn execute_list(domain_filter: Option<String>) -> Result<AgentProfileResponse, LitError> {
-    let repo_root = find_repo_root().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let repo_root = find_repo_root()?;
     let mut profiles = load_all_profiles(&repo_root)?;
 
     if let Some(ref domain) = domain_filter {
@@ -575,7 +590,7 @@ pub fn execute_list(domain_filter: Option<String>) -> Result<AgentProfileRespons
 
 /// Show a specific agent profile
 pub fn execute_show(profile_id: String) -> Result<AgentProfileResponse, LitError> {
-    let repo_root = find_repo_root().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let repo_root = find_repo_root()?;
     let profiles = load_all_profiles(&repo_root)?;
 
     let profile = profiles
@@ -685,7 +700,7 @@ pub fn execute_register(
 
 /// List capabilities available for a given domain
 pub fn execute_capabilities(domain: Option<String>) -> Result<AgentProfileResponse, LitError> {
-    let repo_root = find_repo_root().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let repo_root = find_repo_root()?;
     let profiles = load_all_profiles(&repo_root)?;
 
     let filtered: Vec<&AgentProfile> = if let Some(ref d) = domain {

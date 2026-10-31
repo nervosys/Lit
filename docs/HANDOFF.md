@@ -800,6 +800,90 @@ section on those apply: negative-test it against a real refusal with its arm
 removed, and guard the count that reaches the assertion rather than the count
 the scanner found.
 
+### Ask what else goes through the same door
+
+`rotate-key` has now been fixed three times, each time for omitting something
+from the set of things it re-encrypts: first `refs.enc`, which left the whole
+ref namespace under the old key; then the pack files, which left every packed
+object readable only by a retired key; and now `oplog.json`. The file's own
+comments record the first two, which is how the third was found -- not from an
+audit, but from reading those comments and asking the obvious next question:
+**what else in this repository writes through the cipher?**
+
+`grep -rn 'encrypt' src/commands/` answers it in one command. That question is
+worth asking of every set a program maintains by hand, because a hand-maintained
+set of "all the X" is wrong the moment someone adds an X somewhere else, and
+nothing fails at the time. The durable fix is not a fourth entry in the list; it
+is that the list should be derived, and it still is not. Recorded as an
+outstanding item.
+
+The undo log also shows why these are quiet. `undo`'s `load_oplog` maps a
+decrypt failure to `Vec::new()`, so the consequence of missing the oplog was not
+an error -- it was `undo list` saying "Showing 0 operation(s)" about an intact
+history, and the next commit overwriting it with a single entry. **Two
+independent defects compose into data loss: one omits a file from re-encryption,
+the other reads a decrypt failure as an absence.** Neither alone would lose
+anything.
+
+### A severity phrase is a hypothesis, not a finding
+
+The audit that flagged these walks described them as silently skipping
+unreadable entries, and that phrasing invited the write-up "rotation skips
+unreadable files". It does not. The objects walk calls
+`plaintext_of(&path, &old_manager)?`, so a file it can open but not decrypt
+fails the whole rotation -- correctly. The exposure is specifically `WalkDir`
+*entry* errors: directories that cannot be listed.
+
+This is the second time in two rounds that an audit's framing of a consequence
+was broader than the source supported, after the encryption entry had to be
+corrected from "went to disk in the clear". Both times the defect was real and
+the severity was not what was first written down. **The part of a delegated
+finding to verify hardest is not whether the code does what it says -- it is the
+sentence describing what follows from it**, because that sentence is the one that
+ends up in the CHANGELOG, and a defect described as worse than it is costs the
+same credibility as one described as better.
+
+### Read-modify-write is where a fail-open default turns destructive
+
+Most of this release has been about defaults that make a tool *report* something
+untrue. Four defects in these two rounds destroyed data instead, and they share
+one signature:
+
+| read | default on failure | then |
+| --- | --- | --- |
+| `list_refs` for three prefixes | `unwrap_or_default()` -> no refs | delete every loose ref file |
+| `.litattributes` | `unwrap_or_default()` -> empty text | rewrite the file whole |
+| `oplog.json` | `Err(_) => Vec::new()` | rewrite the log whole |
+| rotation's file walks | `filter_map(|e| e.ok())` -> fewer files | delete the old key |
+
+**A fail-open read is survivable until something writes back over what it
+failed to read.** The default is then not a degraded answer, it is an erasure,
+and because the write succeeds the command reports success. None of these needed
+two things to go wrong -- one unreadable file was enough.
+
+That makes a searchable rule for whatever is left: find the writes first, not
+the reads. For each place that rewrites a whole file or deletes a set, ask what
+produced the set it is writing or deleting, and whether that producer can fail
+quietly. `grep -n 'remove_file\|fs::write\|truncate' src/` is a much shorter
+list than the `unwrap_or_default()` list, and it is the half that costs data.
+
+Two further notes on these:
+
+- **The worst one was in a file already fixed twice.**
+  `migrate_encryption.rs` and `rotate_key.rs` are the same job in two
+  directions, both had been through a round of exactly this, and both still had
+  it. A file that has been fixed for a class of defect is not evidence that the
+  class is gone from it -- if anything the opposite, because whoever wrote the
+  first instance wrote the rest of the file too.
+- **The negative test worked better than it was designed to.** Removing
+  `oplog.json` from the rotation list made the test fail on
+  `execute_list(...).unwrap()` rather than on its own `assert_eq!`, because the
+  `undo` half of the fix now refuses by name instead of returning an empty log.
+  The two fixes interlock, which is the behaviour wanted -- but the assertion
+  message still described the old silent-zero symptom, so it was rewritten to
+  cover both. **A test whose failure message describes a symptom the codebase no
+  longer has will mislead the next person to see it fail.**
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

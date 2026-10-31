@@ -72,24 +72,63 @@ fn plaintext_of(path: &Path, old_manager: &EncryptionManager) -> Result<Vec<u8>,
 /// that holds every branch and tag, and which is the only copy once refs stop
 /// being loose files — was not, so rotation left the whole ref namespace
 /// encrypted under the old key.
-fn encrypted_blobs(repo_path: &Path) -> Vec<PathBuf> {
+fn encrypted_blobs(repo_path: &Path) -> Result<Vec<PathBuf>, String> {
     let lit = crate::core::layout::metadata_dir(repo_path);
-    let mut paths = vec![lit.join("index"), lit.join("HEAD"), lit.join("refs.enc")];
+    let mut paths = vec![
+        lit.join("index"),
+        lit.join("HEAD"),
+        lit.join("refs.enc"),
+        // `undo` writes the operation log through the repository's cipher
+        // (`undo::encrypt_oplog`), so it is one of these blobs. It was not
+        // listed here, which left the whole undo history readable only by the
+        // retired passphrase -- and `undo` reads it with `Err(_) => Vec::new()`,
+        // so the symptom would have been an undo history that silently emptied
+        // itself after a rotation.
+        lit.join("oplog.json"),
+    ];
 
     // Loose refs, for a repository that predates the encrypted ref index.
     let refs_dir = lit.join("refs");
     if refs_dir.exists() {
-        paths.extend(
-            walkdir::WalkDir::new(&refs_dir)
-                .into_iter()
-                .filter_map(|e| e.ok())
-                .filter(|e| e.file_type().is_file())
-                .map(|e| e.path().to_path_buf()),
-        );
+        paths.extend(files_under(&refs_dir)?);
     }
 
     paths.retain(|p| p.exists());
-    paths
+    Ok(paths)
+}
+
+/// Every file under `dir`, with a walk error refused rather than skipped.
+///
+/// All three walks in this command used `filter_map(|e| e.ok())`. A directory
+/// that cannot be listed then simply contributes nothing, and rotation carries
+/// on to delete the backup key file and report
+/// "Old passphrase is no longer valid" -- so whatever was skipped is left
+/// encrypted under a key that no longer exists anywhere. The counts in the
+/// response are the least of it.
+///
+/// Not to be confused with `migrate_encryption::files_under`, which still has
+/// this shape; see the CHANGELOG.
+fn files_under(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut out = Vec::new();
+    for entry in walkdir::WalkDir::new(dir) {
+        let entry = entry.map_err(|e| {
+            format!(
+                "{} could not be listed ({}), so which files still need re-encrypting \
+                 is unknown. Rotating now would leave the ones it could not list \
+                 encrypted under the old passphrase while reporting that the \
+                 passphrase had changed, and this command deletes the old key file \
+                 when it finishes. Nothing has been changed. Make that directory \
+                 readable and run `{} rotate-key` again.",
+                dir.display(),
+                e,
+                crate::progname::get()
+            )
+        })?;
+        if entry.file_type().is_file() {
+            out.push(entry.path().to_path_buf());
+        }
+    }
+    Ok(out)
 }
 
 /// Rotate to `new_passphrase`, taking both passphrases as given.
@@ -122,22 +161,19 @@ pub fn rotate_with_passphrases(
     let objects_dir = crate::core::layout::metadata_dir(&repo_path).join("objects");
     let mut objects = Vec::new();
     if objects_dir.exists() {
-        for entry in walkdir::WalkDir::new(&objects_dir)
+        for path in files_under(&objects_dir)?
             .into_iter()
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().is_file())
             // Leftovers from a run that died before the renames. They are not
             // objects, and decrypting them would fail the whole rotation.
-            .filter(|e| e.path().extension().is_none_or(|ext| ext != "rotating"))
+            .filter(|p| p.extension().is_none_or(|ext| ext != "rotating"))
         {
-            let path = entry.path().to_path_buf();
             let plaintext = plaintext_of(&path, &old_manager)?;
             objects.push((path, plaintext));
         }
     }
 
     let mut blobs = Vec::new();
-    for path in encrypted_blobs(&repo_path) {
+    for path in encrypted_blobs(&repo_path)? {
         let plaintext = plaintext_of(&path, &old_manager)?;
         blobs.push((path, plaintext));
     }
@@ -158,11 +194,14 @@ pub fn rotate_with_passphrases(
     }
 
     let objects_count = objects.len() + unpacked.len();
-    // HEAD and the ref index are references; the staging index is not one, and
-    // counting it as one overstates what was rotated.
+    // HEAD and the ref index are references; the staging index and the undo
+    // log are not, and counting them as such overstates what was rotated.
     let refs_count = blobs
         .iter()
-        .filter(|(p, _)| p.file_name().is_some_and(|n| n != "index"))
+        .filter(|(p, _)| {
+            p.file_name()
+                .is_some_and(|n| n != "index" && n != "oplog.json")
+        })
         .count();
 
     // --- Write everything under the new key, beside the originals ---
@@ -222,13 +261,42 @@ pub fn rotate_with_passphrases(
         })?;
     }
 
-    for entry in walkdir::WalkDir::new(&packs_dir)
-        .into_iter()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_file())
-    {
-        fs::remove_file(entry.path())
-            .map_err(|e| format!("Failed to remove {}: {}", entry.path().display(), e))?;
+    // This walk is past the point of no return, so it cannot refuse the way
+    // `files_under` does -- but it must not silently skip a pack either. A pack
+    // left behind is encrypted under the retired passphrase, and `pack::load_all`
+    // will try to read it.
+    // An absent pack directory is the normal unpacked case, and `WalkDir`
+    // reports it as an entry error -- the same absent-versus-unreadable
+    // distinction the rest of this release turns on. The two read walks get this
+    // guard from their callers; this one needs its own.
+    let stale_packs = if packs_dir.exists() {
+        let mut out = Vec::new();
+        for entry in walkdir::WalkDir::new(&packs_dir) {
+            let entry = entry.map_err(|e| {
+                format!(
+                    "The pack directory {} could not be listed ({}) while finishing \
+                     rotation. The key file now holds the new passphrase and every \
+                     object, ref and the undo log have been replaced, so the \
+                     repository is usable -- but the old pack files could not be \
+                     enumerated and are still there, encrypted under the previous \
+                     passphrase. Delete everything under that directory by hand: the \
+                     objects those packs held have already been written out loose \
+                     under the new passphrase, so nothing is lost by removing them.",
+                    packs_dir.display(),
+                    e
+                )
+            })?;
+            if entry.file_type().is_file() {
+                out.push(entry.path().to_path_buf());
+            }
+        }
+        out
+    } else {
+        Vec::new()
+    };
+    for path in stale_packs {
+        fs::remove_file(&path)
+            .map_err(|e| format!("Failed to remove {}: {}", path.display(), e))?;
     }
 
     if backup_key_path.exists() {

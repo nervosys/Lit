@@ -202,6 +202,110 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`stash push` saved only the top level of the working tree.**
+  `collect_files_to_tree` handled `path.is_file()` and had no branch for a
+  directory, so it never recursed. An edit anywhere below the repository root
+  was neither written into the stash nor reverted from the working tree, and the
+  response said "Saved working directory and index state".
+
+  On its own this loses nothing -- the files stay on disk. It becomes loss in
+  the ordinary workflow: stash, believe the tree is clean and the work is held,
+  then run anything that overwrites the working tree, and `stash pop` cannot
+  give it back. `checkout` overwrites without a dirty-tree check, which is
+  listed separately below as still outstanding.
+
+  The tree format already supported this -- entries are keyed by the full
+  relative path, and `restore_to_commit` joins that onto the root and creates
+  the parent directories -- so the fix is the missing recursion and nothing
+  else. Tested by clobbering the nested file after stashing, so a pass cannot
+  come from the file having been left alone.
+
+- **`workspace create` could erase every virtual branch and report success.**
+  `load_workspace` mapped both an unreadable and an unparseable
+  `workspace.json` to `WorkspaceMeta::default()`; `execute_create` pushes one
+  branch onto that and calls `save_workspace`, which rewrites the whole file.
+  Every virtual branch and every per-branch file assignment was replaced by the
+  one just created, under the message "Virtual branch created and applied to
+  workspace".
+
+  The duplicate-name check reads the same empty metadata, so it also stopped
+  firing: creating a virtual branch whose name already existed then passed the
+  guard and `write_ref` reset that branch's ref to HEAD. An absent file is
+  still an empty workspace; a present one that cannot be read is now a refusal.
+
+- **`migrate-encryption` could delete every branch and tag and report a
+  successful migration.** `crate::core::list_refs(&repo, prefix)
+  .unwrap_or_default()` turned a read error into zero refs, so nothing was
+  written into the encrypted ref index -- and the loop immediately after it
+  deleted every loose file under `refs/` **unconditionally**, because the loose
+  files are what leak branch names once the index exists. Nothing checked that
+  the refs had been written first. This is the most destructive default found in
+  the release: the whole ref namespace, with `"status": "ok"`.
+
+  `list_refs` now propagates, so zero-refs-by-error cannot happen. Separately,
+  the deletion walks all of `refs/` while only `heads/`, `tags/` and `remotes/`
+  are migrated, so a loose ref under any other subdirectory would have been
+  deleted having never been copied anywhere; that is now refused by name before
+  any ref is removed. `files_under` also propagates `WalkDir` entry errors, which
+  previously left an unreadable directory's objects in plaintext while the
+  response reported the repository as encrypted.
+
+- **`lfs track` discarded the user's `.litattributes` and reported success.**
+  `fs::read_to_string(&attrs_path).unwrap_or_default()` in `save_track_patterns`,
+  which rewrites that file whole. An existing file that could not be decoded read
+  as empty, so every line the user had written -- LFS and non-LFS alike -- was
+  replaced by the single new pattern, and the response returned the new list as
+  the full tracked set. This is the only defect in the release that destroys
+  user-authored content rather than repository metadata.
+
+  A plausible trigger needs no corruption: PowerShell's `>` and `Out-File` write
+  UTF-16 by default, and `read_to_string` rejects it. Both the load and the save
+  path now distinguish an absent file from an unreadable one, and the refusal
+  names UTF-16 as the likely cause.
+
+- **A corrupt agent profile was reported with the built-in's trust level.**
+  `if let Ok(p) = serde_json::from_str::<AgentProfile>(&json)` with no `else`.
+  A registered profile overrides the built-in with the same id, so dropping an
+  unparseable override left the built-in in place -- and `agent-profile show`
+  then returned `trust=<built-in>` as this profile's trust level, with
+  `status: ok`. Where an operator had registered an id such as `dba` with a
+  *lower* trust level than the built-in, the failure overstates what the agent
+  is permitted. Of the audit findings this round it is the mildest in terms of
+  data and the sharpest in terms of what the tool asserts.
+
+  Also fixed in the same file: three `find_repo_root().unwrap_or_else(|_|
+  PathBuf::from("."))` calls, which made `list`, `show` and `capabilities`
+  succeed outside a repository and present the built-in set as the full list.
+
+- **`rotate-key` declared the old passphrase invalid after silently skipping
+  files, and never re-encrypted the undo log.** Three `WalkDir` walks used
+  `.filter_map(|e| e.ok())`: the loose-ref collection in `encrypted_blobs`, the
+  objects walk, and the pack-removal walk. A directory that cannot be listed
+  contributes nothing to the rotation, and the command then copies the key file
+  aside, writes the new key, **deletes the backup**, and returns "Passphrase
+  rotation complete! ... Old passphrase is no longer valid." Whatever was
+  skipped is left encrypted under a key that no longer exists anywhere on disk.
+
+  The two read walks now refuse before the new key is derived, so nothing has
+  changed when they do. The pack-removal walk runs past the point of no return
+  and cannot refuse; it reports what is left on disk instead, in the same shape
+  as the rename failure beside it, and says that removing those packs loses
+  nothing because their objects have already been written out loose.
+
+  **Scope, stated precisely.** This is about `WalkDir` *entry* errors --
+  unreadable directories -- not unreadable file contents. The objects walk
+  already propagated decrypt and read failures through `plaintext_of(...)?`, so
+  a file it could open but not decrypt always failed the whole rotation. The
+  audit's phrasing suggested the broader problem; the narrower one is what the
+  source supports.
+
+  Separately and with a test: **`oplog.json` was not in `encrypted_blobs`**, so
+  the undo log stayed under the retired passphrase. `undo`'s `load_oplog` maps a
+  decrypt failure to `Vec::new()`, so the symptom was `undo list` reporting
+  "Showing 0 operation(s)" for a repository whose history was intact -- and the
+  next `commit` would have written a one-entry log over it. `refs_rotated` no
+  longer counts the oplog, which is not a reference.
+
 - **CORRECTION to the `push` entry below: the server had the same hole, so the
   scope stated there was wrong.** That entry says the client-side fix mattered
   only for `file://` remotes, because "the server performs its own

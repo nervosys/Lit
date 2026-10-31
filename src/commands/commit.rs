@@ -77,13 +77,23 @@ pub fn execute_at(
     // durable, and reporting an error for it would be worse than a missing
     // oplog entry. `undo` refuses when HEAD does not match what it recorded,
     // so a gap here makes `undo` decline rather than act on stale state.
-    let _ = crate::commands::undo::record_operation(
+    // Still not fatal, for the reason above -- but no longer silent. The
+    // failure that matters is a log that is present and unreadable, which now
+    // refuses rather than being overwritten with a single entry, and a caller
+    // that is told nothing cannot know its undo history has stopped advancing.
+    if let Err(e) = crate::commands::undo::record_operation(
         &repo_root,
         "commit",
         &format!("commit: {}", message.lines().next().unwrap_or("")),
         parent_str.as_deref().unwrap_or(""),
         commit_hash.as_str(),
-    );
+    ) {
+        eprintln!(
+            "WARNING: this commit was not recorded in the operation log, so `undo` \
+             will not offer it: {}",
+            e.internal_message()
+        );
+    }
 
     Ok(CommitResponse {
         hash: commit_hash.to_string(),

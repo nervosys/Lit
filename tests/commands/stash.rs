@@ -28,6 +28,48 @@ fn create_commit(repo_path: &std::path::Path, filename: &str, content: &str, mes
     ironvcs::commands::commit::execute(message.to_string(), None).unwrap();
 }
 
+/// A file in a subdirectory is stashed and comes back.
+///
+/// `collect_files_to_tree` only handled `path.is_file()` at the top level and
+/// never recursed, so `stash push` reported "Saved working directory and index
+/// state" having captured only the root of the working tree. Edits under any
+/// subdirectory were neither stashed nor reverted: the tree was not clean, the
+/// stash did not hold them, and anything that later overwrote those files took
+/// work with it that `stash pop` could not return.
+#[test]
+fn a_nested_file_is_stashed_and_restored() {
+    let temp = init_test_repo();
+    create_commit(temp.path(), "root.txt", "committed", "Initial commit");
+
+    let nested_dir = temp.path().join("src").join("deep");
+    fs::create_dir_all(&nested_dir).unwrap();
+    let nested = nested_dir.join("buried.txt");
+    fs::write(&nested, "work that must survive a stash").unwrap();
+
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    ironvcs::commands::stash::execute(Some(ironvcs::StashCommands::Push {
+        message: Some("nested".to_string()),
+    }))
+    .expect("stash push");
+
+    // Whatever `stash push` leaves behind, the content must be recoverable --
+    // so overwrite it, proving the restore comes from the stash and not from
+    // the file having been left alone.
+    fs::write(&nested, "clobbered").unwrap();
+
+    ironvcs::commands::stash::execute(Some(ironvcs::StashCommands::Pop)).expect("stash pop");
+
+    let restored = fs::read_to_string(&nested).unwrap_or_default();
+    assert_eq!(
+        restored, "work that must survive a stash",
+        "a file in a subdirectory did not survive stash push + pop; it read {:?}. \
+         The stash captured only the top level of the working tree while reporting \
+         that it had saved the working directory.",
+        restored
+    );
+}
+
 #[test]
 fn test_stash_push() {
     let temp = init_test_repo();

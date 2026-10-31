@@ -101,16 +101,39 @@ struct VirtualBranchMeta {
     active: bool,
 }
 
-fn load_workspace(repo_root: &std::path::Path) -> WorkspaceMeta {
+/// An absent workspace file means no virtual branches; a present one that
+/// cannot be read or parsed is an error.
+///
+/// Both used to yield `WorkspaceMeta::default()`, and `execute_create` writes
+/// the result straight back with `save_workspace`, which rewrites the whole
+/// file. So one unreadable `workspace.json` plus one `workspace create` erased
+/// every virtual branch and every file assignment, and reported "Virtual branch
+/// created and applied to workspace".
+///
+/// The duplicate-name check went vacuous at the same time, so `write_ref` then
+/// reset an existing branch ref to HEAD as well.
+fn load_workspace(repo_root: &std::path::Path) -> Result<WorkspaceMeta, LitError> {
     let path = workspace_path(repo_root);
-    if path.exists() {
-        match std::fs::read_to_string(&path) {
-            Ok(data) => serde_json::from_str(&data).unwrap_or_default(),
-            Err(_) => WorkspaceMeta::default(),
-        }
-    } else {
-        WorkspaceMeta::default()
+    if !path.exists() {
+        return Ok(WorkspaceMeta::default());
     }
+    let data = std::fs::read_to_string(&path).map_err(|e| {
+        LitError::general(format!(
+            "The workspace at {} exists but could not be read ({}), so which virtual \
+             branches are defined is unknown. It is not an empty workspace.",
+            path.display(),
+            e
+        ))
+    })?;
+    serde_json::from_str(&data).map_err(|e| {
+        LitError::general(format!(
+            "The workspace at {} could not be parsed ({}), so which virtual branches \
+             are defined is unknown. Creating a branch now would rewrite this file with \
+             only the new one in it, losing the rest.",
+            path.display(),
+            e
+        ))
+    })
 }
 
 fn save_workspace(repo_root: &std::path::Path, meta: &WorkspaceMeta) -> Result<(), LitError> {
@@ -125,7 +148,7 @@ fn save_workspace(repo_root: &std::path::Path, meta: &WorkspaceMeta) -> Result<(
 /// List all virtual branches in the workspace
 pub fn execute_list() -> Result<WorkspaceResponse, LitError> {
     let repo_root = find_repo_root()?;
-    let meta = load_workspace(&repo_root);
+    let meta = load_workspace(&repo_root)?;
     let refs = list_refs(&repo_root, "heads").unwrap_or_default();
 
     let branches = meta
@@ -153,7 +176,7 @@ pub fn execute_list() -> Result<WorkspaceResponse, LitError> {
 pub fn execute_create(name: String) -> Result<WorkspaceResponse, LitError> {
     let repo_root = find_repo_root()?;
     let head_hash = read_head(&repo_root)?;
-    let mut meta = load_workspace(&repo_root);
+    let mut meta = load_workspace(&repo_root)?;
 
     // Check for duplicate
     if meta.branches.iter().any(|b| b.name == name) {
@@ -183,7 +206,7 @@ pub fn execute_create(name: String) -> Result<WorkspaceResponse, LitError> {
 /// Apply a virtual branch to the workspace
 pub fn execute_apply(name: String) -> Result<WorkspaceResponse, LitError> {
     let repo_root = find_repo_root()?;
-    let mut meta = load_workspace(&repo_root);
+    let mut meta = load_workspace(&repo_root)?;
 
     let branch = meta
         .branches
@@ -203,7 +226,7 @@ pub fn execute_apply(name: String) -> Result<WorkspaceResponse, LitError> {
 /// Unapply a virtual branch from the workspace
 pub fn execute_unapply(name: String) -> Result<WorkspaceResponse, LitError> {
     let repo_root = find_repo_root()?;
-    let mut meta = load_workspace(&repo_root);
+    let mut meta = load_workspace(&repo_root)?;
 
     let branch = meta
         .branches
@@ -227,7 +250,7 @@ pub fn execute_move_file(
     to: String,
 ) -> Result<WorkspaceResponse, LitError> {
     let repo_root = find_repo_root()?;
-    let mut meta = load_workspace(&repo_root);
+    let mut meta = load_workspace(&repo_root)?;
 
     // Remove file from source branch
     if let Some(src) = meta.branches.iter_mut().find(|b| b.name == from) {
