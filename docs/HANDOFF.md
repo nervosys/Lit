@@ -119,6 +119,35 @@ is:
   refuses with the nearest repository above named rather than acting on it.
   Pinned by `no_action_at_a_distance_tests`.
 
+### The ninth instance, and a correction to the eighth
+
+The pattern this document keeps recording -- a measurement that is wrong rather
+than missing -- turned up again in the error contract, and this time it had
+been wrong for long enough that the codes themselves had rotted:
+
+- `REPO_NOT_FOUND` was selected by guards matching `"No .lit directory"` and
+  `"find_repo_root"`. Neither string has appeared in a message for a long time,
+  so the most common error in the tool reported `GENERAL_ERROR`. `AUTH_FAILED`
+  was never produced at all. The ontology advertised eighteen codes, four of
+  which were not even `ErrorCode` variants.
+- `user_message()` and `error_code()` each carried a copy of the same guards,
+  and both copies had rotted the same way. The message is now derived from the
+  code. **When two functions decide the same thing from the same input, expect
+  them to disagree eventually; derive one from the other.**
+- The taxonomy is now generated from `ErrorCode::PRODUCED` and pinned by
+  `ontology_categories_match_the_produced_codes`. A hand-maintained list beside
+  the thing it describes is the shape that failed here, twice.
+
+**A correction to what the eighth instance said.** The previous entry, and the
+3.0.0 changelog, claimed a conflicted merge was among the states whose message
+no caller could read. That was wrong. A conflicted merge is
+`Ok(MergeResponse)` with `has_conflicts: true` and the message in a successful
+response, so it was always visible; I added a `suggestions()` arm for it that
+could never fire, and an `error_code()` guard likewise. Both are removed. The
+real count was five, not six. I had reasoned about the merge path from the
+message text without checking whether it was returned as an error -- the same
+mistake as taking a length from a comment, one layer up.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

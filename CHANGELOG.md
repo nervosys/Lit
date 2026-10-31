@@ -119,6 +119,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The error code taxonomy advertised eighteen codes and could emit ten.** The
+  ontology's error list is what an agent reads to write its error handling, and
+  four of the codes in it -- `NO_COMMITS`, `NOTHING_STAGED`, `TX_IN_PROGRESS`,
+  `LEASE_HELD` -- were not variants of `ErrorCode` at all, so no condition could
+  ever produce them. Five more were real variants that nothing reached. A
+  handler written from that list would have been mostly dead code, and nothing
+  would have said so.
+
+  The list is now derived from `ErrorCode::PRODUCED` rather than written out
+  beside it, so the taxonomy cannot claim a code the code cannot emit, and a
+  test fails if the two drift. The five unreachable variants are kept -- removing
+  a variant from a published taxonomy is worse than declaring one that is
+  currently unreachable -- but they are no longer advertised, and each now
+  documents why nothing produces it.
+
+- **`REPO_NOT_FOUND` was unreachable, so the most common error in the tool
+  reported `GENERAL_ERROR`.** The guards that selected it tested for
+  `"No .lit directory"` and `"find_repo_root"`, neither of which any message has
+  said for a long time. "Not in an IronVCS repository" matched none of them and
+  fell through to the generic code with the message "Operation failed" -- so the
+  one condition that code exists to name never produced it.
+
+  `AUTH_FAILED` was likewise unreachable: HTTP 401 and 403 both became
+  `TRANSPORT_DENIED`, which told a caller its role was insufficient when it only
+  needed to log in again. A rejected non-fast-forward push now produces
+  `REF_CONFLICT` rather than `GENERAL_ERROR`; reported generically it was
+  indistinguishable from a network failure, which invites a retry that cannot
+  ever succeed, while the caller believes its commits are pushed.
+
+- **`user_message()` and `error_code()` each kept their own copy of the same
+  guards, and the copies disagreed.** Both still tested for the pre-rename
+  `"No .lit directory"`. The message is now derived from the code, so there is
+  one decision rather than two that drift, and a repository that cannot be found
+  says so instead of saying "Operation failed".
+
+- **Every failing command reported `"command": "<error code>"`.** The shared
+  `run!` macro passed `e.error_code()` where the command name belongs, so the
+  one field telling a caller *which* of its requests failed carried no
+  information and duplicated the field beside it. The subcommand path is now
+  captured from clap's matches, so nested commands read `server user add`.
+
 - **`checkout <name>` could not check out a branch a clone had just fetched.**
   It tried `refs/heads/<name>`, and on a miss fell straight through to treating
   the name as a commit ID -- `ObjectHash::from_hex` validates nothing, so
@@ -159,14 +200,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   caller passed in, and not portable across a fetch between platforms. It also
   blocked the remote-tracking lookup above, which has to split a ref name.
 
-- **Six recoverable states reported only "Operation failed".** `Display`
-  sanitizes every `General` error, and with no arm in `suggestions()` the list
-  came back empty, so `--json`, `--human` and the debug log all showed the same
-  four words. "You are mid-merge", "there is no such remote", "a transaction is
-  already open", "no bisect is running" and both new `checkout` refusals each
-  carried a message naming the command that fixes them, and not one of those
-  messages ever reached a caller. Each is one command away from resolved, which
-  for an agent is the difference between continuing and abandoning the task.
+- **Five recoverable states reported only "Operation failed".** The authored
+  message never reaches a caller -- `user_message()` returns a fixed phrase per
+  error code -- so unless `suggestions()` has an arm matching the message, the
+  actionable text is dropped. "There is no such remote", "a transaction is
+  already open", "no bisect is running" and both `checkout` refusals each named
+  the command that fixes them, and none of those messages reached a caller.
+  Each is one command away from resolved, which for an agent is the difference
+  between continuing and abandoning the task.
+
+  A conflicted merge was **not** one of them, contrary to what an earlier draft
+  of this entry said: it is `Ok(MergeResponse)` with `has_conflicts: true` and
+  the message in a successful response, so it was always visible. The
+  suggestions arm added for it was dead code and has been removed.
 
 - **`ObjectHash`'s documented length was wrong by a third.** The comment said
   "128 hex chars (64 + 64)", conflating bytes with characters in the first term:
