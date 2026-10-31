@@ -45,11 +45,18 @@ Capabilities are top-level functional axes. Each maps to one or more command cat
 | ID                       | Name                        | Description                                                                             |
 | ------------------------ | --------------------------- | --------------------------------------------------------------------------------------- |
 | `version-control`        | Distributed Version Control | Full DAG-based version control with branches, merges, commits, and tags                 |
-| `post-quantum-crypto`    | Post-Quantum Cryptography   | ML-DSA-87 signatures and quantum-resistant hashing (SHA3-512 + BLAKE3)                  |
-| `fips-compliance`        | FIPS 140-3 Compliance       | SHA3-512, AES-256-GCM, HMAC-SHA-256, PBKDF2 key derivation with secure zeroization      |
+| `post-quantum-crypto`    | Post-Quantum Cryptography   | ML-DSA-87 (FIPS 204) signatures and quantum-resistant hashing (SHA3-512 + BLAKE3). No key encapsulation: ML-KEM is not implemented. |
+| `fips-approved-algorithms` | FIPS-Approved Algorithms  | SHA3-512, AES-256-GCM, HMAC-SHA-256, PBKDF2-HMAC-SHA512, HMAC_DRBG, with secure zeroization. **Not** a CMVP-validated module, and object IDs also use BLAKE3, which is not approved. |
 | `structured-io`          | Structured I/O              | All commands produce structured JSON output by default, with human-readable alternative |
 | `batch-mode`             | Batch Operations            | Execute multiple operations from JSONL stdin with atomic and dry-run modes              |
 | `transactions`           | Transaction Support         | Begin/commit/rollback with write-ahead log for crash recovery                           |
+
+> The capability formerly listed as `fips-compliance` is now
+> `fips-approved-algorithms`. The id was itself a claim, and the wrong one:
+> using approved algorithms is not the same thing as being a validated module,
+> and only the second satisfies a control that requires FIPS cryptography. An
+> agent deciding whether this tool meets such a control has to be able to tell
+> those apart from the capability list alone. See `docs/FIPS_140-3_COMPLIANCE.md`.
 | `agent-metadata`         | Agent Metadata              | First-class metadata field on commits for agent_id, task_id, confidence, intent         |
 | `search`                 | Full-Text Search            | Search file contents, commit messages, and agent metadata                               |
 | `snapshot`               | Atomic Snapshots            | Single-command add-all + commit for agent workflows                                     |

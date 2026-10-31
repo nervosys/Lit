@@ -256,7 +256,7 @@ pub fn get_ontology() -> LitOntology {
         name: "IronVCS",
         former_name: "Lit",
         version: env!("CARGO_PKG_VERSION"),
-        description: "Agentic-first distributed version control system. A complete Git replacement designed for AI agents first and humans second. Features post-quantum cryptography (ML-DSA-87, ML-KEM), FIPS 140-2 compliance, structured JSON I/O, batch mode, transactions, and MCP integration.",
+        description: "Agentic-first distributed version control system. A complete Git replacement designed for AI agents first and humans second. Features post-quantum signatures (ML-DSA-87), FIPS-approved algorithms, structured JSON I/O, batch mode, transactions, and MCP integration.",
         capabilities: build_capabilities(),
         types: build_types(),
         commands: build_commands(),
@@ -269,8 +269,8 @@ pub fn get_ontology() -> LitOntology {
 fn build_capabilities() -> Vec<Capability> {
     vec![
         cap("version-control", "Distributed Version Control", "Full DAG-based version control with branches, merges, commits, and tags"),
-        cap("post-quantum-crypto", "Post-Quantum Cryptography", "ML-DSA-87 (Dilithium5) signatures and ML-KEM (Kyber) key encapsulation for quantum-resistant security"),
-        cap("fips-compliance", "FIPS 140-2 Compliance", "SHA3-512, AES-256-GCM, HMAC-SHA256, PBKDF2 key derivation with secure zeroization"),
+        cap("post-quantum-crypto", "Post-Quantum Cryptography", "ML-DSA-87 (FIPS 204) signatures and quantum-resistant hashing (SHA3-512 + BLAKE3). No key encapsulation: ML-KEM is not implemented."),
+        cap("fips-approved-algorithms", "FIPS-Approved Algorithms", "SHA3-512, AES-256-GCM, HMAC-SHA-256, PBKDF2-HMAC-SHA512, HMAC_DRBG, with secure zeroization. Not a CMVP-validated module, and object IDs also use BLAKE3, which is not approved -- so this does not satisfy a control requiring FIPS-validated cryptography."),
         cap("structured-io", "Structured I/O", "All commands produce structured JSON output by default, with human-readable alternative"),
         cap("batch-mode", "Batch Operations", "Execute multiple operations from JSONL stdin with atomic and dry-run modes"),
         cap("transactions", "Transaction Support", "Begin/commit/rollback with write-ahead log for crash recovery"),
