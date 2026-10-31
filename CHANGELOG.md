@@ -1386,6 +1386,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Still outstanding
 
+- **`checkout` overwrites the working tree with no dirty-tree check.** It
+  writes every blob of the target tree over whatever is on disk and reports
+  success, with no test for uncommitted modifications or untracked files that
+  would be clobbered. Unlike everything fixed above this is deliberate rather
+  than a quiet read failure, which is why it was not changed here -- but it is
+  the mechanism that turns the `stash push` defect into actual loss, and it is
+  the single most destructive remaining behaviour. Deciding it needs a policy
+  call: refuse by default and add `--force`, or stash automatically.
+
+- **`reflog::append_reflog` has the read-then-rewrite defect but no callers.**
+  It parses the existing file with `unwrap_or(ReflogFile { entries: vec![] })`
+  and then writes the whole file back with one entry, so a corrupt reflog would
+  be replaced rather than appended to. Nothing under `src/` calls it today, so
+  it is latent; it becomes live the moment a command does. Fix it before wiring
+  it up, not after.
+
+- **`LitConfig::load` fails open to defaults, and `save_local` has no callers.**
+  `load` uses `if let Ok(content)` and `if let Ok(global)`, so a present but
+  unreadable or unparseable config silently becomes the default config. That is
+  survivable only because nothing writes it back: `save_local` is defined and
+  never called, and `save_global` does not exist outside its definition. A
+  `load()` followed by `save_local()` anywhere would overwrite a corrupt config
+  with defaults, which is the same shape as the eight defects fixed above.
+
+- **`export_git` exports fewer refs than it has and reports success.**
+  `list_refs(&repo_root, "remotes").unwrap_or_default()` means an unreadable
+  remote-ref store exports without those refs. Nothing in the source repository
+  is touched, so this is an incomplete export described as a complete one rather
+  than data loss. Also `let _ = fs::copy(..)` for `.gitignore` is silent.
+
+- **`stash pop` removes the entry from the list before applying it.** If
+  `apply_stash_entry` then fails the command returns an error with the entry
+  already gone. The blobs remain in the object store, so the content is
+  recoverable by hash, but not through any command the tool offers.
+
+- **Several commands silently drop records that will not parse.** Confirmed by
+  inspection in `datacenter.rs:251` (a corrupt node vanishes from `status`,
+  `health` and the shard-range computation rather than being reported
+  unhealthy), `content_type.rs:2058`, `delegate.rs:216`, `issue.rs:125` and
+  `events/subscription.rs:218`. None of these feeds a write or a delete, so
+  none can destroy anything; each makes a count or a list smaller than the
+  truth. They are the weaker tail of the same class and worth a pass, but the
+  destructive instances are now closed.
+
 - **The swarm lease is still advisory, and acquire is still a race.** The
   lease file can no longer be taken by two different paths, release can no
   longer delete the wrong one, and the capability description no longer claims
