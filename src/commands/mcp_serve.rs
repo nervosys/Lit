@@ -868,11 +868,16 @@ fn call_tool(
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_rebase" => {
+            // Optional for the same reason as on the CLI: `abort` and
+            // `continue` act on the rebase already in progress and never read
+            // a base, so requiring one meant an agent could not get itself out
+            // of a stuck rebase without naming a base it had lost track of.
+            // `execute` refuses with an actionable message if a form that does
+            // need one is called without it.
             let base = args
                 .get("base")
                 .and_then(|v| v.as_str())
-                .ok_or("Missing 'base'")?
-                .to_string();
+                .map(|s| s.to_string());
             let interactive = args
                 .get("interactive")
                 .and_then(|v| v.as_bool())

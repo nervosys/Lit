@@ -19,6 +19,20 @@ struct WalEntry {
     original: Option<String>,
 }
 
+/// What `tx begin` can honestly promise.
+///
+/// Nothing in the tool calls [`record_wal`], so a transaction records no undo
+/// information and `tx rollback` has nothing to replay. Until that is fixed,
+/// `begin` must not imply a guarantee it cannot keep: a caller that believes
+/// its work is protected will take risks on the strength of it.
+const WAL_CAVEAT_BEGIN: &str = "Transaction marker created. Note that commands do not yet \
+     record undo information, so a rollback cannot restore anything -- the marker only \
+     prevents a second concurrent transaction.";
+
+/// What `tx rollback` can honestly report when the log is empty.
+const WAL_CAVEAT_ROLLBACK: &str = "Transaction marker cleared. No changes were recorded under \
+     it, so nothing was restored and the working tree is unchanged.";
+
 fn tx_state_path(repo_root: &std::path::Path) -> std::path::PathBuf {
     crate::core::layout::metadata_dir(repo_root).join("transaction.json")
 }
@@ -56,7 +70,8 @@ pub fn execute_begin() -> Result<TransactionResponse, crate::errors::LitError> {
     Ok(TransactionResponse {
         action: "begin".to_string(),
         tx_id: Some(tx_id),
-        message: "Transaction started".to_string(),
+        message: WAL_CAVEAT_BEGIN.to_string(),
+        restored: None,
     })
 }
 
@@ -74,14 +89,19 @@ pub fn execute_commit_tx() -> Result<TransactionResponse, crate::errors::LitErro
     let state: TransactionState =
         serde_json::from_str(&data).map_err(|e| format!("Corrupt transaction state: {}", e))?;
 
-    // Commit = just remove the WAL and lock (changes are already applied)
+    // Commit is a no-op by construction: every command writes straight to the
+    // repository, so by the time this runs the work is already durable. All
+    // there is to do is drop the marker.
     let _ = fs::remove_file(&state_path);
     let _ = fs::remove_file(&lock);
 
     Ok(TransactionResponse {
         action: "commit".to_string(),
         tx_id: Some(state.tx_id),
-        message: "Transaction committed".to_string(),
+        message: "Transaction marker cleared. Commands write to the repository as they run, \
+                  so the work was already durable before this call."
+            .to_string(),
+        restored: None,
     })
 }
 
@@ -99,7 +119,14 @@ pub fn execute_rollback() -> Result<TransactionResponse, crate::errors::LitError
     let state: TransactionState =
         serde_json::from_str(&data).map_err(|e| format!("Corrupt transaction state: {}", e))?;
 
-    // Replay WAL in reverse to undo changes
+    // Replay the log in reverse to undo changes.
+    //
+    // The replay below is correct and, today, never does anything: no command
+    // calls `record_wal`, so `state.wal` is always empty and the loop runs zero
+    // times. That is the defect, and until it is fixed the response has to say
+    // so rather than report a rollback that did not happen.
+    let recorded = state.wal.len();
+    let mut restored = 0usize;
     let mut rollback_errors = Vec::new();
     for entry in state.wal.iter().rev() {
         match entry.op.as_str() {
@@ -107,12 +134,11 @@ pub fn execute_rollback() -> Result<TransactionResponse, crate::errors::LitError
                 // Restore original content
                 if let Some(original_b64) = &entry.original {
                     match base64_decode(original_b64) {
-                        Ok(bytes) => {
-                            if let Err(e) = fs::write(&entry.path, &bytes) {
-                                rollback_errors
-                                    .push(format!("Failed to restore {}: {}", entry.path, e));
-                            }
-                        }
+                        Ok(bytes) => match fs::write(&entry.path, &bytes) {
+                            Ok(()) => restored += 1,
+                            Err(e) => rollback_errors
+                                .push(format!("Failed to restore {}: {}", entry.path, e)),
+                        },
                         Err(e) => {
                             rollback_errors
                                 .push(format!("Failed to decode WAL for {}: {}", entry.path, e));
@@ -121,14 +147,26 @@ pub fn execute_rollback() -> Result<TransactionResponse, crate::errors::LitError
                 }
             }
             "create" => {
-                // Remove created file
-                let _ = fs::remove_file(&entry.path);
+                // Remove created file. Already gone counts as undone.
+                match fs::remove_file(&entry.path) {
+                    Ok(()) => restored += 1,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => restored += 1,
+                    Err(e) => {
+                        rollback_errors.push(format!("Failed to remove {}: {}", entry.path, e))
+                    }
+                }
             }
             "delete" => {
                 // Restore deleted file
                 if let Some(original_b64) = &entry.original {
-                    if let Ok(bytes) = base64_decode(original_b64) {
-                        let _ = fs::write(&entry.path, &bytes);
+                    match base64_decode(original_b64) {
+                        Ok(bytes) => match fs::write(&entry.path, &bytes) {
+                            Ok(()) => restored += 1,
+                            Err(e) => rollback_errors
+                                .push(format!("Failed to restore {}: {}", entry.path, e)),
+                        },
+                        Err(e) => rollback_errors
+                            .push(format!("Failed to decode WAL for {}: {}", entry.path, e)),
                     }
                 }
             }
@@ -139,12 +177,20 @@ pub fn execute_rollback() -> Result<TransactionResponse, crate::errors::LitError
     let _ = fs::remove_file(&state_path);
     let _ = fs::remove_file(&lock);
 
-    let message = if rollback_errors.is_empty() {
-        "Transaction rolled back".to_string()
+    let message = if recorded == 0 {
+        // The case that happens every time. Saying "rolled back" here tells a
+        // caller its working tree is back to a known state when nothing was
+        // touched, which is the one thing it must not be told.
+        WAL_CAVEAT_ROLLBACK.to_string()
+    } else if rollback_errors.is_empty() {
+        format!("Transaction rolled back, restoring {} path(s)", restored)
     } else {
         format!(
-            "Transaction rolled back with {} error(s)",
-            rollback_errors.len()
+            "Transaction rolled back, restoring {} of {} path(s); {} failed: {}",
+            restored,
+            recorded,
+            rollback_errors.len(),
+            rollback_errors.join("; ")
         )
     };
 
@@ -152,6 +198,7 @@ pub fn execute_rollback() -> Result<TransactionResponse, crate::errors::LitError
         action: "rollback".to_string(),
         tx_id: Some(state.tx_id),
         message,
+        restored: Some(restored),
     })
 }
 

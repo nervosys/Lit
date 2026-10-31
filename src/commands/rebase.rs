@@ -16,7 +16,7 @@ pub struct RebaseTodoEntry {
 }
 
 pub fn execute(
-    base: String,
+    base: Option<String>,
     interactive: bool,
     onto: Option<String>,
     abort: bool,
@@ -31,6 +31,12 @@ pub fn execute(
     if cont {
         return rebase_continue(&repo_root);
     }
+
+    // Everything past this point needs a base; --abort and --continue above
+    // do not, which is why it is optional.
+    let base = base.ok_or_else(|| {
+        crate::errors::LitError::general("rebase needs a base: the branch or commit to rebase onto")
+    })?;
 
     if interactive {
         return rebase_interactive(&repo_root, &base);
@@ -164,8 +170,10 @@ fn rebase_interactive(
         onto: base_hash[..16.min(base_hash.len())].to_string(),
         branch: current_branch,
         message: format!(
-            "Interactive rebase started with {} commit(s). Edit <metadata dir>/rebase/todo.json and run `ironvcs rebase --continue`",
-            todo.len()
+            "Interactive rebase started with {} commit(s). Edit <metadata dir>/rebase/todo.json \
+             and run `{} rebase --continue`",
+            todo.len(),
+            crate::progname::get()
         ),
         todo: Some(serde_json::to_value(&todo).unwrap_or_default()),
     })
@@ -327,6 +335,28 @@ fn collect_commits_since(
     Ok(commits)
 }
 
+/// The refusal for a path three commits disagree about.
+///
+/// Phrased so `suggestions()` can match it, and so the caller is told which
+/// path and which commit, because "rebase failed" is not something an agent
+/// can act on.
+fn conflict(path: &str, commit: &Commit) -> crate::errors::LitError {
+    format!(
+        "rebase conflict on '{}': the commit being replayed and the new base both changed it, \
+         and replaying would discard one of the two changes. Commit: {}",
+        path,
+        commit
+            .message
+            .lines()
+            .next()
+            .unwrap_or("")
+            .chars()
+            .take(60)
+            .collect::<String>()
+    )
+    .into()
+}
+
 fn apply_commit_onto(
     store: &ObjectStore,
     commit: &Commit,
@@ -353,13 +383,26 @@ fn apply_commit_onto(
 
     let mut result_tree = Tree::new();
 
-    // Start with new base, apply diff from orig_parent â†’ commit
+    // Start with the new base, then apply the diff from orig_parent -> commit.
+    //
+    // Three versions of a path can disagree here: the original parent's, the
+    // commit's, and the new base's. That is a conflict, and this function used
+    // to resolve it by silently preferring one side -- the commit's version
+    // when both had modified the path, and the base's version when both had
+    // added it. Either way a committed change vanished from the rebased
+    // history with nothing reported, which is the one outcome a version
+    // control system must never produce quietly. Refusing is not a merge
+    // algorithm, but it is honest, and it leaves the caller's work intact.
     for (path, (hash, mode)) in &new_base_files {
         let in_orig = orig_parent_tree.get(path);
         let in_commit = commit_tree_files.get(path);
 
         match (in_orig, in_commit) {
-            // File modified in commit â†’ use commit version
+            // Modified in the commit, and the new base moved it too.
+            (Some(ov), Some(cv)) if ov.0 != cv.0 && *hash != ov.0 && *hash != cv.0 => {
+                return Err(conflict(path, commit));
+            }
+            // File modified in commit -> use commit version
             (Some(ov), Some(cv)) if ov.0 != cv.0 => {
                 result_tree.add_entry(
                     cv.1.clone(),
@@ -368,9 +411,15 @@ fn apply_commit_onto(
                     "blob".to_string(),
                 );
             }
-            // File deleted in commit â†’ skip
+            // File deleted in commit -> skip
             (Some(_), None) => continue,
-            // No change â†’ keep new base version
+            // Added in the commit, and the new base added the same path with
+            // different content. Falling through to the arm below would keep
+            // the base's version and drop the commit's.
+            (None, Some(cv)) if cv.0 != *hash => {
+                return Err(conflict(path, commit));
+            }
+            // No change -> keep new base version
             _ => {
                 result_tree.add_entry(
                     mode.clone(),

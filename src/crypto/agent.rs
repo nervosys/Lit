@@ -190,8 +190,12 @@ impl Endpoint {
     }
 
     pub(crate) fn load_from(path: &std::path::Path) -> Result<Endpoint, String> {
-        let raw = std::fs::read(path)
-            .map_err(|_| "No agent is running (start one with `lit agent start`)".to_string())?;
+        let raw = std::fs::read(path).map_err(|_| {
+            format!(
+                "No agent is running (start one with `{} agent start`)",
+                crate::progname::get()
+            )
+        })?;
         serde_json::from_slice(&raw).map_err(|e| format!("Agent endpoint file is unreadable: {e}"))
     }
 
@@ -421,7 +425,10 @@ fn handle_connection(
 /// Run an agent until it is asked to stop. Blocks.
 pub fn serve(idle_timeout: Duration) -> Result<(), String> {
     if Endpoint::load().is_ok() && ping().is_ok() {
-        return Err("An agent is already running (`lit agent stop` to replace it)".to_string());
+        return Err(format!(
+            "An agent is already running (`{} agent stop` to replace it)",
+            crate::progname::get()
+        ));
     }
 
     // Loopback only. Binding anywhere else would put the passphrase on the
@@ -486,7 +493,12 @@ fn read_response(reader: &mut impl BufRead) -> Result<Response, String> {
 fn request(req: &Request) -> Result<Response, String> {
     let endpoint = Endpoint::load()?;
     let mut stream = TcpStream::connect(SocketAddr::from((Ipv4Addr::LOCALHOST, endpoint.port)))
-        .map_err(|_| "No agent is running (start one with `lit agent start`)".to_string())?;
+        .map_err(|_| {
+            format!(
+                "No agent is running (start one with `{} agent start`)",
+                crate::progname::get()
+            )
+        })?;
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .map_err(|e| format!("Failed to configure agent socket: {e}"))?;
@@ -517,11 +529,11 @@ fn request(req: &Request) -> Result<Response, String> {
     );
 
     if !proved {
-        return Err(
+        return Err(format!(
             "Whatever is listening on the agent's port could not prove it is the agent; \
-             refusing to send anything to it. Run `lit agent stop` and start a new one."
-                .to_string(),
-        );
+                 refusing to send anything to it. Run `{} agent stop` and start a new one.",
+            crate::progname::get()
+        ));
     }
 
     // Same reader throughout: a fresh one would drop whatever the handshake

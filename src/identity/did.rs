@@ -273,8 +273,12 @@ pub fn save_identity(repo_root: &Path, keypair: &DidKeyPair) -> Result<(), LitEr
 /// Load the repo's DID identity
 pub fn load_identity(repo_root: &Path) -> Result<DidKeyPair, LitError> {
     let path = identity_dir(repo_root).join("did.json");
-    let json = fs::read_to_string(&path)
-        .map_err(|_| LitError::general("No DID identity found. Run 'lit did generate' first."))?;
+    let json = fs::read_to_string(&path).map_err(|_| {
+        LitError::general(format!(
+            "No DID identity found. Run `{} did generate` first.",
+            crate::progname::get()
+        ))
+    })?;
     serde_json::from_str(&json)
         .map_err(|e| LitError::general(format!("Failed to parse identity: {}", e)))
 }

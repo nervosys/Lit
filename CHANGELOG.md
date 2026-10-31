@@ -119,6 +119,166 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A second `merge` discarded the first one's unresolved conflicts.** Nothing
+  checked for a merge already in progress, so `merge <other>` overwrote
+  `conflicts.json` and `MERGE_HEAD` with the new merge's, losing whatever the
+  caller had already settled. The worse path was a second merge that conflicted
+  with nothing: it skips the state-writing branch entirely, so it moved the
+  branch while leaving the first merge's conflict list and `MERGE_HEAD` in
+  place -- after which `resolve --continue` would commit a merge naming a second
+  parent unrelated to the conflicts it had been given. `merge` now refuses
+  while a merge is waiting on conflicts, and the refusal says how to finish or
+  abandon the one in progress.
+
+- **The ontology's 66 examples all showed `lit`.** The ontology is the document
+  an agent reads to learn how to call this tool, and every example in it named
+  the alias rather than the primary command. They now show `ironvcs`; `lit`
+  keeps working, and the prefix bindings and `owl:sameAs` for the old namespace
+  are unchanged.
+
+- **`--continue` did not exist.** `rebase` and `resolve` both declared it as
+  `#[arg(long, name = "continue")]`. `name` sets clap's internal argument id
+  and leaves the flag itself derived from the field, so the binary accepted
+  `rebase --cont` and `resolve --finish` -- while the help text, the doc
+  comments, the ontology and this changelog all said `--continue`. An agent
+  following the documentation got `error: unexpected argument '--continue'
+  found`, which reads like the feature is absent rather than renamed, and the
+  spelling that worked was documented nowhere.
+
+  Both now take `--continue`, with `--cont` and `--finish` kept as aliases
+  since those are what the binary has accepted until now. Pinned by
+  `flag_name_tests::continue_is_spelled_continue`, because the mistake is
+  invisible: the attribute reads as though it names the flag, compiles without
+  complaint, and produces a different flag.
+
+- **`rebase --abort` could not be typed.** `base` was a required positional and
+  neither `--abort` nor `--continue` reads it, so escaping a stuck rebase meant
+  naming a base the command ignores -- which a caller that has lost track of
+  the rebase may not know. `base` is now optional, the two forms that need no
+  base work without one, and a plain `rebase` with no base is refused with a
+  message saying so rather than defaulting to anything. The same fix was
+  applied to the `ironvcs_rebase` MCP tool, which required `base` too.
+
+- **About fifty-five error sites had no suggestions, and said only "Operation
+  failed" or "Configuration error".** Three groups are now covered:
+
+  - *Names the caller got wrong* -- a remote, reference, branch, tag, sandbox
+    or repository that does not exist, or already does. These are the most
+    recoverable errors in the tool, and each suggestion names the command that
+    lists the available names. The guards are anchored with `starts_with` and
+    `ends_with` rather than `contains`, because a substring like "not found"
+    matches half the errors in the codebase; they are also ordered before the
+    generic `Repository`/"not found" arm, which would otherwise answer a
+    missing remote with advice about `init`.
+  - *Multi-step operations caught mid-flight* -- rebase and merge state, an
+    unreadable todo or conflict list, unresolved conflicts, an unknown rebase
+    action. What each says about getting unstuck was read out of the code: that
+    there is no `merge --abort`, that an interactive rebase supports only
+    pick/reword/drop and has no `edit`, and that editing a conflicted file by
+    hand does not resolve it.
+  - *Account-store refusals from `server user ...`* -- `LitError::Config` had
+    no arm at all, so every one of them surfaced as the single phrase
+    "Configuration error", in the one area where a mistake can lock an operator
+    out of their own server.
+
+- **Suggestions named `lit` even when the caller had run `ironvcs`.** Five
+  suggestion lines and six error messages hardcoded a binary name. An agent
+  told to run a command under a name it was not given has to work out whether
+  that is the same tool. These now use the invoked name, via a `hint!` macro
+  that wraps the `OnceLock` pattern already used for one of them -- the
+  function returns `&'static str`, so the text cannot be built per call, and
+  `Box::leak` would leak once per call in a server that stays up for weeks.
+
+- **`rebase` silently discarded a committed change when three versions
+  disagreed.** `apply_commit_onto` builds the rebased tree from the new base
+  plus the diff the commit introduced. When a path had been changed both by the
+  commit being replayed and on the new base, the match arm for "modified in the
+  commit" fired and took the commit's version, dropping the base's change with
+  nothing reported. A path *added* by both failed the other way: the arm for
+  "no change" kept the base's version and dropped the commit's.
+
+  That is a conflict, and the only wrong thing to do with a conflict is resolve
+  it quietly in favour of one side. There is no conflict resolution in `rebase`
+  yet, so it now refuses, naming the path and the commit, and leaves the branch
+  where it was for `rebase --abort`. Refusing is not a merge algorithm, but a
+  caller can see it happened; the previous behaviour produced a history that
+  was missing a change nobody was told about.
+
+- **Demoting or removing an already-disabled admin was refused.** The three
+  last-admin guards in `UserStore` tested the target's *role* and the count of
+  enabled admins, but never whether the target was one of those enabled
+  admins. With one working admin and one disabled one, every operation on the
+  disabled account was refused as acting on "the only enabled admin account" --
+  a sentence describing a different account, about a change that would have
+  stranded no one. The guards now test the account being acted on, and the last
+  enabled admin is still protected.
+
+- **`rebase -i` told the caller to run a command it may not have.** The
+  message hardcoded `ironvcs rebase --continue`; invoked through the `lit`
+  alias that names a binary the caller was not using. It was the last literal
+  binary name left in a user-facing message.
+
+- **`resolve --continue` is documented as what it does.** The doc comment said
+  "finalize merge after manual resolution", which invites editing the
+  conflicted file and then continuing. That does not work and should not:
+  `finalize_merge` refuses while `merge/conflicts.json` exists, and only a
+  `--strategy` run removes an entry from it. The refusal was correct and
+  unexplained.
+
+- **`tx rollback` reported success for a rollback it did not perform.** This is
+  the worst defect found in this release, because it is a safety guarantee that
+  a caller acts on. `tx begin`, then a commit, then `tx rollback` returned
+  `{"status":"ok","message":"Transaction rolled back"}` while both the commit
+  and the working-tree change survived untouched.
+
+  The replay loop in `execute_rollback` is correct. The problem is that nothing
+  fills the log it replays: `record_wal` has no caller anywhere in the tool or
+  its tests, so `state.wal` is always empty, the loop runs zero times, and
+  `rollback` reduces to deleting two marker files. It then reported the same
+  sentence it would have reported after restoring a hundred paths.
+
+  An agent asked to try something risky under a transaction would have taken
+  the risk on the strength of that sentence and been told afterwards that the
+  attempt was undone. A wrong error is a nuisance; a false guarantee of
+  reversibility invites exactly the action it claims to make safe.
+
+  No write-ahead log is implemented here -- doing it properly means deciding
+  what a transaction covers and recording before-images on every write path,
+  which is a feature, not a correction. What is corrected is the claim:
+
+  - `tx begin` says the marker only prevents a concurrent transaction and that
+    a rollback cannot restore anything.
+  - `tx rollback` says the marker was cleared, nothing was recorded under it,
+    and the working tree is unchanged.
+  - `TransactionResponse` gains `restored: Option<usize>`, so a caller can
+    branch on a count instead of parsing prose. It is `0` today, always.
+  - The `transactions` capability in the ontology no longer advertises "write-
+    ahead log for crash recovery", and the `tx rollback` command entry no
+    longer lists "Restores pre-transaction state" as an effect. This was the
+    same class of false claim as the ML-KEM one removed earlier in this
+    release, and reached agents by the same route.
+  - The suggestion text for a transaction that is already open said "the
+    write-ahead log makes a rollback safe". That sentence was written in this
+    release and was false when written.
+
+- **`undo` records nothing, so `undo list` is always empty and `undo revert`
+  always fails.** `record_operation` has no caller either. `undo revert`
+  returned `GENERAL_ERROR` / "Operation failed" with no suggestions, which
+  reads like a defect in `undo` rather than a feature with nothing behind it.
+  It now explains that the log is empty by construction and points at
+  `revert <hash>`, which does work, and at `reset --hard` for moving a branch
+  back by hand.
+
+- **A fetched branch could not be checked out by name.** `checkout <name>`
+  consulted only `refs/heads/`, so after a `clone` or `fetch` the branches that
+  arrived were reachable only by hash -- the caller had to read the
+  remote-tracking ref itself, which is the kind of step an agent gets wrong.
+  A name that matches exactly one remote now creates a local branch tracking
+  it; `<remote>/<branch>` checks out detached, as the explicit form should; a
+  name several remotes claim is refused with the remotes named, rather than one
+  being picked silently; and a name that is neither a branch nor a full hash now
+  says so instead of being tried as a hash and failing obscurely.
+
 - **The error code taxonomy advertised eighteen codes and could emit ten.** The
   ontology's error list is what an agent reads to write its error handling, and
   four of the codes in it -- `NO_COMMITS`, `NOTHING_STAGED`, `TX_IN_PROGRESS`,
@@ -316,9 +476,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mapping — but widening authorization is a decision about the server's threat
   model and it is not made here.
 
-- **`checkout <name>` does not fall back to `refs/remotes/<remote>/<name>`**,
-  so a branch a clone fetched cannot be checked out by name. The workaround is
-  to read the remote-tracking ref and check out the hash.
+- **Transactions and `undo` have no storage behind them.** `record_wal` and
+  `undo::record_operation` are both written, tested by nothing, and called by
+  nothing. The commands above now say so rather than implying otherwise, which
+  stops the harm but does not deliver the feature: an agent still has no way to
+  attempt a change and withdraw it.
+
+  Either implement it or withdraw the commands. Implementing it means choosing
+  what a transaction covers -- the working tree only, or refs and objects too --
+  and then recording a before-image on every write path, including the ones
+  added later, which is the part that rots. Withdrawing it means `tx` and `undo`
+  stop existing, which is honest and loses nothing that currently works. What
+  should not persist is a third state where the commands exist, succeed, and do
+  nothing.
 
 - **`ironvcs.nervosys.ai` must serve two documents.** The ontology namespace
   (`/ontology/v1#`, and `/ontology/vcs#`) and the JSON-LD API context

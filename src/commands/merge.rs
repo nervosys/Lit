@@ -25,6 +25,22 @@ pub fn execute_at(
 ) -> Result<MergeResponse, crate::errors::LitError> {
     let store = ObjectStore::new(&repo_root);
 
+    // A merge already waiting on conflicts must not be started over.
+    //
+    // Without this, a second `merge` overwrote conflicts.json and MERGE_HEAD
+    // with the new merge's, discarding whatever the caller had already
+    // resolved. Worse, a second merge that conflicts with nothing skips the
+    // state-writing branch entirely and leaves the first merge's conflict list
+    // and MERGE_HEAD in place while moving the branch -- so a later
+    // `resolve --continue` would commit a merge naming a second parent that
+    // has nothing to do with the conflicts it was given.
+    let merge_dir = crate::core::layout::metadata_dir(&repo_root).join("merge");
+    if merge_dir.join("conflicts.json").exists() || merge_dir.join("MERGE_HEAD").exists() {
+        return Err(crate::errors::LitError::general(
+            "a merge is already in progress and is waiting on conflicts",
+        ));
+    }
+
     let strategy = match &strategy {
         Some(s) => MergeStrategy::from_str(s)?,
         None => MergeStrategy::Recursive,

@@ -1225,6 +1225,18 @@ pub struct TransactionResponse {
     pub action: String,
     pub tx_id: Option<String>,
     pub message: String,
+    /// How many write-ahead log entries the rollback actually replayed.
+    ///
+    /// This exists because the field was missing and the message was wrong.
+    /// `tx rollback` returned "Transaction rolled back" whether it restored a
+    /// hundred paths or none, and because nothing in the tool records a WAL
+    /// entry, the honest answer is always none -- so the one command whose
+    /// purpose is to undo work reported success for undoing nothing. A caller
+    /// cannot tell those two cases apart from prose, so it is a count, and it
+    /// is zero when there was nothing to restore.
+    ///
+    /// `None` for actions where replay does not apply (`begin`, `commit`).
+    pub restored: Option<usize>,
 }
 
 impl CommandResponse for TransactionResponse {
@@ -1242,6 +1254,40 @@ impl CommandResponse for TransactionResponse {
         } else {
             format!("Transaction {}: {}", self.action, self.message)
         }
+    }
+}
+
+#[cfg(test)]
+mod transaction_response_tests {
+    use super::*;
+
+    /// A rollback that restored nothing must not read like one that worked.
+    ///
+    /// The text is the point of this test: a caller deciding whether its
+    /// working tree is back to a known state reads this line, and "Transaction
+    /// rolled back" told it yes when the answer was no.
+    #[test]
+    fn a_rollback_that_restored_nothing_says_so() {
+        let r = TransactionResponse {
+            action: "rollback".to_string(),
+            tx_id: Some("0123456789abcdef".to_string()),
+            message: "Transaction marker cleared. No changes were recorded under it, so \
+                      nothing was restored and the working tree is unchanged."
+                .to_string(),
+            restored: Some(0),
+        };
+        assert_eq!(r.restored, Some(0));
+        let line = r.human_readable();
+        assert!(
+            line.contains("nothing was restored"),
+            "the human line has to carry the same caveat as the JSON: {}",
+            line
+        );
+        assert!(
+            !line.contains("rolled back"),
+            "'rolled back' is the claim that was false: {}",
+            line
+        );
     }
 }
 

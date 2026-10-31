@@ -357,7 +357,7 @@ enum Commands {
         all: bool,
 
         /// Finalize merge after resolving all conflicts
-        #[arg(long, name = "continue")]
+        #[arg(long = "continue", alias = "finish")]
         finish: bool,
     },
 
@@ -543,8 +543,9 @@ enum Commands {
 
     /// Rebase current branch onto another base
     Rebase {
-        /// Base branch or commit
-        base: String,
+        /// Base branch or commit. Not needed with --abort or --continue,
+        /// which act on the rebase already in progress.
+        base: Option<String>,
 
         /// Interactive rebase
         #[arg(short, long)]
@@ -559,7 +560,7 @@ enum Commands {
         abort: bool,
 
         /// Continue a paused rebase
-        #[arg(long, name = "continue")]
+        #[arg(long = "continue", alias = "cont")]
         cont: bool,
     },
 
@@ -3181,6 +3182,63 @@ mod cli_tests {
                 "`lit {}` should name the crate version, got: {}",
                 flag,
                 err
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod flag_name_tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    /// `--continue` must be spelled `--continue` on the command line.
+    ///
+    /// It was declared `#[arg(long, name = "continue")]`, which sets clap's
+    /// internal argument id and leaves the flag derived from the field name --
+    /// so `rebase` took `--cont` and `resolve` took `--finish`, while the help
+    /// text, the doc comments, the suggestions and the ontology all said
+    /// `--continue`. An agent following the documentation got
+    /// "unexpected argument", which reads like the command is unsupported.
+    #[test]
+    fn continue_is_spelled_continue() {
+        for args in [
+            vec!["ironvcs", "rebase", "--continue"],
+            vec!["ironvcs", "rebase", "main", "--continue"],
+            vec!["ironvcs", "resolve", "--continue"],
+        ] {
+            Cli::command()
+                .try_get_matches_from(&args)
+                .unwrap_or_else(|e| panic!("{:?} must parse, but clap said: {}", args, e));
+        }
+    }
+
+    /// The spellings the binary accepted before still work.
+    #[test]
+    fn the_previous_spellings_remain_accepted() {
+        for args in [
+            vec!["ironvcs", "rebase", "--cont"],
+            vec!["ironvcs", "resolve", "--finish"],
+        ] {
+            Cli::command()
+                .try_get_matches_from(&args)
+                .unwrap_or_else(|e| panic!("{:?} was accepted before, and must stay: {}", args, e));
+        }
+    }
+
+    /// `--abort` and `--continue` act on the rebase in progress and read no
+    /// base, so neither may require the positional.
+    #[test]
+    fn aborting_a_rebase_needs_no_base() {
+        for flag in ["--abort", "--continue"] {
+            let m = Cli::command()
+                .try_get_matches_from(["ironvcs", "rebase", flag])
+                .unwrap_or_else(|e| panic!("`rebase {}` must parse with no base: {}", flag, e));
+            let (_, sub) = m.subcommand().expect("rebase is a subcommand");
+            assert!(
+                sub.get_one::<String>("base").is_none(),
+                "`rebase {}` should not have acquired a base from anywhere",
+                flag
             );
         }
     }

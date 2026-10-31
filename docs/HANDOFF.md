@@ -148,6 +148,107 @@ real count was five, not six. I had reasoned about the merge path from the
 message text without checking whether it was returned as an error -- the same
 mistake as taking a length from a comment, one layer up.
 
+### The tenth instance, and it is a different shape from the other nine
+
+Every instance before this one was a *measurement* that was wrong: a length
+taken from a comment, a code selected by a rotted guard, a list maintained
+beside the thing it described. This one is a *guarantee* that was wrong, which
+is worse, because a caller does not merely report it -- it acts on it.
+
+`tx rollback` returned `{"status":"ok","message":"Transaction rolled back"}`
+having restored nothing. Verified against the real binary: `tx begin`, edit a
+file, `commit`, `tx rollback` -- and the commit and the edit both survive while
+the response says they were undone.
+
+The code reads as though it works. `execute_rollback` replays the write-ahead
+log in reverse, handles `write`, `create` and `delete`, and collects per-entry
+errors. The replay is correct. It is simply never given anything to replay:
+
+```
+$ grep -rn "record_wal" src/ tests/
+src/commands/transaction.rs:159:pub fn record_wal(
+```
+
+One hit: the definition. No caller, in the tool or in its tests. The same is
+true of `undo::record_operation`. Two advertised safety features, both
+implemented at the consuming end only, both reporting success.
+
+**What makes this shape hard to catch.** A dead guard is invisible but inert --
+the error still surfaces, just generically. A dead *producer* is invisible and
+the consumer's success path looks identical to real success: zero entries
+restored cleanly is indistinguishable, from inside, from a hundred restored
+cleanly. A unit test of `execute_rollback` with a hand-built `TransactionState`
+would pass and prove nothing about whether anything fills that state. The only
+thing that catches it is driving the command end to end and then looking at the
+repository rather than at the exit code -- which is how it was found.
+
+**The rule.** For any feature with a recording half and a replaying half, the
+test that matters asserts on the recording: that an ordinary operation leaves an
+entry. Testing the replay tests the half that was never broken.
+
+**What was done, and what deliberately was not.** No write-ahead log was
+implemented. Doing it properly means deciding what a transaction covers and
+recording before-images on every write path, including ones added later, and
+guessing at that in a session that found the bug by accident is how the next
+false guarantee gets written. What was fixed is the claim: `begin` states that
+rollback cannot restore anything, `rollback` states that nothing was recorded
+and the tree is unchanged, `TransactionResponse` carries `restored:
+Option<usize>` so a caller branches on a count rather than on prose, and the
+ontology capability and the `tx rollback` command entry no longer advertise
+crash recovery or "Restores pre-transaction state".
+
+Note that one of the false sentences -- "the write-ahead log makes a rollback
+safe", in the suggestion text for an already-open transaction -- was written
+*in this session*, two sections above this one, while fixing the invisible
+messages. I read the WAL type, the state struct and the replay loop, and
+concluded the feature existed. Reading the consumer is not evidence that the
+producer runs.
+
+**The decision this leaves.** Either implement the recording or withdraw `tx`
+and `undo`. Withdrawing them is honest and loses nothing that works today. The
+state that must not persist is the current one made permanent: commands that
+exist, succeed, and do nothing.
+
+### The eleventh instance: the documentation was right and the code was wrong
+
+Every other instance in this document is the code being right and the
+description being stale. This one is the reverse, and it went unnoticed for
+longer because of it.
+
+`rebase` and `resolve` both declared their continue flag as:
+
+```rust
+#[arg(long, name = "continue")]
+cont: bool,
+```
+
+`name` sets clap's internal argument id. The flag is still derived from the
+field, so the binary accepted `rebase --cont` and `resolve --finish`. The help
+text, the doc comments, the ontology, the suggestions and the changelog all
+said `--continue`. Every human-readable description of this tool agreed with
+every other one, and none of them agreed with the binary.
+
+It was found by running the command. `resolve --continue` answered `error:
+unexpected argument '--continue' found` -- which, to an agent, reads as though
+the feature does not exist rather than as though it is spelled differently.
+The spelling that did work appeared in no document.
+
+**Why this shape is worth a name.** The attribute compiles, reads as though it
+names the flag, and produces a different flag. There is no warning, no stale
+comment to notice, and no test that disagrees -- the only artifact that knew
+the truth was the binary's own `--help`, and nobody diffs `--help` against the
+docs. Both flags now take `--continue` (with `--cont` and `--finish` aliased,
+since those are what the binary has accepted until now) and
+`flag_name_tests::continue_is_spelled_continue` parses the documented spelling
+so the next person to touch the attribute finds out immediately.
+
+**The rule, and it is the same rule as the tenth instance.** Drive the command.
+Reading the declaration tells you what the author meant; running it tells you
+what the user gets. Four of the defects found in this release -- the invisible
+messages, the `command` field full of error codes, the rollback that rolled
+nothing back, and this -- were all invisible from the source and obvious from
+one invocation.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind
@@ -193,6 +294,15 @@ as patterns rather than as fixed bugs:
   **done.** A bare name resolves against the remote-tracking refs; one match
   creates the local branch, `<remote>/<branch>` checks out detached, and a name
   two remotes claim is refused rather than guessed.
+- **`rebase` has no conflict resolution, and now refuses instead of guessing.**
+  `apply_commit_onto` was silently dropping a change when the commit and the
+  new base had both touched a path -- the commit's version won for a shared
+  modification, the base's for a shared add, and neither case was reported.
+  It now returns an error naming the path. The gap that remains is the feature:
+  a rebase that hits a real conflict cannot be completed, only aborted, and the
+  advice in the suggestion is to `merge` instead. Worth noting the shape, which
+  is the same one as the transactions entry above: a code path that reads as
+  though it handles a case, and handles it by losing data.
 - `clone` has no `--branch`, `--rev` or `--depth`.
 - No machine credential: there is no long-lived, revocable, read-scoped token,
   so an automated cloner stores a username and password and logs in per clone.

@@ -4,6 +4,25 @@
 use std::fmt;
 use std::io;
 
+/// A suggestion line that names the binary as it was actually invoked.
+///
+/// `suggestions()` returns `Vec<&'static str>`, so the text cannot be built
+/// per call -- which is why most of these lines said `lit` even when the caller
+/// had run `ironvcs`. An agent told to run a command under a name it was not
+/// given has to work out whether that is the same tool.
+///
+/// Each use gets its own `OnceLock`, filled the first time the arm fires and
+/// reused after. `Box::leak` would also typecheck and would leak a fresh
+/// allocation on every call, which matters in a server that stays up for
+/// weeks.
+macro_rules! hint {
+    ($tpl:literal) => {{
+        static HINT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        HINT.get_or_init(|| format!($tpl, crate::progname::get()))
+            .as_str()
+    }};
+}
+
 /// Machine-readable error codes for structured output
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ErrorCode {
@@ -351,10 +370,7 @@ impl LitError {
             }
             LitError::Index(_) => ErrorCode::GeneralError,
             LitError::General(msg) => {
-                if msg.contains("not yet implemented") || msg.contains("not yet fully implemented")
-                {
-                    ErrorCode::NotImplemented
-                } else if msg.contains("not found") {
+                if msg.contains("not found") {
                     ErrorCode::RefNotFound
                 } else {
                     ErrorCode::GeneralError
@@ -391,16 +407,7 @@ impl LitError {
                 vec![
                     "This directory, and no parent of it, holds a .ironvcs or .lit metadata directory",
                     {
-                        static INIT_HERE: std::sync::OnceLock<String> =
-                            std::sync::OnceLock::new();
-                        INIT_HERE
-                            .get_or_init(|| {
-                                format!(
-                                    "Run `{} init` to create a repository here",
-                                    crate::progname::get()
-                                )
-                            })
-                            .as_str()
+                        hint!("Run `{} init` to create a repository here")
                     },
                     "Or change to a directory inside an existing repository -- the search walks upwards from the working directory",
                     "A repository created by IronVCS 2.x or Lit uses .lit and is still read, so an old repository is not the cause",
@@ -457,8 +464,42 @@ impl LitError {
             {
                 vec![
                     "A transaction is already open, and transactions do not nest",
-                    "Finish it with `tx commit`, or discard its changes with `tx rollback`",
-                    "An interrupted process leaves the transaction open; the write-ahead log makes a rollback safe",
+                    "Clear the marker with `tx commit` or `tx rollback`; both only remove it",
+                    "Neither one undoes work: no command records an undo log, so `tx rollback` \
+                     restores nothing and reports `restored: 0`",
+                ]
+            }
+            LitError::General(msg) | LitError::Repository(msg)
+                if msg.contains("rebase conflict on") =>
+            {
+                vec![
+                    "A path was changed both by the commit being replayed and on the new base, \
+                     so replaying it would silently drop one of the two changes",
+                    "`rebase <base> --abort` returns the branch to where it started; nothing \
+                     has been committed, so the branch is still intact",
+                    "There is no conflict resolution in `rebase` yet: `merge` the branches \
+                     instead, resolve with `resolve <file> --strategy=...`, and finish with \
+                     `resolve --continue`",
+                ]
+            }
+            // `undo` against an empty operation log. The log is only ever
+            // empty: nothing calls `undo::record_operation`, so every repository
+            // reports no operations however much work has been done in it. Left
+            // without an arm this arrived as "Operation failed", which reads
+            // like a bug in `undo` rather than a feature that records nothing.
+            LitError::General(msg)
+                if msg.contains("No operations to undo")
+                    || msg.contains("not found or already undone")
+                    || msg.contains("not found or not undone") =>
+            {
+                vec![
+                    "The operation log is empty, and currently always is: no command records \
+                     an entry in it, so `undo list` returns none and `undo revert` has nothing \
+                     to act on",
+                    "To move a branch back by hand, read `log` for the earlier commit and use \
+                     `reset --hard <hash>`",
+                    "`revert <hash>` is the safe alternative: it adds an inverse commit instead \
+                     of rewriting history, and it works today",
                 ]
             }
             // `checkout` with a name that resolves to nothing, and `checkout`
@@ -569,24 +610,347 @@ impl LitError {
                     "Check encryption settings in .ironvcs/encryption.toml (.lit/ in a repository that has not been migrated)",
                 ]
             }
-            LitError::Repository(msg)
-                if msg.contains("not found") || msg.contains("No .lit directory") =>
+            // ---------------------------------------------------------------
+            // Names the caller got wrong. These are the most recoverable
+            // errors in the tool -- the caller typed something, and the fix is
+            // to type a different thing -- and every one of them arrived as a
+            // bare sanitized phrase. Each suggestion names the command that
+            // lists the available names, so one call gets the caller unstuck.
+            //
+            // The guards are anchored rather than `contains`, because a
+            // substring like "not found" matches half the errors in the
+            // codebase and would answer an object-store failure with advice
+            // about remotes.
+            // ---------------------------------------------------------------
+            LitError::General(msg) | LitError::Repository(msg)
+                if msg.starts_with("Remote '") && msg.ends_with("' not found") =>
             {
                 vec![
-                    "Run 'lit init' to create a repository",
+                    "No remote by that name is configured in this repository",
+                    "`remote list` shows every configured remote and its URL",
+                    "Add it with `remote add <name> <url>` if it should exist",
+                ]
+            }
+            LitError::General(msg) | LitError::Repository(msg)
+                if msg.starts_with("Remote '") && msg.ends_with("' already exists") =>
+            {
+                vec![
+                    "A remote by that name is already configured, so it was not added again",
+                    "`remote list` shows its current URL",
+                    "To point it elsewhere, `remote remove <name>` then `remote add <name> <url>`",
+                ]
+            }
+            LitError::General(msg) | LitError::Repository(msg)
+                if msg.starts_with("Reference '") && msg.ends_with("' not found") =>
+            {
+                vec![
+                    "No branch, tag or remote-tracking ref by that name exists here",
+                    "`branch` lists local branches, `branch --all` includes remote ones, \
+                     `tag --list` lists tags",
+                    "`log` prints full commit hashes, which may be given in place of a ref name",
+                ]
+            }
+            // Exact, because "Remote HEAD not found" is a different condition
+            // with a different fix and a suffix guard would capture it.
+            LitError::General(msg) | LitError::Repository(msg) if msg == "HEAD not found" => {
+                vec![
+                    "This repository's HEAD is missing, so it has no current branch or commit",
+                    "`verify` checks the repository's integrity",
+                    "Do not run `init` over it -- HEAD is data, not configuration; restore from \
+                     a backup",
+                ]
+            }
+            LitError::General(msg) | LitError::Repository(msg)
+                if msg == "Remote HEAD not found" =>
+            {
+                vec![
+                    "The remote at this URL has no HEAD, so it is not an IronVCS repository, \
+                     or the URL points somewhere else",
+                    "`remote list` shows the URL recorded for each remote",
+                    "Check that the URL names the repository itself and not a parent directory",
+                ]
+            }
+            LitError::General(msg) | LitError::Repository(msg)
+                if msg.starts_with("Branch '") && msg.ends_with("' not found locally") =>
+            {
+                vec![
+                    "There is no local branch by that name, so there is no tip to push",
+                    "`branch` lists local branches",
+                    "Create it with `branch <name>` or `checkout -b <name>`, then push again",
+                ]
+            }
+            LitError::General(msg) | LitError::Repository(msg)
+                if msg.starts_with("tag '") && msg.ends_with("' already exists") =>
+            {
+                vec![
+                    "A tag by that name exists, and creating a tag does not move an existing one",
+                    "`tag --list` shows the tags and the commit each one names",
+                    "Choose another name",
+                ]
+            }
+            LitError::General(msg) | LitError::Repository(msg)
+                if msg.starts_with("Repository already exists at ") =>
+            {
+                vec![
+                    "A repository is already at this path, so nothing was created or changed",
+                    "`status` reports that repository's branch and state",
+                    "To start a new one, run `init` in a different, empty directory",
+                ]
+            }
+            LitError::General(msg) | LitError::Repository(msg)
+                if msg.starts_with("sandbox '") && msg.contains("' already exists at ") =>
+            {
+                vec![
+                    "A sandbox with that name exists, and it was not replaced",
+                    "`sandbox list` shows the sandboxes this repository holds",
+                    "Pass a different name to `sandbox init <name>`",
+                ]
+            }
+            LitError::General(msg) | LitError::Repository(msg)
+                if msg.starts_with("sandbox '") && msg.contains("' not found (expected at ") =>
+            {
+                vec![
+                    "No sandbox by that name exists in this repository",
+                    "`sandbox list` shows the ones that do",
+                    "`sandbox init <name>` creates one from the current repository",
+                ]
+            }
+            LitError::General(msg) if msg.starts_with("no command specified") => {
+                vec![
+                    "`sandbox run` needs the command to run, and none was given after the name",
+                    "Use `sandbox run <name> -- <command> [args...]`",
+                    "`sandbox list` shows the sandboxes you can run it in",
+                ]
+            }
+
+            // ---------------------------------------------------------------
+            // Multi-step operations caught mid-flight. These matter more than
+            // the naming errors above, because the caller is not merely wrong
+            // about a name -- it is stuck in a state it did not choose, and
+            // "Operation failed" gives it nothing to act on. What each of
+            // these says about how to get unstuck was read out of the code,
+            // not assumed from how git behaves.
+            // ---------------------------------------------------------------
+            LitError::General(msg) if msg.contains("No rebase in progress") => {
+                vec![
+                    "No rebase is running, so `--continue` and `--abort` have nothing to act on",
+                    "Start one with `rebase <base> -i`, then edit the todo under the rebase \
+                     state directory before continuing",
+                    "A rebase that finished or aborted removes its state directory, so the \
+                     absence of one is the normal case",
+                ]
+            }
+            LitError::General(msg)
+                if msg.contains("Failed to read rebase todo")
+                    || msg.contains("Failed to parse rebase todo")
+                    || msg.contains("Failed to read rebase state") =>
+            {
+                vec![
+                    "The rebase state directory is missing a file or holds invalid JSON, so \
+                     `--continue` cannot replay anything",
+                    "The branch ref only moves at the very end of `--continue`, so it still \
+                     points where it did before the rebase started -- nothing is lost yet",
+                    "Repair the file and retry, or delete the rebase state directory to abandon \
+                     the rebase",
+                ]
+            }
+            LitError::General(msg) if msg.contains("Unknown rebase action") => {
+                vec![
+                    "An action in the rebase todo is not one `--continue` replays: only pick \
+                     (p), reword (r) and drop (d) are supported -- there is no `edit`",
+                    "Change that entry and run `rebase <base> --continue`",
+                    "This fails before the branch ref is written, so retrying is safe",
+                ]
+            }
+            LitError::General(msg)
+                if msg.contains("a merge is already in progress and is waiting on conflicts") =>
+            {
+                vec![
+                    "The conflicts from the earlier merge are still unresolved, and starting \
+                     another merge would discard them",
+                    "Finish it: settle each file with `resolve <file> --strategy=ours` or \
+                     `--strategy=theirs`, then `resolve --continue`",
+                    "There is no `merge --abort`. To abandon the merge, delete the merge state \
+                     directory under the repository metadata directory; the branch has not \
+                     moved, so nothing is committed",
+                ]
+            }
+            LitError::General(msg) if msg.contains("No merge in progress") => {
+                vec![
+                    "No merge is waiting on conflicts, so `resolve` has nothing to settle",
+                    "Start one with `merge <branch>`; a merge that conflicts leaves its state \
+                     behind until `resolve --continue` commits it",
+                ]
+            }
+            LitError::General(msg) if msg.contains("--strategy is required for resolve") => {
+                vec![
+                    "`--strategy=ours` keeps this branch's version of a conflicted file; \
+                     `--strategy=theirs` takes the merged branch's",
+                    "Settle one file with `resolve <file> --strategy=ours`, or all of them with \
+                     `resolve --all --strategy=ours`",
+                ]
+            }
+            LitError::General(msg)
+                if msg.contains("Cannot use 'recursive' strategy for resolve") =>
+            {
+                vec![
+                    "`recursive` is the strategy that produced the conflict, so it cannot \
+                     settle one after the fact",
+                    "Use `--strategy=ours` or `--strategy=theirs` per file",
+                    "Nothing was written, so the conflict is still listed and can be settled \
+                     with either",
+                ]
+            }
+            LitError::General(msg)
+                if msg.contains("Failed to read conflict state")
+                    || msg.contains("Failed to parse conflict state")
+                    || msg.contains("Failed to read conflicts")
+                    || msg.contains("Failed to read MERGE_HEAD") =>
+            {
+                vec![
+                    "The merge state (the conflict list, or MERGE_HEAD) is missing or unreadable",
+                    "Both `resolve <file> --strategy=...` and `resolve --continue` read it, so \
+                     neither can finish the merge while it is unreadable",
+                    "Running `merge <branch>` again rewrites both if the merge still conflicts; \
+                     no command repairs them in place",
+                ]
+            }
+            LitError::General(msg) if msg.contains("unresolved conflict(s) remain") => {
+                vec![
+                    "`resolve --continue` commits the merge only once every conflict is settled",
+                    "Settle each remaining file with `resolve <file> --strategy=ours` or \
+                     `--strategy=theirs`, or all of them with `resolve --all --strategy=ours`",
+                    "Editing a conflicted file by hand does not count: only a `--strategy` run \
+                     removes its entry from the conflict list",
+                ]
+            }
+            LitError::General(msg)
+                if msg.contains("No conflict found for file")
+                    || msg.contains("No conflicts to resolve") =>
+            {
+                vec![
+                    "Only a path in the merge's conflict list can be settled, and a side that \
+                     deleted the file has no version to take",
+                    "If the path is listed, try the other side: `--strategy=theirs` or `ours`",
+                    "If nothing is listed, `resolve --continue` commits the merge",
+                ]
+            }
+            LitError::General(msg) if msg.contains("rebase needs a base") => {
+                vec![
+                    "`rebase` takes the branch or commit to rebase onto: `rebase <base>`",
+                    "`--abort` and `--continue` are the two forms that need no base",
+                ]
+            }
+
+            // ---------------------------------------------------------------
+            // Account-store refusals from `server user ...`. These are
+            // `Config`, which `Display` reduces to "Configuration error" --
+            // the least informative phrase in the tool, for the one area
+            // where a mistake locks an operator out of their own server.
+            // `Config` had no arm at all, so every one of these said nothing.
+            //
+            // The CLI edits the store file directly and needs no admin
+            // session, so none of this suggests logging in.
+            // ---------------------------------------------------------------
+            LitError::Config(msg) if msg.starts_with("Unknown role '") => {
+                vec![
+                    "Roles are reader, contributor, maintainer and admin",
+                    "The name is matched case-insensitively",
+                ]
+            }
+            LitError::Config(msg)
+                if msg == "Username must not be empty"
+                    || msg
+                        == "Username may contain only letters, digits, and the characters -_.@" =>
+            {
+                vec![
+                    "A username may use only letters, digits and the characters -_.@",
+                    "Pass the username as the first argument to `server user add`",
+                ]
+            }
+            LitError::Config(msg)
+                if msg.starts_with("Account '") && msg.ends_with("' already exists") =>
+            {
+                vec![
+                    hint!(
+                        "An account with that name is already in the store; `{} server user \
+                           list` shows them"
+                    ),
+                    hint!(
+                        "To change its password instead, run `{} server user password \
+                           <username>`"
+                    ),
+                ]
+            }
+            // The limits are MIN_PASSWORD_LEN and MAX_PASSWORD_LEN in
+            // src/server/auth.rs, and are repeated here as literals because
+            // this function cannot format. `password_policy_limits_are_quoted
+            // _correctly` fails if they drift.
+            LitError::Config(msg)
+                if msg.starts_with("Password must be at least ")
+                    || msg.starts_with("Password must be at most ") =>
+            {
+                vec![
+                    "A password must be between 15 and 256 characters",
+                    "A passphrase of several words is the easiest way to clear the lower bound",
+                    "Supply it by file or stdin rather than as an argument, so it stays out of \
+                     shell history and the process list",
+                ]
+            }
+            LitError::Config(msg)
+                if msg == "Password must not contain the username"
+                    || msg == "Password must not be a short repeated sequence" =>
+            {
+                vec![
+                    "The password must not contain the username, ignoring case, and must not \
+                     be a short sequence repeated to reach the length",
+                    "Both checks look for a password that is long enough to pass and trivial \
+                     to guess",
+                ]
+            }
+            LitError::Config(msg) if msg.starts_with("No such account '") => {
+                vec![
+                    hint!("`{} server user list` shows the accounts in this store"),
+                    "Usernames are matched case-insensitively, so the difference is not case",
+                    "If the account is in another store, pass the path to it explicitly",
+                ]
+            }
+            LitError::Config(msg) if msg.starts_with("Refusing to ") => {
+                vec![
+                    "The last enabled admin account cannot be demoted, disabled or removed, \
+                     because doing so would leave the server with no way to administer it",
+                    hint!(
+                        "Add another admin first with `{} server user add <name> --role \
+                           admin`, then repeat the command"
+                    ),
+                    "An account that is already disabled does not count, and may be removed \
+                     freely",
+                ]
+            }
+            LitError::Config(msg) if msg.starts_with("Account store is not valid JSON") => {
+                vec![
+                    "The account store file is not valid JSON, and it is not repaired \
+                     automatically -- a half-parsed authorization file is worse than none",
+                    "Restore it from a backup, or point the server at a different store",
+                ]
+            }
+
+            LitError::Repository(msg) if msg.contains("not found") => {
+                vec![
+                    hint!("Run `{} init` to create a repository"),
                     "Check that you are in the correct directory",
                 ]
             }
             LitError::Object(_) => {
                 vec![
                     "Verify the object hash is correct",
-                    "Run 'lit verify' to check repository integrity",
+                    hint!("Run `{} verify` to check repository integrity"),
                 ]
             }
             LitError::Network(_) => {
                 vec![
-                    "Check remote URL configuration with 'lit remote list'",
-                    "Verify network/airgap settings with 'lit config show'",
+                    hint!("Check the remote URL with `{} remote list`"),
+                    hint!("Check network and airgap settings with `{} config show`"),
                 ]
             }
             // A refused agent handshake is not a wrong passphrase, and saying
@@ -596,7 +960,7 @@ impl LitError {
             // clearing its endpoint file.
             LitError::Encryption(msg) if msg.contains("could not prove it is the agent") => {
                 vec![
-                    "Stop the stale agent with 'lit agent stop', then start a new one",
+                    hint!("Stop the stale agent with `{} agent stop`, then start a new one"),
                     "Nothing was sent to the process on that port",
                 ]
             }
@@ -605,9 +969,6 @@ impl LitError {
                     "Verify passphrase is correct",
                     "Check encryption configuration",
                 ]
-            }
-            LitError::General(msg) if msg.contains("not yet implemented") => {
-                vec!["This feature is planned for a future release"]
             }
             _ => vec![],
         }
@@ -754,10 +1115,6 @@ mod error_code_tests {
             "CRYPTO_ERROR"
         );
         assert_eq!(
-            LitError::General("this is not yet implemented".into()).error_code(),
-            "NOT_IMPLEMENTED"
-        );
-        assert_eq!(
             LitError::General("whatever".into()).error_code(),
             "GENERAL_ERROR"
         );
@@ -805,5 +1162,149 @@ mod tests {
         let io_err = io::Error::new(io::ErrorKind::NotFound, "file not found");
         let lit_err: LitError = io_err.into();
         assert_eq!(lit_err.to_string(), "I/O operation failed");
+    }
+}
+
+#[cfg(test)]
+mod password_limit_tests {
+    /// The suggestion for a rejected password quotes 15 and 256 as literals,
+    /// because `suggestions()` cannot format. A literal copied out of another
+    /// module is the shape that has already rotted twice in this file, so it
+    /// is pinned rather than trusted.
+    #[test]
+    fn password_policy_limits_are_quoted_correctly() {
+        let err = crate::server::auth::UserStore::check_password_policy("alice", "short")
+            .expect_err("five characters must be rejected");
+        let suggestions = crate::errors::LitError::Config(err).suggestions();
+        assert!(
+            suggestions
+                .iter()
+                .any(|s| s.contains("between 15 and 256 characters")),
+            "the password arm did not fire, so the guard no longer matches the policy's \
+             wording: {:?}",
+            suggestions
+        );
+        assert_eq!(
+            crate::server::auth::MIN_PASSWORD_LEN,
+            15,
+            "the suggestion text says 15; update both together"
+        );
+        assert_eq!(
+            crate::server::auth::MAX_PASSWORD_LEN,
+            256,
+            "the suggestion text says 256; update both together"
+        );
+    }
+}
+
+#[cfg(test)]
+mod suggestion_guard_tests {
+    use std::collections::BTreeSet;
+
+    /// Every `msg.contains("...")` guard in `suggestions()` must match text the
+    /// source actually produces.
+    ///
+    /// A guard whose literal appears nowhere is an arm that can never fire, so
+    /// the message it was written for reaches the caller as a bare phrase with
+    /// no suggestions -- which is the defect `suggestions()` exists to prevent,
+    /// reintroduced silently. It has happened three times here: two guards
+    /// still matched pre-rename wording, and I added a third for a conflicted
+    /// merge without noticing that a conflicted merge is a successful response
+    /// and never passes through this function at all.
+    ///
+    /// Scanning the source is crude, but the alternative is noticing by hand,
+    /// and by hand has a track record.
+    #[test]
+    fn no_suggestion_guard_is_dead() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let this = src.join("errors.rs");
+
+        let guards = guard_literals(&std::fs::read_to_string(&this).unwrap());
+        assert!(
+            guards.len() > 5,
+            "the extractor found almost no guards, so it is broken rather than the guards being fine: {:?}",
+            guards
+        );
+
+        // Every .rs file except this one: the guards themselves live here, so
+        // including it would let each guard satisfy itself.
+        let mut corpus = String::new();
+        collect(&src, &this, &mut corpus);
+
+        // Guards whose text never appears as a literal because the message is
+        // assembled at runtime. Each needs a reason, and the reason has to be
+        // checkable, or this list becomes the place dead guards hide.
+        //
+        // - "HTTP 401"/"HTTP 403": built by `format!("HTTP {}: {}", code, ..)`
+        //   in src/network/https.rs, so the status is never written out.
+        let assembled_at_runtime = ["HTTP 401", "HTTP 403"];
+        assert!(
+            corpus.contains("format!(\"HTTP {}: {}\""),
+            "the allowlist claims HTTP statuses are assembled by this format string, \
+             and it is no longer there -- recheck whether those guards still fire"
+        );
+
+        let dead: Vec<&String> = guards
+            .iter()
+            .filter(|g| !corpus.contains(g.as_str()))
+            .filter(|g| !assembled_at_runtime.contains(&g.as_str()))
+            .collect();
+        assert!(
+            dead.is_empty(),
+            "these message guards match no text in src/, so the branches they select can \
+             never be taken -- an error that should carry suggestions or a specific code \
+             reaches callers with neither: {:?}",
+            dead
+        );
+    }
+
+    /// Pull the literals out of every `msg.<op>("...")` guard.
+    ///
+    /// `contains` is not the only shape: a guard anchored with `starts_with`
+    /// and `ends_with` is preferable where a bare substring would swallow
+    /// unrelated errors, and those literals rot exactly the same way. Checking
+    /// only `contains` would have left the anchored guards unchecked, which is
+    /// the gap this test exists to close.
+    fn guard_literals(text: &str) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for op in [
+            "msg.contains(\"",
+            "msg.starts_with(\"",
+            "msg.ends_with(\"",
+            "msg == \"",
+        ] {
+            let mut rest = text;
+            while let Some(i) = rest.find(op) {
+                rest = &rest[i + op.len()..];
+                if let Some(end) = rest.find('"') {
+                    let lit = &rest[..end];
+                    // Guards built from constants rather than literals (the
+                    // layout directory names) need no check.
+                    if !lit.is_empty() {
+                        out.insert(lit.to_string());
+                    }
+                    rest = &rest[end..];
+                }
+            }
+        }
+        out
+    }
+
+    fn collect(dir: &std::path::Path, skip: &std::path::Path, out: &mut String) {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(e) => e,
+            Err(_) => return,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect(&path, skip, out);
+            } else if path.extension().is_some_and(|e| e == "rs") && path != skip {
+                if let Ok(text) = std::fs::read_to_string(&path) {
+                    out.push_str(&text);
+                    out.push('\n');
+                }
+            }
+        }
     }
 }

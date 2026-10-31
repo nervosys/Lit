@@ -194,8 +194,9 @@ pub fn execute_run_at(
     }
 
     if cmd.is_empty() {
-        return Err(LitError::general(String::from(
-            "no command specified - use: lit sandbox run <name> -- <command> [args...]",
+        return Err(LitError::general(format!(
+            "no command specified - use: {} sandbox run <name> -- <command> [args...]",
+            crate::progname::get()
         )));
     }
 

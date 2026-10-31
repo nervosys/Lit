@@ -41,7 +41,7 @@ fn test_rebase_non_interactive() {
 
     // Rebase feature onto main (non-interactive)
     let result = ironvcs::commands::rebase::execute(
-        "main".to_string(),
+        Some("main".to_string()),
         false, // not interactive
         None,  // no --onto
         false, // not abort
@@ -58,10 +58,8 @@ fn test_rebase_abort_no_session() {
     add_and_commit(&temp, "f.txt", "x", "first");
 
     let result = ironvcs::commands::rebase::execute(
-        "main".to_string(),
-        false,
-        None,
-        true, // abort
+        None, // no base: --abort must not need one
+        false, None, true, // abort
         false,
     );
     assert!(result.is_err(), "Abort without active rebase should fail");
@@ -75,14 +73,31 @@ fn test_rebase_continue_no_session() {
     add_and_commit(&temp, "f.txt", "x", "first");
 
     let result = ironvcs::commands::rebase::execute(
-        "main".to_string(),
-        false,
-        None,
-        false,
-        true, // continue
+        None, // no base: --continue must not need one
+        false, None, false, true, // continue
     );
     assert!(
         result.is_err(),
         "Continue without active rebase should fail"
+    );
+}
+
+/// A rebase that is not `--abort` or `--continue` still needs a base, and must
+/// say so. Making `base` optional to let `--abort` work without one risks the
+/// opposite defect: a missing base silently defaulting to something.
+#[test]
+fn a_rebase_without_a_base_is_refused_with_a_reason() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    add_and_commit(&temp, "f.txt", "x", "first");
+
+    let err = ironvcs::commands::rebase::execute(None, false, None, false, false)
+        .expect_err("a plain rebase with no base must be refused");
+    let suggestions = err.suggestions();
+    assert!(
+        suggestions.iter().any(|s| s.contains("rebase <base>")),
+        "the refusal has to name the form that works, or the caller learns nothing: {:?}",
+        suggestions
     );
 }

@@ -49,7 +49,7 @@ Capabilities are top-level functional axes. Each maps to one or more command cat
 | `fips-approved-algorithms` | FIPS-Approved Algorithms  | SHA3-512, AES-256-GCM, HMAC-SHA-256, PBKDF2-HMAC-SHA512, HMAC_DRBG, with secure zeroization. **Not** a CMVP-validated module, and object IDs also use BLAKE3, which is not approved. |
 | `structured-io`          | Structured I/O              | All commands produce structured JSON output by default, with human-readable alternative |
 | `batch-mode`             | Batch Operations            | Execute multiple operations from JSONL stdin with atomic and dry-run modes              |
-| `transactions`           | Transaction Support         | Begin/commit/rollback with write-ahead log for crash recovery                           |
+| `transactions`           | Transaction Markers         | Begin/commit/rollback markers that serialize writers. Rollback undoes nothing (see below) |
 
 > The capability formerly listed as `fips-compliance` is now
 > `fips-approved-algorithms`. The id was itself a claim, and the wrong one:
@@ -363,9 +363,9 @@ sequencing relationships (preceded_by / follows).
 
 | Command       | Description                                     | Safe | Idempotent |
 | ------------- | ----------------------------------------------- | ---- | ---------- |
-| `tx begin`    | Start transaction with write-ahead log          | ❌    | ❌          |
+| `tx begin`    | Create the transaction marker                   | ❌    | ❌          |
 | `tx commit`   | Finalize transaction                            | ❌    | ❌          |
-| `tx rollback` | Undo transaction, restore pre-transaction state | ❌    | ❌          |
+| `tx rollback` | Clear the marker. Restores nothing — see below   | ❌    | ❌          |
 
 ---
 
@@ -845,4 +845,4 @@ init ──→ add ──→ commit ──→ push
 | **Pack file**      | Compressed collection of objects created by `ironvcs gc` for storage efficiency                                                           |
 | **PQ**             | Post-quantum — cryptographic algorithm resistant to quantum computer attacks                                                          |
 | **Swarm**          | Multi-agent coordination system with registration, branch namespacing, and file leases                                                |
-| **WAL**            | Write-ahead log used by transactions for crash recovery and rollback                                                                  |
+| **WAL**            | Write-ahead log. The type and the replay exist; no command records an entry, so the log is always empty and a rollback restores nothing |

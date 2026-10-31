@@ -478,7 +478,11 @@ impl UserStore {
             .users
             .get(&key)
             .ok_or_else(|| format!("No such account '{}'", username))?;
-        if current.role == Role::Admin && role != Role::Admin && self.enabled_admin_count() <= 1 {
+        if current.role == Role::Admin
+            && !current.disabled
+            && role != Role::Admin
+            && self.enabled_admin_count() <= 1
+        {
             return Err("Refusing to demote the only enabled admin account".to_string());
         }
         if let Some(user) = self.users.get_mut(&key) {
@@ -495,7 +499,11 @@ impl UserStore {
             .users
             .get(&key)
             .ok_or_else(|| format!("No such account '{}'", username))?;
-        if disabled && current.role == Role::Admin && self.enabled_admin_count() <= 1 {
+        if disabled
+            && current.role == Role::Admin
+            && !current.disabled
+            && self.enabled_admin_count() <= 1
+        {
             return Err("Refusing to disable the only enabled admin account".to_string());
         }
         if let Some(user) = self.users.get_mut(&key) {
@@ -512,7 +520,7 @@ impl UserStore {
             .users
             .get(&key)
             .ok_or_else(|| format!("No such account '{}'", username))?;
-        if current.role == Role::Admin && self.enabled_admin_count() <= 1 {
+        if current.role == Role::Admin && !current.disabled && self.enabled_admin_count() <= 1 {
             return Err("Refusing to remove the only enabled admin account".to_string());
         }
         self.users.remove(&key);
@@ -936,6 +944,39 @@ mod tests {
         s.add_user("root2", "correct horse battery staple", Role::Admin)
             .unwrap();
         assert!(s.remove_user("root").is_ok());
+    }
+
+    /// The guard protects the last *enabled* admin, not every admin.
+    ///
+    /// It used to test only the target's role and the enabled count, so with
+    /// one working admin and one disabled one, nothing could be done to the
+    /// disabled account: removing it was refused as removing "the only enabled
+    /// admin account", which named a state that was not true and blocked the
+    /// operator from tidying up a account they had already turned off. The
+    /// refusal has to be about the account being acted on.
+    #[test]
+    fn a_disabled_admin_is_not_the_last_admin() {
+        let dir = TempDir::new().unwrap();
+        let mut s = store(&dir, LockoutPolicy::default());
+        s.add_user("root", "correct horse battery staple", Role::Admin)
+            .unwrap();
+        s.add_user("spare", "correct horse battery staple", Role::Admin)
+            .unwrap();
+        s.set_disabled("spare", true).unwrap();
+
+        // One enabled admin now (`root`), so the count-based guard fires for
+        // anything that looks like an admin -- but `spare` is already disabled
+        // and acting on it strands no one.
+        assert!(
+            s.set_role("spare", Role::Reader).is_ok(),
+            "demoting an already-disabled admin cannot leave the server without one"
+        );
+        assert!(s.remove_user("spare").is_ok());
+
+        // And `root` is still protected, which is the point of the guard.
+        assert!(s.remove_user("root").is_err());
+        assert!(s.set_role("root", Role::Reader).is_err());
+        assert!(s.set_disabled("root", true).is_err());
     }
 
     #[test]

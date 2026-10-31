@@ -11,7 +11,14 @@ use std::str::FromStr;
 ///   - `lit resolve <file> --strategy=ours` — take our version
 ///   - `lit resolve <file> --strategy=theirs` — take their version
 ///   - `lit resolve --all --strategy=ours` — resolve all with strategy
-///   - `lit resolve --continue` — finalize merge after manual resolution
+///   - `lit resolve --continue` — finalize the merge once no conflict remains
+///
+/// `--continue` is not "after you edited the files". Editing a working-tree
+/// file does not resolve its conflict: the conflict set lives in
+/// `<metadata dir>/merge/conflicts.json`, only a `--strategy` run removes an
+/// entry from it, and `--continue` refuses while the file exists. Hand-editing
+/// and then running `--continue` is refused, which is correct and used to be
+/// unexplained.
 pub fn execute(
     file: Option<String>,
     strategy: Option<String>,
