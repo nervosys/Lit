@@ -1286,116 +1286,27 @@ fn build_errors() -> ErrorOntology {
                 "error.suggestions".to_string(),
             ],
         },
-        categories: vec![
-            errc(
-                "REPO_NOT_FOUND",
-                "Not a Lit repository",
-                true,
-                "Run 'lit init' to create one",
-            ),
-            errc(
-                "REPO_CORRUPT",
-                "Repository data is corrupt or inconsistent",
-                false,
-                "Run 'lit verify' to diagnose — may require re-clone",
-            ),
-            errc(
-                "NO_COMMITS",
-                "No commits in repository",
-                true,
-                "Create files and run 'lit snapshot -m \"initial\"'",
-            ),
-            errc(
-                "MERGE_CONFLICT",
-                "Merge conflict detected",
-                true,
-                "Use 'lit resolve' or 'lit resolve --all --strategy ours'",
-            ),
-            errc(
-                "NOTHING_STAGED",
-                "No files staged for commit",
-                true,
-                "Run 'lit add <files>' or use 'lit snapshot' instead",
-            ),
-            errc(
-                "REF_NOT_FOUND",
-                "Branch, tag, or ref does not exist",
-                true,
-                "Run 'lit branch --all' or 'lit tag --list' to list available refs",
-            ),
-            errc(
-                "REF_CONFLICT",
-                "Reference already exists or conflicts with another",
-                true,
-                "Use a different name or delete the existing ref first",
-            ),
-            errc(
-                "OBJECT_NOT_FOUND",
-                "Object hash not found in store",
-                false,
-                "The object may be corrupt or missing — run 'lit verify'",
-            ),
-            errc(
-                "INDEX_LOCKED",
-                "Index is locked by another operation",
-                true,
-                "Wait for the other operation to complete or remove index.lock in the repository's metadata directory",
-            ),
-            errc(
-                "TX_IN_PROGRESS",
-                "Another transaction is active",
-                true,
-                "Run 'lit tx rollback' to abort the existing transaction",
-            ),
-            errc(
-                "LEASE_HELD",
-                "File lease held by another agent",
-                true,
-                "Wait for lease expiration or coordinate with the holding agent",
-            ),
-            errc(
-                "TRANSPORT_DENIED",
-                "Network transport blocked or unavailable",
-                true,
-                "Disable --airgapped flag, use local file:// URLs, or check remote configuration",
-            ),
-            errc(
-                "AUTH_FAILED",
-                "Authentication failed for remote operation",
-                true,
-                "Check Bearer token (--token or IRONVCS_API_TOKEN env) or verify credentials",
-            ),
-            errc(
-                "CRYPTO_ERROR",
-                "Encryption or decryption operation failed",
-                true,
-                "Verify passphrase is correct (--passphrase or IRONVCS_PASSPHRASE env)",
-            ),
-            errc(
-                "INVALID_INPUT",
-                "Invalid argument or parameter value",
-                true,
-                "Check command help with 'lit <command> --help'",
-            ),
-            errc(
-                "IO_ERROR",
-                "File system read/write error",
-                false,
-                "Check file permissions and disk space",
-            ),
-            errc(
-                "CONFIG_ERROR",
-                "Configuration file is missing or malformed",
-                true,
-                "Run 'lit config show' to inspect or 'lit init' to recreate defaults",
-            ),
-            errc(
-                "NOT_IMPLEMENTED",
-                "Feature is not yet implemented",
-                false,
-                "This feature is planned for a future release",
-            ),
-        ],
+        // Derived from `ErrorCode::PRODUCED` rather than written out here.
+        //
+        // The hand-written list this replaces advertised eighteen codes. Four
+        // of them -- NO_COMMITS, NOTHING_STAGED, TX_IN_PROGRESS, LEASE_HELD --
+        // were not even variants of `ErrorCode`, so no condition could ever
+        // produce them, and five more were variants that nothing reaches. An
+        // agent reading this taxonomy to write error handling would have
+        // written most of it for codes that never arrive, and nothing would
+        // have told it so. Deriving the list means the taxonomy cannot claim a
+        // code the code cannot emit.
+        categories: crate::errors::ErrorCode::PRODUCED
+            .iter()
+            .map(|c| ErrorCategory {
+                code: c.as_str().to_string(),
+                description: c.description().replace("{cmd}", crate::progname::get()),
+                recoverable: c.recoverable(),
+                suggested_action: c
+                    .suggested_action()
+                    .replace("{cmd}", crate::progname::get()),
+            })
+            .collect(),
     }
 }
 
@@ -1487,15 +1398,6 @@ fn flag(f: &str, desc: &str) -> FlagDef {
     FlagDef {
         flag: f.to_string(),
         description: desc.to_string(),
-    }
-}
-
-fn errc(code: &str, desc: &str, recoverable: bool, action: &str) -> ErrorCategory {
-    ErrorCategory {
-        code: code.to_string(),
-        description: desc.to_string(),
-        recoverable,
-        suggested_action: action.to_string(),
     }
 }
 
@@ -1657,4 +1559,49 @@ pub fn generate_command_schema(command_id: &str) -> Option<serde_json::Value> {
             "safe": cmd.safe,
         })
     })
+}
+
+#[cfg(test)]
+mod error_taxonomy_tests {
+    use crate::errors::ErrorCode;
+
+    /// The advertised taxonomy must hold exactly the codes a caller can
+    /// receive -- no more, so nobody writes a handler for a code that never
+    /// arrives, and no fewer, so nobody is surprised by one.
+    ///
+    /// The list this replaced advertised eighteen codes, four of which were not
+    /// variants of `ErrorCode` at all.
+    #[test]
+    fn ontology_categories_match_the_produced_codes() {
+        let advertised: Vec<String> = super::build_errors()
+            .categories
+            .into_iter()
+            .map(|c| c.code)
+            .collect();
+        let produced: Vec<String> = ErrorCode::PRODUCED
+            .iter()
+            .map(|c| c.as_str().to_string())
+            .collect();
+        assert_eq!(advertised, produced);
+    }
+
+    /// Every advertised code says what to do, and the placeholder is resolved
+    /// rather than published.
+    #[test]
+    fn every_advertised_code_is_actionable() {
+        for c in super::build_errors().categories {
+            assert!(!c.suggested_action.is_empty(), "{} has no action", c.code);
+            assert!(!c.description.is_empty(), "{} has no description", c.code);
+            assert!(
+                !c.suggested_action.contains("{cmd}") && !c.description.contains("{cmd}"),
+                "{} published an unresolved placeholder",
+                c.code
+            );
+            assert!(
+                !c.suggested_action.contains("not produced"),
+                "{} is advertised but marked unproduced",
+                c.code
+            );
+        }
+    }
 }

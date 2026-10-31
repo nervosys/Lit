@@ -1762,6 +1762,20 @@ fn layout_for_new(compat_layout: bool) -> core::layout::Layout {
 /// Anything other than `lit` is reported as `ironvcs`, including a renamed
 /// copy, since inventing a third name from `argv[0]` would let a symlink
 /// decide what the tool calls itself.
+/// The subcommand path as invoked, e.g. `status` or `server user add`.
+///
+/// Set once from clap's matches; empty before `parse_args` runs, which is the
+/// case for library callers and the server.
+static COMMAND_PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// The name to put in a response's `command` field.
+fn command_path() -> &'static str {
+    match COMMAND_PATH.get() {
+        Some(p) if !p.is_empty() => p.as_str(),
+        _ => "ironvcs",
+    }
+}
+
 fn parse_args() -> Cli {
     use clap::{CommandFactory, FromArgMatches};
 
@@ -1769,6 +1783,19 @@ fn parse_args() -> Cli {
     let name = crate::progname::init();
 
     let matches = Cli::command().name(name).bin_name(name).get_matches();
+
+    // The subcommand path, while the matches are still here to ask. The error
+    // envelope has a `command` field and it was being filled with the error
+    // code, so every failure reported `"command":"REPO_NOT_FOUND"` -- the one
+    // field that tells a caller which of its requests failed carried no
+    // information at all, and duplicated the field next to it.
+    let mut path = Vec::new();
+    let mut cursor = matches.subcommand();
+    while let Some((sub, sub_matches)) = cursor {
+        path.push(sub.to_string());
+        cursor = sub_matches.subcommand();
+    }
+    let _ = COMMAND_PATH.set(path.join(" "));
     match Cli::from_arg_matches(&matches) {
         Ok(cli) => cli,
         // clap has already written the message; mirror its own exit path.
@@ -1854,7 +1881,7 @@ fn run() {
                     println!();
                 }
                 Err(e) => {
-                    let output = formatter::format_error(&e, e.error_code(), format);
+                    let output = formatter::format_error(&e, command_path(), format);
                     use std::io::Write;
                     let _ = std::io::stderr().write_all(&output);
                     let _ = std::io::stderr().write_all(b"\n");
@@ -2063,7 +2090,7 @@ fn run() {
                     Ok(o) => o,
                     Err(e) => {
                         let err = crate::errors::LitError::Config(e);
-                        let output = formatter::format_error(&err, err.error_code(), format);
+                        let output = formatter::format_error(&err, command_path(), format);
                         use std::io::Write;
                         let _ = std::io::stderr().write_all(&output);
                         let _ = std::io::stderr().write_all(
@@ -2114,7 +2141,7 @@ fn run() {
                     let password = match read_server_password(password_file, password_stdin) {
                         Ok(p) => p,
                         Err(e) => {
-                            let output = formatter::format_error(&e, e.error_code(), format);
+                            let output = formatter::format_error(&e, command_path(), format);
                             use std::io::Write;
                             let _ = std::io::stderr().write_all(&output);
                             let _ = std::io::stderr().write_all(
@@ -2143,7 +2170,7 @@ fn run() {
                     let password = match read_server_password(password_file, password_stdin) {
                         Ok(p) => p,
                         Err(e) => {
-                            let output = formatter::format_error(&e, e.error_code(), format);
+                            let output = formatter::format_error(&e, command_path(), format);
                             use std::io::Write;
                             let _ = std::io::stderr().write_all(&output);
                             let _ = std::io::stderr().write_all(
