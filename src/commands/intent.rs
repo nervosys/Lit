@@ -371,14 +371,30 @@ pub fn execute_create(
     Ok(IntentResponse {
         action: "create".into(),
         intent_id: Some(id),
-        message: if has_conflicts {
+        // `unleased` was computed, placed in `details`, and then ignored by
+        // this message, which announced "leases acquired" whenever the scope
+        // overlap check came back empty. A path lands in `unleased` when the
+        // lease directory cannot be created, when a lease file cannot be read
+        // or parsed, or when another agent holds a live lease on it -- so an
+        // agent was told it held exclusive leases on paths that another agent
+        // was actively holding, which is the one thing the lease exists to
+        // prevent. The comment above `auto_acquire_leases` says it: an intent
+        // is not holding what it was not given.
+        message: if has_conflicts || !unleased.is_empty() {
             format!(
-                "Intent '{}' created with {} scope conflict(s) — lease negotiation may be required",
+                "Intent '{}' created, but it does not hold its whole scope: {} scope \
+                 conflict(s) and {} path(s) not leased. Read details.unleased and \
+                 details.conflicts before writing to any scoped path.",
                 title,
-                conflicts.len()
+                conflicts.len(),
+                unleased.len()
             )
         } else {
-            format!("Intent '{}' created — scope clear, leases acquired", title)
+            format!(
+                "Intent '{}' created — scope clear, and a lease was acquired on every \
+                 scoped path",
+                title
+            )
         },
         details: Some(details),
     })
