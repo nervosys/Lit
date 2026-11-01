@@ -1,6 +1,4 @@
-use crate::core::{
-    find_repo_root, get_current_branch, read_head, write_ref, Commit, Object, ObjectHash, Tree,
-};
+use crate::core::{find_repo_root, read_head, Commit, Object, ObjectHash, Tree};
 use crate::response::RevertResponse;
 use crate::storage::ObjectStore;
 
@@ -40,6 +38,10 @@ pub fn execute(target: String) -> Result<RevertResponse, crate::errors::LitError
     let commit_tree = load_tree_files(&store, &commit.tree)?;
     let parent_tree = load_tree_files(&store, &parent_commit.tree)?;
     let head_tree = load_tree_files(&store, &head_commit.tree)?;
+
+    // Read before anything replaces the index, so the restore below knows
+    // which files to remove.
+    let prev_tracked = crate::core::worktree::tracked_paths(&repo_root, "this revert");
 
     let mut new_tree = Tree::new();
     let mut reverted_files = Vec::new();
@@ -97,7 +99,7 @@ pub fn execute(target: String) -> Result<RevertResponse, crate::errors::LitError
         .unwrap_or_else(|_| "Unknown".to_string());
 
     let revert_commit = Commit::new(
-        tree_hash,
+        tree_hash.clone(),
         vec![ObjectHash::from_hex(head_hash)],
         author,
         format!("Revert \"{}\"", commit.message),
@@ -105,13 +107,14 @@ pub fn execute(target: String) -> Result<RevertResponse, crate::errors::LitError
 
     let revert_hash = store.write(&Object::Commit(revert_commit))?;
 
-    // Update branch ref
-    let branch = get_current_branch(&repo_root).unwrap_or_else(|_| "main".to_string());
-    write_ref(
-        &repo_root,
-        &format!("heads/{}", branch),
-        revert_hash.as_str(),
-    )?;
+    // Move whatever HEAD is on. Detached, this used to write onto `main`.
+    crate::core::refs::advance_current_ref(&repo_root, revert_hash.as_str())?;
+
+    // Put the result on disk. See the note in `cherry_pick`: this wrote a
+    // tree, a commit and a ref and then stopped, so the files the revert
+    // undid still held the reverted content and `status` showed every one of
+    // them as staged in the opposite direction.
+    crate::core::worktree::restore_to_tree(&repo_root, &store, &tree_hash, &prev_tracked)?;
 
     Ok(RevertResponse {
         reverted_commit: commit_hash[..16.min(commit_hash.len())].to_string(),

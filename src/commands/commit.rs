@@ -1,6 +1,4 @@
-use crate::core::{
-    find_repo_root, get_current_branch, read_head, write_ref, Commit, Object, ObjectHash, Tree,
-};
+use crate::core::{find_repo_root, read_head, Commit, Object, ObjectHash, Tree};
 use crate::response::CommitResponse;
 use crate::storage::{Index, ObjectStore};
 use std::collections::HashMap;
@@ -60,14 +58,15 @@ pub fn execute_at(
     let commit_object = Object::Commit(commit);
     let commit_hash = store.write(&commit_object)?;
 
-    // Update the current branch reference
-    let branch = get_current_branch(&repo_root).unwrap_or_else(|_| "main".to_string());
-
-    write_ref(
-        &repo_root,
-        &format!("heads/{}", branch),
-        commit_hash.as_str(),
-    )?;
+    // Move whatever HEAD is on: the branch, or HEAD itself when detached.
+    //
+    // This defaulted to the literal branch `main`, so committing on a detached
+    // HEAD wrote the new commit onto `main` -- moving a branch the caller was
+    // not on, leaving `main`'s previous tip unreachable from any ref, and
+    // leaving HEAD behind so the new commit was not reachable from HEAD either.
+    // The most-used command in the tool, losing a branch tip, reporting
+    // success.
+    crate::core::refs::advance_current_ref(&repo_root, commit_hash.as_str())?;
 
     // Record where the branch was, so `undo` has something to undo. Until
     // this call existed, `undo::record_operation` had no caller at all and

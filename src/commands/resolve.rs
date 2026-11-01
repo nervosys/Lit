@@ -1,5 +1,5 @@
 use crate::core::merge::MergeStrategy;
-use crate::core::{find_repo_root, get_current_branch, write_ref, Commit, Object, ObjectHash};
+use crate::core::{find_repo_root, Commit, Object, ObjectHash};
 use crate::response::ResolveResponse;
 use crate::storage::{Index, ObjectStore};
 use std::fs;
@@ -234,13 +234,8 @@ fn finalize_merge(
     let commit_obj = Object::Commit(commit);
     let commit_hash = store.write(&commit_obj)?;
 
-    // Update branch ref
-    let current_branch = get_current_branch(repo_root).unwrap_or_else(|_| "main".to_string());
-    write_ref(
-        repo_root,
-        &format!("heads/{}", current_branch),
-        commit_hash.as_str(),
-    )?;
+    // Move whatever HEAD is on. Detached, this used to write onto `main`.
+    crate::core::refs::advance_current_ref(repo_root, commit_hash.as_str())?;
 
     // Clean up merge state
     let _ = fs::remove_dir_all(&merge_dir);

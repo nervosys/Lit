@@ -1331,6 +1331,158 @@ with a status sentence that was true when written. A lesson is worth keeping
 after the bug is gone; a claim about the state of the world is not, unless it
 carries a date and a way to re-check it.
 
+### I wrote the release's favourite bug into the fix for it
+
+Adding removal to `checkout` needed to know what the branch being left tracked.
+I read HEAD inside `checkout_commit` and wrote a comment saying the caller moves
+HEAD afterwards, so HEAD still named the old branch. That is true of one of its
+three callers. The other two run `update_head` first, so HEAD already named the
+target, the removal set was identical to the tree being written, and nothing was
+ever removed -- including in the plain branch-switch case, which is the entire
+point of the change.
+
+Two things about how it was caught.
+
+**The guard half worked.** The same commit extended
+`refuse_if_work_would_be_lost` to cover deletions, and that half was correct, so
+driving the refusal case produced exactly the right refusal naming exactly the
+right file. A command that correctly refuses to delete something it was never
+going to delete looks indistinguishable from a working feature. Had I checked
+only the interesting case -- the guard -- I would have shipped a no-op with a
+convincing test around it.
+
+**Only driving all four cases caught it.** Removal, refusal, `--force`, and
+untracked-left-alone. Two passed and two did not, and the two that failed were
+the boring ones. §"Driving a fix is a better bug-finder than auditing for one"
+already says this; the refinement is that it has to be *every* case the change
+claims, not the one that was hard to write. The cases that need no cleverness
+are where an ordering mistake hides, because nothing about them draws attention.
+
+And the bug itself is the shape this release has found more than any other: an
+assumption about call order that holds for one caller. §"A guard cloned, found,
+documented, and fixed in one of its two copies" and §"The §6 lesson went
+unlearned twice in one release" are the same thing. I have written that lesson
+down three times in this document and then committed the bug. Writing it down
+is not a defence.
+
+The fix is structural rather than a corrected comment: the tracked set is
+captured once in `execute_at`, above every path that switches, and passed in as
+an argument. A requirement that is an argument is checked at each call site by
+the compiler. A requirement that is a comment is checked by whoever reads it.
+
+### A guard's question goes stale when the operation grows
+
+`refuse_if_work_would_be_lost` walked the files a checkout would write and
+compared each against the target and against HEAD. That was a complete and
+correct question for as long as a checkout only ever wrote. The moment it also
+deleted, the same correct code was answering half the question -- and it kept
+reporting success, because every file it did examine really was safe.
+
+Nothing about the guard changed or decayed. Its scope was defined by what the
+operation did at the time, that definition was never written down as an
+assumption, and the operation grew. This is a different failure from a guard
+with a bug in it, and it is worth separating: a buggy guard gives a wrong answer
+to the right question, and this gave a right answer to a question that had
+quietly become the wrong one.
+
+**When you widen what an operation touches, the guards over it are part of the
+change, not context around it.** The practical test, which is cheap: list the
+ways the operation can now lose data, and check each one appears in the guard.
+Here that list went from one (overwrite) to two (overwrite, delete) and the
+guard covered one.
+
+### A fallback that names a real branch is not a default
+
+Ten commands wrote the current branch with
+`get_current_branch(..).unwrap_or_else(|_| "main".to_string())`. Read quickly
+that is the most ordinary line in the file: a lookup, a sensible default. It is
+the worst line in the release.
+
+`get_current_branch` has exactly one failure mode -- HEAD is detached -- so the
+fallback never ran in a neutral situation. It ran in the one situation where
+the caller is deliberately not on a branch, and it answered by naming a
+specific, real, usually-important branch. `ironvcs commit` on a detached HEAD
+reported `"status":"ok"`, moved `main` to the new commit, and left HEAD alone:
+`main`'s old tip reachable from nothing, the new commit reachable from nothing.
+
+The generalisation is narrower and more useful than "avoid `unwrap_or_else`".
+**A default is only a default if the value it supplies is inert. Ask what the
+fallback value *is* in the world, and ask it in the case where the lookup
+actually fails** -- not in the common case, where the fallback never runs.
+`"main"` as a `String` is inert; `"main"` as a ref to move is a branch someone
+else's work is on. This is the same shape as `§ What a default defaults *to* is
+the whole severity`, two rounds earlier, and it was not recognised in time
+because the earlier instance was a number and this one is a name.
+
+The fix was already in the repository. `reset::move_head` -- the branch if on
+one, `set_head_detached` otherwise -- had been private and correct since before
+most of the eleven broken sites were written. That makes **five** instances this
+release of a correct implementation sitting beside callers who wrote their own,
+and in four of the five the correct one was reachable: public, or one `pub`
+away. The pattern is specific enough to search for directly: when a defect is
+about *how* to do something rather than *whether*, grep for the operation
+before writing the fix, because the odds are better than even that this
+codebase already contains it.
+
+### A red gate is a finding, not a setback
+
+`test_cherry_pick_commit` asserted the picked file is on disk after a
+cherry-pick, and had passed since it was written. It passed because `checkout`
+left the other branch's files behind: the file it found was one an earlier
+checkout had failed to remove, not one cherry-pick wrote. `cherry-pick` and
+`revert` had never written the working tree at all -- they wrote a tree, a
+commit and a ref and stopped.
+
+Fixing `checkout` removed the prop and the gate went red. That red gate is the
+most valuable result of the round: no sweep had found this, and no reading of
+`cherry_pick.rs` would have, because what is missing there is a call that was
+never written.
+
+Two notes for the next session. First, this is the **third** time in this
+release that two defects cancelled inside a passing test, and the only one
+where the test's own assertion settled the correct behaviour -- the test was
+right and the code was wrong on both sides of it. Second, and the practical
+part: **when a fix turns an unrelated test red, the first hypothesis is that
+the test was passing for the wrong reason, not that the fix is wrong.** The
+cost of getting that order backwards is high, because the cheap way to make the
+gate green again is to revert the fix.
+
+### A severity ranking taken from reading came out backwards
+
+`serve.rs` parses request fields with raw
+`.and_then(|v| v.as_bool()).unwrap_or(false)` while `mcp_serve.rs` and
+`batch.rs` use typed accessors that refuse with `wrong_type`. Reading that, I
+ranked the dropped *booleans* as the danger -- a silently-ignored `delete` or
+`create` flag reads like a destructive operation waiting to happen.
+
+Driven, the booleans are the safe ones. A dropped `create` makes `checkout`
+look for an existing branch and refuse; a dropped `delete` falls through to
+branch creation and hits the already-exists guard. Both refuse. Both then
+misdiagnose: the caller is told the name does not exist, or that it is taken,
+for a request that was neither.
+
+The dangerous one is a dropped *string*. `POST /branch` with `{"name": 42}`
+returns `{"status":"ok","command":"branch","action":"list"}` -- the non-string
+name becomes `None`, which is also how "no name given" is spelled, so the
+command switches to listing branches and reports success for an operation
+nobody asked for. **A wrong type is only as dangerous as what the default
+collides with.** `false` collided with a guard; `None` collided with another
+valid request shape. I had the ranking from reading and the correction from
+driving, which is now the fourth round in a row where that was the order.
+
+### The duplication is easy to recreate while removing it
+
+`prune_empty_parents` was written for `reset` in one round and copied into
+`checkout` in the next -- by me, in the same release whose entire theme is
+finding copies of correct code. Not from forgetting it existed: from it being
+private to `reset.rs`, two files away, and a copy being four lines.
+
+It is now `core::worktree::prune_empty_parents` and both call it. The lesson is
+not "do not copy": it is that **the second use is the moment to move it, and
+the second use is also the moment that feels least worth the detour.** Four
+lines is below everyone's threshold for extracting a function, which is exactly
+how the six copies of the tree walk got there.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

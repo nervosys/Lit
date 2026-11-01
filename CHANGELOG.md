@@ -202,6 +202,72 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Committing on a detached HEAD moved `main` and orphaned its tip.** Ten
+  commands resolved the branch to write with
+  `get_current_branch(..).unwrap_or_else(|_| "main".to_string())`.
+  `get_current_branch` fails *precisely* when HEAD is detached, so the fallback
+  was never a neutral default -- it named a specific, real, usually important
+  branch the caller was not on.
+
+  Driven: four commits on `main`, HEAD detached onto the third, then
+  `ironvcs commit`. It reported `"status":"ok"`, moved `main` to the new commit
+  so `main`'s previous tip was unreachable from any ref, and left HEAD where it
+  was so the new commit was not reachable from HEAD either. The most-used
+  command in the tool, destroying a branch tip, reporting success.
+
+  Eleven sites across ten commands: `amend`, `cherry_pick`, `commit`, `merge`
+  (twice), `resolve`, `revert`, `reword`, `snapshot`, `squash`, `uncommit`.
+  `rebase` was already correct. `reset::move_head` has had the right logic --
+  the branch if on one, `set_head_detached` otherwise -- private, since before
+  most of those sites were written; it is now
+  `core::refs::advance_current_ref` and all twelve call it.
+
+  `converge` and `undo` were fixed earlier in this release and the other nine
+  left, which was fixing instances instead of the pattern.
+
+- **`cherry-pick` and `revert` never wrote the working tree.** Both wrote a
+  tree, a commit and a ref and stopped, so the working tree and index held the
+  pre-operation content while HEAD held the new commit: `status` reported every
+  affected file as staged in the opposite direction, and committing again would
+  have undone the operation. The response said `files_changed: N` for files
+  that had not changed anywhere a caller could see.
+
+  Found as a red gate, not by a sweep. `test_cherry_pick_commit` asserts the
+  picked file is on disk afterwards and had always passed -- because
+  `checkout main` used to leave the other branch's files behind, so the file it
+  found was one an earlier checkout failed to remove rather than one
+  cherry-pick wrote. Fixing `checkout` removed the prop. Two defects cancelling
+  inside a passing test for the third time in this release, and the only one
+  where the test's own assertion settles the correct behaviour.
+
+  Both now restore the working tree and index from the tree they committed, via
+  a new `core::worktree::restore_to_tree`. Driven: the picked file is on disk
+  and `status` is clean; the reverted file holds the restored content and
+  `status` is clean.
+
+- **A branch switch left the other branch's files behind.** `checkout main`
+  from a branch holding a file `main` never had left that file on disk, so the
+  working tree was the union of both branches. The leftover then became
+  *untracked*, which is the part that made it stick: it survived `reset --hard`
+  too, since that correctly leaves untracked files alone, and nothing offered
+  to remove it. An `add .` on the target branch would commit the other
+  branch's file into it, and `status` called a freshly checked-out branch not
+  clean. There was no `fs::remove_file` in any working-tree restore path in
+  `src/`.
+
+  The guard is the substantive half of the fix.
+  `refuse_if_work_would_be_lost` only ever walked the files a checkout would
+  *write* -- a complete question while nothing was deleted, and an incomplete
+  one the moment something was. It now also checks every path the current
+  commit tracks that the target lacks: content matching HEAD is safe to delete
+  because it is in history on the branch being left, content that differs is
+  not, and the differing paths are named in `details.paths` alongside the
+  overwrites. `--force` discards, as before.
+
+  Only files the branch being left tracked are removed. Untracked files are
+  never touched -- they are in no commit, so nothing else holds them -- and
+  that has its own test, because it is the way this change could do harm.
+
 - **`reset` corrupted the index it had just rebuilt, and the default mode did
   it.** Driven against the binary: `ironvcs reset HEAD~1`, no flags, reports
   `"status":"ok"` and `"HEAD is now at ..."`, and afterwards `ironvcs status`
@@ -2006,14 +2072,88 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its own target directory, and `cargo check --all-targets` on it passes. It
   is not that the crate could not be verified; it is that nothing had asked.
 
-- **`checkout` does not remove files the target commit does not have**, and
-  neither does `stash`. `reset --hard` was fixed in this release; these two
-  were not. Switching to a branch that never had a file leaves that file on
-  disk, so the working tree is the union of both branches rather than the
-  branch that was checked out. Unlike `reset --hard`, `checkout` already has
-  `refuse_if_work_would_be_lost` and a `--force`, so adding removal changes
-  branch-switch semantics and interacts with that guard -- it belongs in its own
-  commit rather than bolted onto the walk fix.
+- **`checkout` and `reset` have not been migrated onto
+  `core::worktree::restore_to_tree`.** Three commands now make the working tree
+  match a tree object and only `cherry-pick` and `revert` use the shared
+  function. The read half is shared by all of them
+  (`core::diff::collect_tree_blobs`); the write half is not.
+
+  Their removal policies genuinely differ: `reset --hard` decides what to delete
+  from the index it is replacing, `checkout` from the commit being left, because
+  a branch switch has two commits in play and a reset has one. Collapsing them
+  means choosing an argument shape that serves both, and that was not worth
+  doing to two tested destructive commands while the suite was red for a third.
+
+- **`HEAD~` and `HEAD^` revisions are parsed three times, and a typo resolves
+  to a different commit.** `reset::execute_resolve` is public and already used
+  by `revert`; `cherry_pick::resolve_rev` and `rebase::resolve_rev` are private
+  copies of it. All three do `target[5..].parse().unwrap_or(1)`.
+
+  Driven: in a five-commit repository, `reset HEAD~abc` reports
+  `"HEAD is now at ... four"` -- it silently resolved to `HEAD~1`. A malformed
+  revision moves a ref to a commit the caller did not name and reports success.
+  The default exists to make bare `HEAD^` mean one commit back, which it does
+  correctly; the defect is that an empty suffix and an unparseable one are
+  indistinguishable.
+
+  Separately, `HEAD^2` resolves to two commits back. In git `HEAD^2` is the
+  *second parent* of a merge, not the grandparent, so this silently returns a
+  different commit than git would for the same string -- in a tool that treats
+  git interoperability as a goal.
+
+- **The HTTP server drops wrong-typed arguments, and one case reports success
+  for an operation nobody asked for.** `mcp_serve.rs` and `batch.rs` parse
+  request fields through typed accessors -- `flag`, `text`, `required_text`,
+  `count` -- which return a `wrong_type` error naming the field and what was
+  expected. `serve.rs` parses the same fields with raw
+  `.and_then(|v| v.as_bool()).unwrap_or(false)` and
+  `.and_then(|v| v.as_str())`, so a value of the wrong JSON type is discarded
+  and replaced by a default. The accessors exist, are in the same crate, and
+  `serve.rs` does not use them -- the fifth instance in this release of a
+  correct shared implementation sitting beside callers who wrote their own.
+
+  Driven against a running server, and the ranking is the opposite of what
+  reading the code suggested. The dropped booleans are the safe ones:
+
+  - `POST /checkout` with `"create": "true"` (the string) drops the flag, so the
+    checkout looks for an existing branch by that name and **refuses**. Safe,
+    but the refusal says "That name is not a local branch, not a branch on any
+    remote, and not a full commit hash" -- true, and the wrong problem. The
+    caller asked to create that name; they are told it does not exist.
+  - `POST /branch` with `"delete": "true"` drops the flag, falls through to
+    branch *creation*, and is refused by `refuse_if_branch_exists` -- the guard
+    added earlier in this release. Safe, and again misdiagnosed: a delete
+    request is answered with a name-already-taken refusal.
+
+  The dropped *string* is the dangerous one. `POST /branch` with `{"name": 42}`
+  returns:
+
+  ```json
+  {"status":"ok","command":"branch","action":"list","branches":[...]}
+  ```
+
+  The non-string name becomes `None`, which is also how "no name given" is
+  spelled, so the command switches from creating a branch to listing them and
+  reports success. A caller that asked to create a branch gets `"status":"ok"`,
+  a different `action`, and no indication its argument was discarded. The MCP
+  server refuses the same request with `wrong_type`.
+
+  So the shape is not "a flag is ignored" but "a defaulted `None` is
+  indistinguishable from an argument that was never sent" -- the same shape as
+  the `HEAD~` parser above, where an empty suffix and an unparseable one both
+  become 1.
+
+  The GET endpoints have a related problem, since a query string has no types:
+  `oneline`, `staged`, `stat` and `messages` are all
+  `.map(|s| s == "true").unwrap_or(false)`, so `?oneline=1` and `?oneline=yes`
+  are silently false, and `?count=abc` is silently 10. Not driven.
+
+- **`stash` does not remove files absent from the stashed tree.** `checkout`
+  and `reset --hard` were both fixed in this release; `stash` was not.
+  `stash push` leaves a file created since HEAD on disk, and `stash pop` leaves
+  a file created since the stash. Lower consequence than the other two were,
+  because neither leaves the file untracked and both are recoverable, but it is
+  the same gap and `stash` is reachable over MCP.
 
 - **`stash apply` and `stash pop` overwrite uncommitted work with no check
   and no `--force`.** Both reach `fs::write` over the working tree without

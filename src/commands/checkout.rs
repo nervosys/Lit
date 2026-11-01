@@ -41,16 +41,31 @@ pub fn execute_at(
         // HEAD's version over every locally modified file, which is how
         // `checkout -b` came to destroy uncommitted work. Moving the ref and
         // HEAD is the whole operation.
-        Ok(CheckoutResponse {
+        return Ok(CheckoutResponse {
             target,
             is_new_branch: true,
             is_detached: false,
-        })
-    } else if let Ok(commit_hash) = read_ref(&repo_root, &format!("heads/{}", target)) {
+        });
+    }
+
+    // What the branch being left tracks, captured before anything moves HEAD.
+    //
+    // It lives here, above every path that switches, because two of those
+    // paths call `update_head` before `checkout_commit` and one does not. Read
+    // inside `checkout_commit` this was simply wrong for the majority; read
+    // here it is unambiguous.
+    //
+    // A failure is not fatal, for the same reason as in `reset`: the
+    // consequence is that files absent from the target are left on disk, which
+    // is the behaviour this command had until now, so it degrades instead of
+    // refusing to switch branches.
+    let previously_tracked = tracked_by_head(&repo_root);
+
+    if let Ok(commit_hash) = read_ref(&repo_root, &format!("heads/{}", target)) {
         let hash = ObjectHash::from_hex(commit_hash);
         refuse_if_work_would_be_lost(&repo_root, &hash, force, &target)?;
         update_head(&repo_root, &target)?;
-        checkout_commit(&repo_root, &hash)?;
+        checkout_commit(&repo_root, &hash, &previously_tracked)?;
         Ok(CheckoutResponse {
             target,
             is_new_branch: false,
@@ -71,7 +86,7 @@ pub fn execute_at(
                 refuse_if_work_would_be_lost(&repo_root, &object, force, &target)?;
                 write_ref(&repo_root, &format!("heads/{}", target), &hash)?;
                 update_head(&repo_root, &target)?;
-                checkout_commit(&repo_root, &object)?;
+                checkout_commit(&repo_root, &object, &previously_tracked)?;
                 Ok(CheckoutResponse {
                     target,
                     is_new_branch: true,
@@ -85,7 +100,7 @@ pub fn execute_at(
             Remote::Tracking { hash } => {
                 let object = ObjectHash::from_hex(hash.clone());
                 refuse_if_work_would_be_lost(&repo_root, &object, force, &target)?;
-                checkout_commit(&repo_root, &object)?;
+                checkout_commit(&repo_root, &object, &previously_tracked)?;
                 use crate::core::set_head_detached;
                 set_head_detached(&repo_root, &hash)?;
                 Ok(CheckoutResponse {
@@ -122,7 +137,7 @@ pub fn execute_at(
                 }
                 let hash = ObjectHash::from_hex(target.clone());
                 refuse_if_work_would_be_lost(&repo_root, &hash, force, &target)?;
-                checkout_commit(&repo_root, &hash)?;
+                checkout_commit(&repo_root, &hash, &previously_tracked)?;
                 use crate::core::set_head_detached;
                 set_head_detached(&repo_root, &target)?;
                 Ok(CheckoutResponse {
@@ -288,6 +303,40 @@ fn refuse_if_work_would_be_lost(
         }
     }
 
+    // The files the checkout will *delete*, which this guard did not consider
+    // at all.
+    //
+    // It only ever walked `target_files` -- what the checkout writes -- so a
+    // file tracked on the current branch and absent from the target was outside
+    // the question it asked. That was consistent while nothing was deleted;
+    // now that the checkout removes those files, a local edit to one of them is
+    // destroyable work and belongs in the same refusal.
+    //
+    // A file whose content matches HEAD is safe to delete: that content is in
+    // history on the branch being left. A file that differs is not.
+    for (path, head_blob) in &committed {
+        if target_files.contains_key(path) {
+            continue;
+        }
+        let full_path = repo_root.join(path);
+        if !full_path.is_file() {
+            continue;
+        }
+        let on_disk = match fs::read(&full_path) {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                at_risk.push(path.clone());
+                continue;
+            }
+        };
+        if on_disk != blob_bytes(&store, head_blob)? {
+            at_risk.push(path.clone());
+        }
+    }
+
+    at_risk.sort();
+    at_risk.dedup();
+
     if at_risk.is_empty() {
         return Ok(());
     }
@@ -297,9 +346,9 @@ fn refuse_if_work_would_be_lost(
     // without the second half the caller is told that some files are at risk
     // and never which.
     Err(crate::errors::LitError::general(format!(
-        "Checking out '{}' would overwrite {} file(s) holding changes that are not in \
-         any commit, so they could not be recovered afterwards: {}. Commit them, stash \
-         them, or pass --force to discard them.",
+        "Checking out '{}' would overwrite or delete {} file(s) holding changes that \
+         are not in any commit, so they could not be recovered afterwards: {}. Commit \
+         them, stash them, or pass --force to discard them.",
         target,
         at_risk.len(),
         at_risk.join(", ")
@@ -355,9 +404,73 @@ fn flatten_tree(
     Ok(())
 }
 
+/// Write `commit_hash`'s tree to the working directory and the index, and
+/// remove the files `previously_tracked` holds that it does not.
+///
+/// `previously_tracked` is passed in rather than read from HEAD here, and the
+/// first version of this change got that wrong: it called `read_head` inside
+/// this function, on the stated assumption that the caller moves HEAD
+/// afterwards. That is true of one of the three callers. The other two run
+/// `update_head` first, so HEAD already named the target, the set matched the
+/// tree being written, and nothing was ever removed -- the branch-switch case,
+/// which is the one that matters. Driving it is what caught that; the guard
+/// half of the same change worked, so the refusal looked correct while the
+/// removal silently did nothing.
+///
+/// An assumption about call order that holds for one caller is the defect shape
+/// this release has found most often. Taking the set as an argument makes it
+/// the caller's job to capture it before anything moves, which is checkable at
+/// each call site instead of being a comment here.
+/// The blobs tracked by the commit HEAD currently names, keyed by full path.
+///
+/// Empty when HEAD or its tree cannot be read, with a warning. Not being able
+/// to tell what the current branch tracked means this checkout removes
+/// nothing, which is what the command did until removal was added. Refusing to
+/// switch branches over it would be a worse answer than switching and leaving
+/// files behind.
+fn tracked_by_head(repo_root: &Path) -> std::collections::BTreeMap<String, ObjectHash> {
+    let store = ObjectStore::new(repo_root);
+    let mut tracked = std::collections::BTreeMap::new();
+    let head = match crate::core::read_head(repo_root) {
+        Ok(head) => head,
+        Err(e) => {
+            // `read_head` is one of the functions that still returns a plain
+            // `String` error, so there is no `internal_message` to ask for --
+            // `e` *is* the authored text. stderr is the sanctioned channel for
+            // it, the same as in `verify`; nothing here reaches a caller.
+            eprintln!("WARNING: HEAD is unreadable; {}: {}", LEFTOVER, e);
+            return tracked;
+        }
+    };
+    let head_tree = match tree_of(&store, &ObjectHash::from_hex(head)) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!(
+                "WARNING: the current commit is unreadable; {}: {}",
+                LEFTOVER,
+                e.internal_message()
+            );
+            return tracked;
+        }
+    };
+    if let Err(e) = flatten_tree(&store, &head_tree, "", &mut tracked) {
+        eprintln!(
+            "WARNING: the current tree could not be walked; {}: {}",
+            LEFTOVER,
+            e.internal_message()
+        );
+        tracked.clear();
+    }
+    tracked
+}
+
+/// What the warnings in `tracked_by_head` all say happens as a result.
+const LEFTOVER: &str = "files the target commit does not have are left on disk";
+
 fn checkout_commit(
     repo_root: &Path,
     commit_hash: &ObjectHash,
+    previously_tracked: &std::collections::BTreeMap<String, ObjectHash>,
 ) -> Result<(), crate::errors::LitError> {
     let store = ObjectStore::new(repo_root);
 
@@ -386,6 +499,32 @@ fn checkout_commit(
     let mut index = Index::new();
     checkout_tree(repo_root, &tree, &store, "", &mut index)?;
     index.save(repo_root)?;
+
+    // Remove files the target commit does not have.
+    //
+    // Without this a branch switch left the working tree as the union of both
+    // branches, and the leftover file became *untracked* -- so it survived
+    // `reset --hard` too (which correctly leaves untracked files alone) and
+    // stuck permanently, and an `add .` on the target branch would commit the
+    // other branch's file into it. `status` also reported a freshly checked-out
+    // branch as not clean.
+    //
+    // Only files tracked by the branch being left are removed. Untracked files
+    // are never touched: they were never in a commit, so nothing else holds
+    // them. Anything here with uncommitted changes has already been refused by
+    // `refuse_if_work_would_be_lost`, unless --force was passed, which means
+    // discard.
+    for path in previously_tracked.keys() {
+        if index.entries.contains_key(path) {
+            continue;
+        }
+        let full_path = repo_root.join(path);
+        if !full_path.is_file() {
+            continue;
+        }
+        fs::remove_file(&full_path).map_err(|e| format!("Failed to remove {}: {}", path, e))?;
+        crate::core::worktree::prune_empty_parents(repo_root, &full_path);
+    }
 
     Ok(())
 }

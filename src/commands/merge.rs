@@ -1,7 +1,5 @@
 use crate::core::merge::{find_merge_base, is_ancestor, merge_trees, MergeStrategy};
-use crate::core::{
-    find_repo_root, get_current_branch, read_head, read_ref, write_ref, Commit, Object, ObjectHash,
-};
+use crate::core::{find_repo_root, read_head, read_ref, Commit, Object, ObjectHash};
 use crate::response::MergeResponse;
 use crate::storage::ObjectStore;
 use std::str::FromStr;
@@ -70,13 +68,9 @@ pub fn execute_at(
 
     // Check for fast-forward: if HEAD is an ancestor of target
     if is_ancestor(&store, &head_hash, &target_hash)? {
-        // Fast-forward: just move HEAD to target
-        let current_branch = get_current_branch(&repo_root).unwrap_or_else(|_| "main".to_string());
-        write_ref(
-            &repo_root,
-            &format!("heads/{}", current_branch),
-            target_hash.as_str(),
-        )?;
+        // Fast-forward: move whatever HEAD is on to the target. Detached,
+        // this used to fast-forward `main` instead.
+        crate::core::refs::advance_current_ref(&repo_root, target_hash.as_str())?;
 
         return Ok(MergeResponse {
             merged: true,
@@ -173,7 +167,6 @@ pub fn execute_at(
     // Create merge commit
     let tree_hash = merge_result.tree.ok_or("Merge failed to produce a tree")?;
 
-    let current_branch = get_current_branch(&repo_root).unwrap_or_else(|_| "main".to_string());
     let author = std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
         .unwrap_or_else(|_| "Unknown".to_string());
@@ -188,11 +181,8 @@ pub fn execute_at(
     let commit_obj = Object::Commit(commit);
     let commit_hash = store.write(&commit_obj)?;
 
-    write_ref(
-        &repo_root,
-        &format!("heads/{}", current_branch),
-        commit_hash.as_str(),
-    )?;
+    // Detached, this used to write the merge commit onto `main`.
+    crate::core::refs::advance_current_ref(&repo_root, commit_hash.as_str())?;
 
     // Clean up any merge state
     let merge_dir = crate::core::layout::metadata_dir(&repo_root).join("merge");

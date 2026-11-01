@@ -1,4 +1,4 @@
-use crate::core::{find_repo_root, get_current_branch, read_head, write_ref, Object, ObjectHash};
+use crate::core::{find_repo_root, read_head, Object, ObjectHash};
 use crate::response::CommitResponse;
 use crate::storage::ObjectStore;
 
@@ -23,10 +23,9 @@ pub fn execute(discard: bool) -> Result<CommitResponse, crate::errors::LitError>
         .ok_or_else(|| crate::errors::LitError::general("Cannot uncommit the initial commit"))?
         .to_string();
 
-    let branch = get_current_branch(&repo_root).unwrap_or_else(|_| "main".to_string());
-
-    // Move branch pointer back to parent
-    write_ref(&repo_root, &format!("heads/{}", branch), &parent_hash)?;
+    // Move whatever HEAD is on back to the parent. Detached, this used to
+    // move `main` back instead -- rewinding a branch the caller was not on.
+    crate::core::refs::advance_current_ref(&repo_root, &parent_hash)?;
 
     if !discard {
         // Re-stage the files from the uncommitted commit's tree

@@ -1,6 +1,4 @@
-use crate::core::{
-    find_repo_root, get_current_branch, read_head, write_ref, Commit, Object, ObjectHash, Tree,
-};
+use crate::core::{find_repo_root, read_head, Commit, Object, ObjectHash, Tree};
 use crate::response::CommitResponse;
 use crate::storage::{Index, ObjectStore};
 use std::collections::HashMap;
@@ -48,13 +46,8 @@ pub fn execute(
     let commit_object = Object::Commit(commit);
     let commit_hash = store.write(&commit_object)?;
 
-    // Update branch ref
-    let branch = get_current_branch(&repo_root).unwrap_or_else(|_| "main".to_string());
-    write_ref(
-        &repo_root,
-        &format!("heads/{}", branch),
-        commit_hash.as_str(),
-    )?;
+    // Move whatever HEAD is on. Detached, this used to amend onto `main`.
+    crate::core::refs::advance_current_ref(&repo_root, commit_hash.as_str())?;
 
     Ok(CommitResponse {
         hash: commit_hash.to_string(),

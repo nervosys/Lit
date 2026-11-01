@@ -3,6 +3,7 @@ pub mod layout;
 pub mod merge;
 pub mod objects;
 pub mod refs;
+pub mod worktree;
 
 pub use layout::{metadata_dir, Layout};
 pub use objects::{Blob, Commit, Object, ObjectHash, Tag, Tree, TreeEntry};

@@ -1,7 +1,4 @@
-use crate::core::{
-    find_repo_root, get_current_branch, read_head, write_ref, Blob, Commit, Object, ObjectHash,
-    Tree,
-};
+use crate::core::{find_repo_root, read_head, Blob, Commit, Object, ObjectHash, Tree};
 use crate::response::SnapshotResponse;
 use crate::storage::{Index, ObjectStore};
 use std::collections::HashMap;
@@ -71,13 +68,8 @@ pub fn execute_at(
     let commit_object = Object::Commit(commit);
     let commit_hash = store.write(&commit_object)?;
 
-    // Update the current branch reference
-    let branch = get_current_branch(&repo_root).unwrap_or_else(|_| "main".to_string());
-    write_ref(
-        &repo_root,
-        &format!("heads/{}", branch),
-        commit_hash.as_str(),
-    )?;
+    // Move whatever HEAD is on. Detached, this used to write onto `main`.
+    crate::core::refs::advance_current_ref(&repo_root, commit_hash.as_str())?;
 
     Ok(SnapshotResponse {
         hash: commit_hash.to_string(),

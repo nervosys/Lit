@@ -1,6 +1,4 @@
-use crate::core::{
-    find_repo_root, get_current_branch, read_head, set_head_detached, write_ref, Object, ObjectHash,
-};
+use crate::core::{find_repo_root, read_head, Object, ObjectHash};
 use crate::response::ResetResponse;
 use crate::storage::{Index, ObjectStore};
 use std::fs;
@@ -161,18 +159,20 @@ pub fn execute_resolve(
     Err(format!("Cannot resolve '{}' to a commit", target).into())
 }
 
+/// Move whatever HEAD is on to `commit_hash`.
+///
+/// This function was right, and was the only one of twelve that was. It has
+/// moved to `core::refs::advance_current_ref` so the other eleven can call it
+/// rather than each defaulting to the literal branch `main`; see the note
+/// there. Kept as a named wrapper because `reset` reads better for it.
 fn move_head(
     repo_root: &std::path::Path,
     commit_hash: &str,
 ) -> Result<(), crate::errors::LitError> {
-    match get_current_branch(repo_root) {
-        Ok(branch) => Ok(write_ref(
-            repo_root,
-            &format!("heads/{}", branch),
-            commit_hash,
-        )?),
-        Err(_) => Ok(set_head_detached(repo_root, commit_hash)?),
-    }
+    Ok(crate::core::refs::advance_current_ref(
+        repo_root,
+        commit_hash,
+    )?)
 }
 
 fn reset_index_to_tree(
@@ -273,40 +273,8 @@ fn reset_working_tree(
             continue;
         }
         fs::remove_file(&full_path).map_err(|e| format!("Failed to remove {}: {}", path, e))?;
-        prune_empty_parents(repo_root, &full_path);
+        crate::core::worktree::prune_empty_parents(repo_root, &full_path);
     }
 
     Ok(())
-}
-
-/// Delete directories left empty by a removal, up to but never including
-/// `repo_root`.
-///
-/// Best-effort on purpose: a directory that cannot be removed, or that is not
-/// empty because it holds an untracked file, is left alone and is not an error.
-/// Failing a `reset --hard` because a now-empty directory could not be deleted
-/// would turn a cosmetic problem into a refusal of the command that is meant to
-/// get the repository back to a known state.
-fn prune_empty_parents(repo_root: &std::path::Path, removed: &std::path::Path) {
-    let mut dir = match removed.parent() {
-        Some(d) => d.to_path_buf(),
-        None => return,
-    };
-    while dir.starts_with(repo_root) && dir != repo_root {
-        match fs::read_dir(&dir) {
-            Ok(mut entries) => {
-                if entries.next().is_some() {
-                    return;
-                }
-            }
-            Err(_) => return,
-        }
-        if fs::remove_dir(&dir).is_err() {
-            return;
-        }
-        dir = match dir.parent() {
-            Some(d) => d.to_path_buf(),
-            None => return,
-        };
-    }
 }

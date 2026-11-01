@@ -585,3 +585,132 @@ fn nested_ref_names_use_forward_slashes() {
         names
     );
 }
+
+// ── Switching branches has to remove what the target does not have ─────────
+//
+// Without this a branch switch left the working tree as the union of both
+// branches. Worse than untidy: the leftover file became *untracked*, so it
+// survived `reset --hard` too (which correctly leaves untracked files alone)
+// and stuck permanently, an `add .` on the target branch would commit the
+// other branch's file into it, and `status` reported a freshly checked-out
+// branch as not clean.
+
+/// A fixture with `common.txt` on both branches and `feature-only.txt` on
+/// `feature` alone. Leaves HEAD on `feature`.
+fn repo_with_a_file_only_on_feature() -> TempDir {
+    let temp = init_test_repo();
+    create_commit(temp.path(), "common.txt", "base", "base");
+
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+    ironvcs::commands::branch::execute(Some("feature".to_string()), false, false).unwrap();
+    ironvcs::commands::checkout::execute("feature".to_string(), false, false).unwrap();
+    create_file(temp.path(), "feature-only.txt", "only on feature");
+    ironvcs::commands::add::execute(vec!["feature-only.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("feature adds a file".to_string(), None).unwrap();
+    temp
+}
+
+#[test]
+fn switching_branches_removes_a_file_the_target_does_not_have() {
+    let temp = repo_with_a_file_only_on_feature();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    ironvcs::commands::checkout::execute("main".to_string(), false, false).unwrap();
+
+    assert!(
+        !temp.path().join("feature-only.txt").exists(),
+        "the file from `feature` survived the switch to `main`, so the working tree is \
+         the union of both branches"
+    );
+    assert!(
+        temp.path().join("common.txt").exists(),
+        "the removal reached a file the target branch does have"
+    );
+
+    // It is removed, not lost: it is committed on `feature`.
+    ironvcs::commands::checkout::execute("feature".to_string(), false, false).unwrap();
+    assert_eq!(
+        fs::read_to_string(temp.path().join("feature-only.txt")).unwrap(),
+        "only on feature",
+        "switching back must restore it from the commit that has it"
+    );
+}
+
+#[test]
+fn a_freshly_switched_branch_is_clean() {
+    let temp = repo_with_a_file_only_on_feature();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    ironvcs::commands::checkout::execute("main".to_string(), false, false).unwrap();
+
+    let status = ironvcs::commands::status::execute().unwrap();
+    assert!(
+        status.clean,
+        "a branch that was just checked out reports as dirty: untracked {:?}, modified \
+         {:?}. The leftover file was untracked, which is how it escaped `reset --hard` \
+         as well.",
+        status.untracked, status.modified
+    );
+}
+
+/// The guard only ever looked at files the checkout would *write*.
+///
+/// That was consistent while nothing was deleted. Once a switch removes files
+/// the target does not have, a local edit to one of them is destroyable work,
+/// and it has to be in the same refusal as an overwrite.
+#[test]
+fn switching_refuses_when_a_file_it_would_delete_holds_uncommitted_work() {
+    let temp = repo_with_a_file_only_on_feature();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    create_file(temp.path(), "feature-only.txt", "edited, never committed");
+
+    let err = ironvcs::commands::checkout::execute("main".to_string(), false, false)
+        .expect_err("a switch that would delete uncommitted work must refuse");
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("feature-only.txt")).unwrap(),
+        "edited, never committed",
+        "the refusal must leave the file alone"
+    );
+    let paths = err.details().map(|d| d.paths.clone()).unwrap_or_default();
+    assert!(
+        paths.iter().any(|p| p.ends_with("feature-only.txt")),
+        "the refusal has to name which file is at risk, or the caller cannot act on it: \
+         {:?}",
+        paths
+    );
+}
+
+#[test]
+fn force_discards_a_file_the_target_does_not_have() {
+    let temp = repo_with_a_file_only_on_feature();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    create_file(temp.path(), "feature-only.txt", "edited, never committed");
+
+    ironvcs::commands::checkout::execute("main".to_string(), false, true).unwrap();
+
+    assert!(
+        !temp.path().join("feature-only.txt").exists(),
+        "--force means discard, including for a deletion"
+    );
+}
+
+#[test]
+fn switching_branches_leaves_an_untracked_file_alone() {
+    let temp = repo_with_a_file_only_on_feature();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    // Never added, so in no commit and in no index.
+    create_file(temp.path(), "scratch.txt", "mine");
+
+    ironvcs::commands::checkout::execute("main".to_string(), false, false).unwrap();
+
+    assert!(
+        temp.path().join("scratch.txt").exists(),
+        "the removal deleted an untracked file. Only files the branch being left tracked \
+         may be removed: an untracked file is in no commit, so nothing else holds it and \
+         deleting it destroys work the repository has no record of."
+    );
+}

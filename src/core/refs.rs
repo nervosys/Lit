@@ -391,6 +391,35 @@ pub fn set_head_detached(repo_path: &Path, hash: &str) -> Result<(), String> {
     write_ref_file(&head_path, repo_path, &format!("{}\n", hash))
 }
 
+/// Move whatever HEAD is on to `commit_hash`.
+///
+/// On a branch that is the branch ref; detached, it is HEAD itself. Those are
+/// the only two states HEAD has, and every command that creates or moves a
+/// commit wants exactly this.
+///
+/// Eleven call sites across ten commands wrote
+/// `get_current_branch(..).unwrap_or_else(|_| "main".to_string())` and then
+/// `write_ref("heads/{branch}")` instead. On a detached HEAD that resolved to
+/// the literal branch `main`, so the command wrote its new commit onto a branch
+/// the caller was not on -- and if `main` had commits the new one did not
+/// descend from, `main`'s tip became unreachable from any ref. `commit` was one
+/// of the eleven, which made committing on a detached HEAD a way to destroy a
+/// branch tip and report success. HEAD was left where it was, so the new commit
+/// was not reachable from HEAD either.
+///
+/// `reset::move_head` had this logic, correct, private, since before any of
+/// those sites were written. That is the second time in this release a correct
+/// implementation sat unused while callers wrote a broken one beside it; see
+/// `core::diff::collect_tree_blobs` for the first. The lesson is in
+/// `docs/HANDOFF.md`: having the right thing available does not make anyone
+/// call it, and the copies are found by grepping for the shape.
+pub fn advance_current_ref(repo_path: &Path, commit_hash: &str) -> Result<(), String> {
+    match get_current_branch(repo_path) {
+        Ok(branch) => write_ref(repo_path, &format!("heads/{}", branch), commit_hash),
+        Err(_) => set_head_detached(repo_path, commit_hash),
+    }
+}
+
 /// Set HEAD to a specific commit (detached, encrypted)
 pub fn set_head_detached_encrypted(
     repo_path: &Path,
