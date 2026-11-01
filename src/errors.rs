@@ -1245,6 +1245,90 @@ impl LitError {
                      top and `undo` that instead",
                 ]
             }
+            // A remote URL whose scheme has no transport.
+            LitError::General(msg) | LitError::Network(msg)
+                if msg.contains("which this tool has no transport for") =>
+            {
+                vec![
+                    "The scheme in that URL is not one this tool can fetch from or push to; the message lists the ones it can",
+                    "`ironvcs://` and `lit://` are the same native protocol under two names; both work",
+                    "A local remote needs no scheme at all -- a plain path is enough",
+                    "Nothing was recorded, so there is no remote to remove",
+                ]
+            }
+            // The strict query-parameter refusals. `InvalidInput` has no
+            // arm of its own anywhere in this match, so without this one the
+            // authored text is replaced by the generic input message and the
+            // caller never learns which parameter was wrong.
+            LitError::InvalidInput(msg) | LitError::General(msg)
+                if msg.contains("A query parameter that is not understood is refused") =>
+            {
+                vec![
+                    "A GET parameter was sent with a value the route could not read; the message names it and what it accepts",
+                    "Booleans accept true/false, 1/0, yes/no and on/off; an absent boolean is false",
+                    "It is refused rather than replaced by a default, because a default answers a different question and would be reported as success",
+                    "`GET /api/v1` lists the endpoints and their parameters",
+                ]
+            }
+            LitError::InvalidInput(msg) | LitError::General(msg)
+                if msg.contains("A one-sided comparison is refused") =>
+            {
+                vec![
+                    "`ref2` needs `ref1`: a comparison has two sides and only one was given",
+                    "Send both to compare two commits, or neither to diff the working tree",
+                    "This used to diff the working tree and report success, so a request naming one commit was answered with a different comparison entirely",
+                ]
+            }
+            // The native-transport scheme refusal. Before this arm the
+            // caller got "Operation failed" and the two generic suggestions,
+            // so a refusal of `ironvcs://` -- the scheme this project writes --
+            // looked identical to any other failure.
+            LitError::General(msg) | LitError::InvalidInput(msg)
+                if msg.contains("is not a native-transport scheme") =>
+            {
+                vec![
+                    "LAN operations accept `ironvcs://` and `lit://`, which are the same protocol under two names",
+                    "`http://`, `https://`, `ssh://` and `file://` remotes are not checked by the LAN host allowlist and are added without it",
+                    "The host allowlist itself is in ~/.ironvcsconfig (or ~/.litconfig)",
+                    "Nothing was recorded by the refusal",
+                ]
+            }
+            // The revision parser's refusals. `core::revision` replaced three
+            // copies of a parser that resolved `HEAD~abc` to `HEAD~1` and
+            // reported success; the refusals that replaced that default are
+            // only worth anything if the caller can read them, and `Display`
+            // sanitizes every `General` without an arm here.
+            LitError::General(msg) if msg.contains("is not a number. Nothing was changed") => {
+                vec![
+                    "The text after `HEAD~` must be a number of commits to go back",
+                    "`HEAD~` and `HEAD^` alone mean one commit back; `HEAD~3` means three",
+                    "This used to resolve to one commit back and report success, so a typo moved a ref to a commit that was never named",
+                    "Nothing was changed by the refusal",
+                ]
+            }
+            LitError::General(msg) if msg.contains("names parent number") => {
+                vec![
+                    "`HEAD^N` means two different things: in git it is the Nth parent of a merge commit, and this tool used to read it as N commits back",
+                    "Write `HEAD~N` for N commits back, which both tools agree on",
+                    "Nothing was changed by the refusal",
+                ]
+            }
+            LitError::General(msg) if msg.contains("but history ends after") => {
+                vec![
+                    "The revision asks for more commits back than this branch has",
+                    "`log --oneline` shows how far back history goes",
+                    "Nothing was changed by the refusal",
+                ]
+            }
+            LitError::General(msg)
+                if msg.contains("it is not a branch, not a tag, and not a full commit hash") =>
+            {
+                vec![
+                    "That revision is not a branch, not a tag, and not a full commit hash",
+                    "`branch` and `tag` list what exists; `log --oneline` lists commits",
+                    "A commit hash must be given in full: the object store resolves no prefixes, so a short hash is never found",
+                ]
+            }
             // `checkout` with a name that resolves to nothing, and `checkout`
             // with a name several remotes claim. Both are the caller's own
             // input being wrong, so both are fixable from the message -- and

@@ -488,39 +488,14 @@ fn cleanup_rebase_state(repo_root: &std::path::Path) -> Result<(), crate::errors
     Ok(())
 }
 
+/// Resolve a revision to a commit hash.
+///
+/// Was a byte-identical private copy of `reset::execute_resolve`, which was
+/// public the whole time. Both carried the same parser defects; see
+/// `core::revision`.
 fn resolve_rev(
     repo_root: &std::path::Path,
     target: &str,
 ) -> Result<String, crate::errors::LitError> {
-    if target.starts_with("HEAD~") || target.starts_with("HEAD^") {
-        let count: usize = target[5..].parse().unwrap_or(1);
-        let mut current = read_head(repo_root)?;
-        let store = ObjectStore::new(repo_root);
-        for _ in 0..count {
-            let hash = ObjectHash::from_hex(current);
-            let commit = match store.read(&hash)? {
-                Object::Commit(c) => c,
-                _ => return Err("Not a commit in history".into()),
-            };
-            current = commit
-                .parents
-                .first()
-                .ok_or("No parent commit")?
-                .to_string();
-        }
-        return Ok(current);
-    }
-    if target == "HEAD" {
-        return Ok(read_head(repo_root)?);
-    }
-    if let Ok(hash) = crate::core::read_ref(repo_root, &format!("heads/{}", target)) {
-        return Ok(hash);
-    }
-    if let Ok(hash) = crate::core::read_ref(repo_root, &format!("tags/{}", target)) {
-        return Ok(hash);
-    }
-    if target.len() >= 16 && target.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Ok(target.to_string());
-    }
-    Err(format!("Cannot resolve '{}' to a commit", target).into())
+    crate::core::revision::resolve(repo_root, target)
 }

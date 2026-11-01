@@ -111,52 +111,18 @@ pub fn execute(
     })
 }
 
+/// Resolve a revision to a commit hash.
+///
+/// Public because `revert` calls it. The body moved to
+/// `core::revision::resolve` so that `cherry-pick` and `rebase`, which each
+/// held a byte-identical private copy of it, get the same parser: all three
+/// copies silently resolved `HEAD~abc` to `HEAD~1` and moved a ref to a commit
+/// the caller had not named. See the note on that module.
 pub fn execute_resolve(
     repo_root: &std::path::Path,
     target: &str,
 ) -> Result<String, crate::errors::LitError> {
-    // Try HEAD~N syntax
-    if target.starts_with("HEAD~") || target.starts_with("HEAD^") {
-        let count: usize = target[5..].parse().unwrap_or(1);
-        let mut current = read_head(repo_root)?;
-        let store = ObjectStore::new(repo_root);
-
-        for _ in 0..count {
-            let hash = ObjectHash::from_hex(current);
-            let commit = match store.read(&hash)? {
-                Object::Commit(c) => c,
-                _ => return Err("Not a commit in history".into()),
-            };
-            current = commit
-                .parents
-                .first()
-                .ok_or("No parent commit")?
-                .to_string();
-        }
-        return Ok(current);
-    }
-
-    // Try HEAD
-    if target == "HEAD" {
-        return Ok(read_head(repo_root)?);
-    }
-
-    // Try as branch ref
-    if let Ok(hash) = crate::core::read_ref(repo_root, &format!("heads/{}", target)) {
-        return Ok(hash);
-    }
-
-    // Try as tag ref
-    if let Ok(hash) = crate::core::read_ref(repo_root, &format!("tags/{}", target)) {
-        return Ok(hash);
-    }
-
-    // Treat as raw hash
-    if target.len() >= 16 && target.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Ok(target.to_string());
-    }
-
-    Err(format!("Cannot resolve '{}' to a commit", target).into())
+    crate::core::revision::resolve(repo_root, target)
 }
 
 /// Move whatever HEAD is on to `commit_hash`.

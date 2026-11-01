@@ -126,7 +126,7 @@ pub fn execute_at(
                 // validates nothing, so `checkout typo` used to be reported as
                 // a missing object, which reads as a corrupt repository rather
                 // than a name that does not exist.
-                if !is_object_hash(&target) {
+                if !ObjectHash::is_valid_hex(&target) {
                     return Err(format!(
                         "'{}' is not a branch, a remote branch, or a commit hash. \
                          Branch names come from `branch`; a commit hash is {} hex characters.",
@@ -148,15 +148,6 @@ pub fn execute_at(
             }
         }
     }
-}
-
-/// Could `target` be a commit ID at all?
-///
-/// The object store looks hashes up by exact key -- it resolves no prefixes --
-/// so anything that is not the full hex form was never going to be found, and
-/// saying so beats reporting a missing object.
-fn is_object_hash(target: &str) -> bool {
-    target.len() == ObjectHash::HEX_LEN && target.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// What a target that is not a local branch turned out to be.

@@ -74,6 +74,18 @@ pub fn execute_at(
             let validator = AirgapValidator::new()?;
             validator.validate_transport(&url)?;
 
+            // Refuse a scheme with no transport here, rather than recording
+            // the remote and failing at the first fetch. `detect_transport`
+            // used to classify any unknown scheme as a local path, so
+            // `gopher://host/repo` was accepted, listed by `remote list`, and
+            // only became a problem later -- as an opaque GENERAL_ERROR, at a
+            // point far from the command that caused it.
+            if crate::network::transport::detect_transport(&url)
+                == crate::network::transport::TransportKind::Unsupported
+            {
+                return Err(crate::network::transport::refuse_unsupported_scheme(&url).into());
+            }
+
             if !AirgapConfig::is_airgap_mode() && crate::network::lit_protocol::is_lit_url(&url) {
                 let validator = NetworkValidator::new()?;
                 validator.validate_url(&url)?;

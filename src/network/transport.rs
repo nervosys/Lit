@@ -17,9 +17,50 @@ pub enum TransportKind {
     Https,
     Ssh,
     Lit,
+    /// A `<scheme>://` URL whose scheme this tool has no transport for.
+    ///
+    /// This used to be `Local`, because `Local` was the `else` arm.
+    Unsupported,
 }
 
-/// Detect the transport protocol from a URL
+/// The `<scheme>` of a `<scheme>://` URL, if it has a well-formed one.
+///
+/// A bare filesystem path has no `://` and so has no scheme: `E:/repos/x`,
+/// `../other-repo` and `\\server\share\repo` all answer `None` and stay
+/// local. So does `user@host:path`, the SCP form, which `is_ssh_url` claims
+/// before this is reached.
+pub fn url_scheme(url: &str) -> Option<&str> {
+    let (scheme, _) = url.split_once("://")?;
+    if scheme.is_empty()
+        || !scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-' || c == '.')
+    {
+        return None;
+    }
+    Some(scheme)
+}
+
+/// Detect the transport protocol from a URL.
+///
+/// `Local` is now chosen *positively*. It used to be the `else` arm, which
+/// meant any scheme this tool does not handle was classified as a local
+/// filesystem path: `resolve_path` then did `PathBuf::from("gopher://host/p")`
+/// and `canonicalize()`, so the failure arrived as "Cannot resolve remote
+/// path", which has no `suggestions()` arm and therefore reached the caller as
+/// `"message":"Operation failed"`.
+///
+/// Driven: `remote add weird gopher://192.168.1.50/repo` returned
+/// `"status":"ok"` and the remote was listed by `remote list`. The first sign
+/// of trouble came at `fetch`, as an opaque `GENERAL_ERROR` -- a remote
+/// recorded at one moment and discovered to be unusable at another, with
+/// nothing in between saying why. A typo like `htps://` or `ironvc://` took
+/// the same path.
+///
+/// A scheme is only ever matched here, never guessed at: `file://` is local
+/// because `resolve_path` strips it, a bare path is local because it has no
+/// scheme at all, and anything else with a `scheme://` is
+/// [`TransportKind::Unsupported`].
 pub fn detect_transport(url: &str) -> TransportKind {
     if crate::network::https::is_https_url(url) {
         TransportKind::Https
@@ -27,9 +68,26 @@ pub fn detect_transport(url: &str) -> TransportKind {
         TransportKind::Ssh
     } else if crate::network::lit_protocol::is_lit_url(url) {
         TransportKind::Lit
+    } else if url.starts_with("file://") {
+        TransportKind::Local
+    } else if url_scheme(url).is_some() {
+        TransportKind::Unsupported
     } else {
         TransportKind::Local
     }
+}
+
+/// Refuse a URL whose scheme has no transport, naming the ones that do.
+pub fn refuse_unsupported_scheme(url: &str) -> String {
+    format!(
+        "'{}' uses the scheme '{}://', which this tool has no transport for, so it could \
+         never be fetched from or pushed to. The schemes it does have are ironvcs:// and \
+         lit:// (the same protocol under two names), https://, http://, ssh://, file://, \
+         the SCP form user@host:path, and a plain filesystem path with no scheme at all. \
+         Nothing was recorded.",
+        url,
+        url_scheme(url).unwrap_or("")
+    )
 }
 
 /// Validate and resolve a remote URL, returning a local path for file-based
@@ -53,6 +111,7 @@ pub fn resolve_url(url: &str) -> Result<PathBuf, String> {
              Use RemoteRepo::open() for '{}' instead.",
             url
         )),
+        TransportKind::Unsupported => Err(refuse_unsupported_scheme(url)),
     }
 }
 
@@ -301,6 +360,7 @@ impl RemoteRepo {
                     conn: RefCell::new(conn),
                 })
             }
+            TransportKind::Unsupported => Err(refuse_unsupported_scheme(url)),
         }
     }
 
@@ -566,6 +626,84 @@ fn collect_known_hashes_from_store(store: &ObjectStore) -> HashSet<String> {
         .into_iter()
         .map(|h| h.as_str().to_string())
         .collect()
+}
+
+#[cfg(test)]
+mod transport_kind_tests {
+    use super::*;
+
+    #[test]
+    fn an_unknown_scheme_is_not_a_local_path() {
+        // `Local` used to be the `else` arm, so every one of these was
+        // classified as a filesystem path and failed later, opaquely.
+        for url in [
+            "gopher://192.168.1.50/repo",
+            "ftp://example.com/repo",
+            "s3://bucket/repo",
+            "htps://example.com/repo",
+            "ironvc://example.com/repo",
+        ] {
+            assert_eq!(
+                detect_transport(url),
+                TransportKind::Unsupported,
+                "{} must not be taken for a local path",
+                url
+            );
+        }
+    }
+
+    #[test]
+    fn the_schemes_with_transports_are_still_detected() {
+        assert_eq!(detect_transport("https://e.com/r"), TransportKind::Https);
+        assert_eq!(detect_transport("http://e.com/r"), TransportKind::Https);
+        assert_eq!(detect_transport("ssh://e.com/r"), TransportKind::Ssh);
+        assert_eq!(detect_transport("git@e.com:r"), TransportKind::Ssh);
+        assert_eq!(detect_transport("ironvcs://e.com/r"), TransportKind::Lit);
+        assert_eq!(detect_transport("lit://e.com/r"), TransportKind::Lit);
+        assert_eq!(detect_transport("file:///tmp/r"), TransportKind::Local);
+    }
+
+    #[test]
+    fn a_path_without_a_scheme_is_still_local() {
+        // The reason `Local` could not simply become an error: these are
+        // legitimate remotes and none of them has a scheme.
+        for url in [
+            "../other-repo",
+            "/srv/repos/thing",
+            "E:/repos/thing",
+            r"\\server\share\repo",
+            "relative/path",
+        ] {
+            assert_eq!(
+                detect_transport(url),
+                TransportKind::Local,
+                "{} is a path and must stay local",
+                url
+            );
+        }
+    }
+
+    #[test]
+    fn the_refusal_names_the_scheme_and_the_alternatives() {
+        let msg = refuse_unsupported_scheme("gopher://host/repo");
+        assert!(msg.contains("gopher://"), "names the scheme: {}", msg);
+        assert!(
+            msg.contains("ironvcs://"),
+            "names the native scheme: {}",
+            msg
+        );
+        assert!(msg.contains("Nothing was recorded"), "says so: {}", msg);
+    }
+
+    #[test]
+    fn url_scheme_only_matches_a_well_formed_scheme() {
+        assert_eq!(url_scheme("gopher://h/p"), Some("gopher"));
+        assert_eq!(url_scheme("git+ssh://h/p"), Some("git+ssh"));
+        assert_eq!(url_scheme("../path"), None);
+        assert_eq!(url_scheme("E:/path"), None);
+        assert_eq!(url_scheme("://nohost"), None);
+        assert_eq!(url_scheme("has space://h/p"), None);
+    }
 }
 
 #[cfg(test)]

@@ -202,6 +202,149 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Any unrecognised URL scheme was treated as a local filesystem path.**
+  `detect_transport` chose `TransportKind::Local` in its `else` arm, so a
+  scheme the tool has no transport for was classified as a path:
+  `resolve_path` then did `PathBuf::from("gopher://host/repo")` and
+  `canonicalize()`.
+
+  Driven: `remote add weird gopher://192.168.1.50/repo` returned
+  `"status":"ok"` and `remote list` showed it. The first sign of trouble was at
+  `fetch`, as `"code":"GENERAL_ERROR"`, `"message":"Operation failed"` and the
+  two generic suggestions -- "Cannot resolve remote path" has no
+  `suggestions()` arm. So a remote was recorded at one moment and found to be
+  unusable at another, with nothing in between saying why, and a one-character
+  typo took the same path: `htps://` and `ironvc://` were both accepted.
+
+  `Local` is now chosen *positively* -- `file://`, or a string with no
+  `scheme://` at all -- and anything else with a scheme is
+  `TransportKind::Unsupported`. `remote add` refuses it at add time, naming the
+  scheme it was given and every scheme that does work, and records nothing.
+  Driven after: `gopher://`, `htps://` and `ironvc://` all refused with
+  readable suggestions; `ironvcs://`, `lit://`, `https://`, `file://`, the SCP
+  form and a bare path all still accepted. The bare-path case has a test
+  listing five shapes, because that is what made the `else` arm hard to remove:
+  `../other-repo`, `E:/repos/thing` and `\\server\share\repo` are real
+  remotes and none of them has a scheme.
+
+- **`GET /api/v1/diff` discarded `ref1`, `ref2` and `word_diff`.** The route
+  passed `false, None, None` to a `diff::execute_at` that takes all three, so a
+  request naming two commits was answered with the working-tree diff.
+
+  Driven, and the reason this one is worse than the others in this family: in a
+  repository with commits A and B and a dirty working tree,
+  `GET /api/v1/diff?ref1=A&ref2=B` returned a response **byte-for-byte
+  identical** to `GET /api/v1/diff` with no parameters -- `BBB -> UNCOMMITTED`,
+  where `ironvcs diff <A> <B>` reports `AAA -> BBB`. Elsewhere in this release a
+  discarded argument at least changed a field in the response, as with
+  `POST /branch` falling through to `action:"list"`. Here there was nothing at
+  all for a caller to compare against: same status, same shape, different
+  question answered.
+
+  All three are now read. `ref2` without `ref1` is refused rather than silently
+  diffing the working tree, since a comparison with one side given is not a
+  request anyone meant.
+
+- **Every boolean GET parameter read `?x=1` as false, and every count read
+  `?count=abc` as the default.** `oneline`, `staged`, `stat` and `messages`
+  were `.map(|s| s == "true").unwrap_or(false)`, so `?oneline=1`,
+  `?oneline=yes` and `?oneline=TRUE` were silently false; `count` and `max`
+  were `.parse().ok().unwrap_or(default)`.
+
+  Now `query_flag` and `query_count`. Booleans accept `true/false`, `1/0`,
+  `yes/no` and `on/off`; absent is still false, which is the one case the caller
+  cannot have meant otherwise. Anything else is refused, naming the parameter
+  and what it accepts. Driven: `?oneline=1` now returns `"oneline":true`,
+  `?oneline=banana` and `?count=abc` are refused with readable suggestions, and
+  `?count=2` still returns two commits.
+
+  This is the `HEAD~abc` defect in a different surface -- an absent value and
+  an unparseable one becoming the same thing -- and it was recorded as
+  known-open one round ago with the note "not driven". It is driven now.
+
+- **Two machine-readable self-descriptions still named the product `lit`.**
+  `GET /api/v1` reported `"name":"lit"` at `"version":"3.0.0"`, and the
+  published ontology reported `protocols.cli.binary = "lit"`. Both driven.
+
+  The ontology one is the consequential half: it is the single field in the
+  whole contract that says *what command to run*, and an agent on an install
+  carrying only the primary binary would have been told to run a name it does
+  not have -- precisely the failure `src/progname.rs` exists to prevent, in the
+  one document written to be read by something that cannot ask. Both now use
+  `progname::DEFAULT`, the primary name rather than the invoked one, so a
+  remote caller is not told a different product name depending on which alias
+  the operator happened to type.
+
+- **`remote add` refused `ironvcs://` and accepted `lit://`.**
+  `NetworkValidator::validate_url` tested `url_parts.protocol != "lit"`, while
+  `lit_protocol::is_lit_url` -- the function that decides whether that
+  validator is consulted at all -- accepts both spellings. So the scheme this
+  project writes was rejected by the one code path that exists to enforce a
+  network policy, and the scheme kept for other people's config files was the
+  only one that worked. The rename's compatibility story, inverted.
+
+  Driven: in a fresh repository, `remote add legacy lit://192.168.1.50/repo`
+  returned `"status":"ok"`, and `remote add new ironvcs://192.168.1.50/repo` --
+  same host, same protocol, same everything but the spelling -- returned
+  `"code":"GENERAL_ERROR"`, `"message":"Operation failed"` and the two generic
+  suggestions. Nothing in the response named the scheme as the problem, and
+  nothing hinted that the other spelling would go through.
+
+  Both schemes are now accepted, from `lit_protocol::SCHEMES` rather than a
+  literal. Stated precisely, because the first draft of this entry overstated
+  it: `validate_url` has exactly one caller, and that call sits inside an
+  `is_lit_url` test, so a non-native URL never reaches it. Its new refusal is
+  defensive only -- correct, tested, and not on any path a caller can take
+  today. The behaviour change that a caller does see is that `ironvcs://` is
+  accepted. Refusing an unusable scheme is a separate fix, below.
+
+  Two related findings in the same module, fixed in the same change. The LAN
+  host allowlist loads from `~/.litconfig` -- no extension, so a third filename
+  distinct from both entries of `core::layout::USER_CONFIG_FILES` -- and after
+  the rename it had no new-name path whatsoever: the only file in which a
+  network policy is written down was reachable under the old name alone. It now
+  looks for `~/.ironvcsconfig` first and falls back to `~/.litconfig`, the same
+  precedence the other user config already had, so an existing file keeps
+  working. Two of the module's messages named the old file and now name both.
+
+- **A malformed revision moved a ref to a commit nobody named, and said it
+  worked.** `HEAD~N` and `HEAD^` were parsed in three places --
+  `reset::execute_resolve`, public and already used by `revert`, and
+  byte-identical private copies in `cherry_pick` and `rebase` -- all three doing
+  `target[5..].parse().unwrap_or(1)`. An empty suffix and an unparseable one
+  were indistinguishable, and both meant one commit back.
+
+  Driven in a five-commit repository, before:
+
+  | given | resolved to | git resolves to |
+  | --- | --- | --- |
+  | `reset HEAD~abc` | `HEAD~1`, reported `"status":"ok"` | refusal |
+  | `reset HEAD^^` | `HEAD~1` | `HEAD~2` |
+  | `reset HEAD^2` | `HEAD~2` | second parent of a merge |
+  | `reset <16 hex chars>` | accepted, then `REF_NOT_FOUND` whose suggestions name `branch`, `tag` and `remote list` | refusal naming the length |
+
+  The first line is the defect: a typo in a revision moved a branch to a commit
+  the caller had not asked for, and reported success. The default was not
+  wrong to exist -- bare `HEAD^` really does mean one commit back -- it was
+  wrong to be reachable by a suffix that had been given and not understood.
+
+  Now `core::revision::resolve`, one parser, called by all four commands.
+  `HEAD~` and `HEAD^` alone mean one; `HEAD~N` means N; `^` repeated k times
+  means k, which it did not before; `HEAD^N` for N above 1 is **refused**
+  rather than silently given this tool's meaning instead of git's, and the
+  refusal names both meanings and the `HEAD~N` form that is unambiguous. A
+  revision beyond the start of history is refused with how far back history
+  goes. Each refusal has a `suggestions()` arm added in the same change and
+  verified through the binary, because `Display` sanitizes a message without
+  one to "Operation failed".
+
+  `ObjectHash::is_valid_hex` is the other half: the three copies accepted any
+  16-or-more hex characters, so a short hash became a missing *reference* and
+  the caller was told to go and look at branch names. `checkout` had fixed
+  exactly this, with `is_object_hash`, private to `checkout.rs` -- the sixth
+  instance in this release of a correct implementation sitting beside callers
+  who wrote their own. `checkout` now calls the shared one too.
+
 - **Committing on a detached HEAD moved `main` and orphaned its tip.** Ten
   commands resolved the branch to write with
   `get_current_branch(..).unwrap_or_else(|_| "main".to_string())`.
@@ -2084,23 +2227,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   means choosing an argument shape that serves both, and that was not worth
   doing to two tested destructive commands while the suite was red for a third.
 
-- **`HEAD~` and `HEAD^` revisions are parsed three times, and a typo resolves
-  to a different commit.** `reset::execute_resolve` is public and already used
-  by `revert`; `cherry_pick::resolve_rev` and `rebase::resolve_rev` are private
-  copies of it. All three do `target[5..].parse().unwrap_or(1)`.
-
-  Driven: in a five-commit repository, `reset HEAD~abc` reports
-  `"HEAD is now at ... four"` -- it silently resolved to `HEAD~1`. A malformed
-  revision moves a ref to a commit the caller did not name and reports success.
-  The default exists to make bare `HEAD^` mean one commit back, which it does
-  correctly; the defect is that an empty suffix and an unparseable one are
-  indistinguishable.
-
-  Separately, `HEAD^2` resolves to two commits back. In git `HEAD^2` is the
-  *second parent* of a merge, not the grandparent, so this silently returns a
-  different commit than git would for the same string -- in a tool that treats
-  git interoperability as a goal.
-
 - **The HTTP server drops wrong-typed arguments, and one case reports success
   for an operation nobody asked for.** `mcp_serve.rs` and `batch.rs` parse
   request fields through typed accessors -- `flag`, `text`, `required_text`,
@@ -2147,6 +2273,86 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `oneline`, `staged`, `stat` and `messages` are all
   `.map(|s| s == "true").unwrap_or(false)`, so `?oneline=1` and `?oneline=yes`
   are silently false, and `?count=abc` is silently 10. Not driven.
+
+- **The typed request accessors exist twice and are used on two of three
+  surfaces.** `mcp_serve.rs` and `batch.rs` each hold their own `wrong_type`,
+  `flag`, `text`, `required_text` and `count` -- same crate, same purpose,
+  separate code. They have already drifted: `batch::wrong_type` interpolates
+  the caller's *value* into the error message, where `mcp_serve::wrong_type`
+  interpolates only the value's *type*. `serve.rs` holds neither copy and
+  parses the same fields with raw `.and_then(|v| v.as_bool()).unwrap_or(false)`,
+  which is the divergence recorded below.
+
+  Whoever collapses these should know that both existing `suggestions()` arms
+  for these errors tell the caller to use `tools/list`, which exists only over
+  MCP. Sharing the messages without first making those arms surface-neutral
+  would start telling HTTP and batch callers to run a method their transport
+  does not have -- so the error text, not just the parsing, is part of the
+  change.
+
+- **An error message is invisible by default, and the arm list has grown to
+  110 guards.** `Display` sanitizes `LitError::General` to "Operation failed"
+  unless `suggestions()` has an arm whose guard matches the message, so the
+  default outcome for a newly written error is that no caller ever reads it.
+  This release has shipped that defect, found it, and then shipped it again
+  inside the same session.
+
+  Swept: of 424 authored error messages across `src/` (excluding tests and
+  `errors.rs` itself), 303 match no guard. The per-directory split is
+  `src/commands` 284 sites / 223 unmatched, `src/identity` 32 / 30,
+  `src/network` 24 / 16, `src/crypto` 18 / 15, `src/core` 16 / 8. The sweep did
+  not hand-verify each site and many are not `LitError` at all -- a bare
+  `Err(format!(..))` takes whatever error type the function returns -- so 303 is
+  an upper bound on the problem, not a defect count. It is recorded because the
+  *ratio* is the finding: in the directory holding every command, four out of
+  five authored messages are unreadable, and nothing about writing one tells you
+  so.
+
+  The arm list is also now 110 guards matched by `contains`, `starts_with`,
+  `ends_with` and exact equality, several of them broad enough to catch
+  messages they were not written for -- `Repository` with `contains("not
+  found")`, for one. Adding arms one at a time has reached the point where the
+  mechanism costs more than it returns.
+
+  What this wants is the opposite default: an error carries its own
+  caller-facing text and sanitization is opt-in for the cases that genuinely
+  leak internals, rather than every message being hidden until someone
+  remembers to add a guard for it. That is a change to the error type touching
+  every construction site, so it is recorded rather than attempted here.
+
+- **The HTTP surface validates less than the MCP surface for the same
+  operations.** With the GET parameters now strict, what remains is the POST
+  bodies, where a wrongly typed value is still replaced by a default rather
+  than refused: `commit.author`, `snapshot.author`, `merge.strategy` and
+  `branch.name` become `None`, and `checkout.create` and `branch.delete` become
+  `false`. The MCP server refuses all six. `POST /api/v1/branch` with
+  `{"name": 42}` is still the worst of them -- `None` is also how "no name
+  given" is spelled, so the command switches from creating a branch to listing
+  them and returns `"status":"ok"` with `action:"list"`.
+
+  Two smaller asymmetries from the same inventory. `serve.rs` does not read
+  `branch`'s `all` flag at all, where MCP and batch both do. And `serve.rs`
+  calls the search limit `max` where MCP calls it `max_results`, so the same
+  logical argument has two names depending on the transport; renaming either is
+  a breaking change to a published surface and is left for a decision rather
+  than taken here.
+
+  Three further findings recorded without being fixed, all from driving or from
+  the inventory rather than from reading:
+
+  - `POST /api/v1/add` with a wrongly typed `files` answers `Missing 'files'
+    array`. The field was not missing. This is the same misdiagnosis shape as
+    the `checkout`/`branch` refusals: the guard fires correctly and then
+    describes a different problem.
+  - `POST /api/v1/transport/objects` writes each object inside the loop, so a
+    malformed entry halfway through returns an error with the earlier objects
+    already written. The batch is partially applied and the response does not
+    say how far it got.
+  - `batch::wrong_type` interpolates the caller's JSON *value* into the error
+    message with no length cap, where `mcp_serve::wrong_type` interpolates only
+    the value's type via `json_type`. The two copies have drifted, and the
+    `batch` side will echo an arbitrarily large submitted value back into an
+    error string.
 
 - **`stash` does not remove files absent from the stashed tree.** `checkout`
   and `reset --hard` were both fixed in this release; `stash` was not.

@@ -439,7 +439,13 @@ pub(crate) fn route_request(
         // Discovery
         (Method::Get, "/api/v1") | (Method::Get, "/api/v1/") => {
             let info = serde_json::json!({
-                "name": "lit",
+                // Was the literal "lit". Driven: `GET /api/v1` on a 3.0.0
+                // server reported `"name":"lit"` -- the discovery document an
+                // agent reads first, naming the product by its pre-rename
+                // name. The primary name rather than `progname::get()`, so a
+                // remote caller is not told a different product name
+                // depending on which alias the operator happened to type.
+                "name": crate::progname::DEFAULT,
                 "version": env!("CARGO_PKG_VERSION"),
                 "api_version": "v1",
                 "endpoints": [
@@ -472,12 +478,8 @@ pub(crate) fn route_request(
         }
 
         (Method::Get, "/api/v1/log") => {
-            let count = parse_query_param(url, "count")
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(10);
-            let oneline = parse_query_param(url, "oneline")
-                .map(|s| s == "true")
-                .unwrap_or(false);
+            let count = query_count(url, "count", 10)?;
+            let oneline = query_flag(url, "oneline")?;
             let resp = commands::log::execute_at(repo_root.to_path_buf(), count, oneline)?;
             Ok((200, resp.to_json_output()))
         }
@@ -488,13 +490,38 @@ pub(crate) fn route_request(
         }
 
         (Method::Get, "/api/v1/diff") => {
-            let staged = parse_query_param(url, "staged")
-                .map(|s| s == "true")
-                .unwrap_or(false);
-            let stat = parse_query_param(url, "stat")
-                .map(|s| s == "true")
-                .unwrap_or(false);
-            let resp = commands::diff::execute_at(repo_root.to_path_buf(), staged, stat, false, None, None)?;
+            let staged = query_flag(url, "staged")?;
+            let stat = query_flag(url, "stat")?;
+            // `ref1`, `ref2` and `word_diff` were never read. The route passed
+            // `false, None, None` to a function that takes all three, so
+            // `GET /api/v1/diff?ref1=A&ref2=B` returned a byte-for-byte
+            // identical response to `GET /api/v1/diff` with no parameters at
+            // all: the working-tree diff, with `"status":"ok"` and nothing to
+            // say the two named commits had been discarded.
+            //
+            // Driven, in a repository with commits A and B and a dirty working
+            // tree: the HTTP route reported `BBB -> UNCOMMITTED` for a request
+            // that named A and B, where `ironvcs diff <A> <B>` reports
+            // `AAA -> BBB`. An agent comparing two commits over HTTP was given
+            // the uncommitted working-tree diff instead, and had no way to
+            // tell.
+            let word_diff = query_flag(url, "word_diff")?;
+            let ref1 = parse_query_param(url, "ref1");
+            let ref2 = parse_query_param(url, "ref2");
+            if ref1.is_none() && ref2.is_some() {
+                return Err(invalid_field(
+                    "ref1",
+                    "`ref2` was sent without `ref1`, so there is nothing to compare it against. A one-sided comparison is refused rather than silently diffing the working tree.",
+                ));
+            }
+            let resp = commands::diff::execute_at(
+                repo_root.to_path_buf(),
+                staged,
+                stat,
+                word_diff,
+                ref1,
+                ref2,
+            )?;
             Ok((200, resp.to_json_output()))
         }
 
@@ -530,13 +557,9 @@ pub(crate) fn route_request(
             if query.is_empty() {
                 return Err(invalid_field("q", "Missing query parameter 'q'"));
             }
-            let messages = parse_query_param(url, "messages")
-                .map(|s| s == "true")
-                .unwrap_or(false);
+            let messages = query_flag(url, "messages")?;
             let metadata = parse_query_param(url, "metadata");
-            let max = parse_query_param(url, "max")
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(100);
+            let max = query_count(url, "max", 100)?;
             let resp = commands::search::execute_at(repo_root.to_path_buf(), query, messages, metadata, max)?;
             Ok((200, resp.to_json_output()))
         }
@@ -895,6 +918,55 @@ fn parse_query_param(url: &str, key: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Read a boolean query parameter, refusing a value that is not one.
+///
+/// Every boolean GET parameter was `.map(|s| s == "true").unwrap_or(false)`,
+/// so `?oneline=1`, `?oneline=yes` and `?oneline=TRUE` were all silently
+/// false. The caller asked for one-line output and got full output with
+/// `"status":"ok"` -- the same shape as every other defect in this release:
+/// an argument discarded, a different operation run, success reported.
+///
+/// Absent still means false. That is the documented default for all of these
+/// and is the one case where the caller cannot have meant anything else.
+fn query_flag(url: &str, key: &str) -> Result<bool, crate::errors::LitError> {
+    match parse_query_param(url, key) {
+        None => Ok(false),
+        Some(value) => match value.as_str() {
+            "true" | "1" | "yes" | "on" => Ok(true),
+            "" | "false" | "0" | "no" | "off" => Ok(false),
+            other => Err(invalid_field(
+                key,
+                format!(
+                    "`{}` must be a boolean -- true/false, 1/0, yes/no or on/off -- and '{}' was sent. A query parameter that is not understood is refused rather than read as false, because reading it as false answers a different question and reports success.",
+                    key, other
+                ),
+            )),
+        },
+    }
+}
+
+/// Read a numeric query parameter, refusing a value that is not a number.
+///
+/// Was `.and_then(|s| s.parse::<usize>().ok()).unwrap_or(default)`, so
+/// `?count=abc` silently became the default. This is the same shape as the
+/// `HEAD~abc` revision defect fixed in `core::revision`: an absent value and
+/// an unparseable one became the same thing, and only one of the two is a
+/// caller who wants the default.
+fn query_count(url: &str, key: &str, default: usize) -> Result<usize, crate::errors::LitError> {
+    match parse_query_param(url, key) {
+        None => Ok(default),
+        Some(value) => value.parse::<usize>().map_err(|_| {
+            invalid_field(
+                key,
+                format!(
+                    "`{}` must be a non-negative whole number, and '{}' was sent. A query parameter that is not understood is refused rather than replaced by the default of {}, because the default answers a different question and reports success.",
+                    key, value, default
+                ),
+            )
+        }),
+    }
 }
 
 /// Validate a ref name (branch, tag) — alphanumeric, hyphens, underscores, dots, slashes.

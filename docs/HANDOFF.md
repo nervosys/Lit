@@ -1483,6 +1483,174 @@ the second use is also the moment that feels least worth the detour.** Four
 lines is below everyone's threshold for extracting a function, which is exactly
 how the six copies of the tree walk got there.
 
+### One string, two meanings, and the parser picked one silently
+
+`HEAD^2` means the second parent of a merge commit in git. It meant two commits
+back here. Both are defensible readings of the characters; what is not
+defensible is choosing between them without saying so, because a caller who
+copied the string out of git documentation gets a different commit and a
+`"status":"ok"`.
+
+This is worth separating from the ordinary parser bug it sat next to.
+`HEAD~abc` resolving to `HEAD~1` is a defect on its own terms -- nobody wants
+a typo to move a branch -- and any reviewer would call it one. `HEAD^2` is not:
+the code does something precise and documented-in-its-own-terms, and it is
+still wrong, because the string already had an owner. **When a syntax is
+borrowed, the borrowed meaning is the specification, and a divergence is a
+defect even when the local behaviour is self-consistent.** The repair is a
+refusal rather than a reinterpretation: `HEAD^N` for N above 1 now names both
+meanings and points at `HEAD~N`, which the two tools agree on. Guessing the
+caller meant git would have been the same mistake in the other direction.
+
+The practical test, cheap enough to apply every time: for each syntax this tool
+accepts because git accepts it, write down what git does with it, and diff.
+
+### The compatibility contract was only ever driven from the old name
+
+`remote add origin ironvcs://192.168.1.50/repo` was refused. The same command
+with `lit://192.168.1.50/repo` -- the same host, the same protocol, the
+pre-rename spelling -- was accepted. `NetworkValidator::validate_url` tested
+`url_parts.protocol != "lit"`, while `is_lit_url`, the function that decides
+whether that validator is consulted at all, accepted both spellings.
+
+So the rename's compatibility story was not merely incomplete, it was
+inverted: the name the project writes was rejected and the name kept for
+other people's config files was the only one that worked. And the refusal
+reached the caller as `"message":"Operation failed"` with the two generic
+suggestions, so nothing in the response identified the scheme, let alone
+mentioned that the other spelling of the same protocol would go through.
+
+The reason this survived is the useful part. A rename gets tested by asking
+"does the old name still work" -- that is the thing felt to be at risk, it is
+what the compatibility table in `§ -2` is a list of, and every one of those
+checks passes while a path like this one is wrong. **A compatibility check has
+two directions and only one of them is the one you worry about.** For each
+entry in that table, the new name has to be driven through the same code path
+as the old one, and preferably through the path that *enforces* something,
+because that is where a name is compared rather than merely carried.
+
+Two more things in the same module, found by looking once the first was known.
+The LAN host allowlist loads from `~/.litconfig` -- no extension, so a third
+filename distinct from both entries of `core::layout::USER_CONFIG_FILES` -- and
+after the rename it had no new-name path at all: the one file in which a
+network policy is written down was reachable only under the old name. Two of
+its messages pointed the reader at that name as well. The fix gives it
+new-name-first precedence, the way the other user config already had.
+
+### The sixth and seventh copies, and the one that was already found
+
+The release's running theme reached seven. `checkout::is_object_hash` -- full
+hex length, with a comment explaining that the object store resolves no
+prefixes, so a short hash is never found -- was private to `checkout.rs` while
+the three revision resolvers accepted any sixteen-or-more hex characters and
+then failed with `REF_NOT_FOUND`, whose suggestions send the caller to look at
+branch and tag listings for what was plainly a commit prefix. It is now
+`ObjectHash::is_valid_hex` and `checkout` calls it too.
+
+The seventh is still open and is the clearest case yet, because neither copy is
+hidden: `mcp_serve.rs` and `batch.rs` each hold their own `wrong_type`, `flag`,
+`text`, `required_text` and `count`, in the same crate, written for the same
+purpose. They have already drifted -- `batch::wrong_type` interpolates the
+caller's *value* into the error where `mcp_serve::wrong_type` interpolates only
+its *type*. `serve.rs` has neither copy and parses the same fields raw.
+
+A note for whoever collapses them, because it is the kind of thing that turns a
+tidy-up into a regression: both existing `suggestions()` arms for these errors
+tell the caller to use `tools/list`, which exists only over MCP. Sharing the
+messages without making those arms surface-neutral would start telling HTTP and
+batch callers to run a method their transport does not have.
+
+### The `else` arm is where a fail-open default hides
+
+`detect_transport` had four branches and an `else`. The four tested for a
+scheme; the `else` returned `Local`. So "I did not recognise this" and "this is
+a filesystem path" were the same answer, and `gopher://192.168.1.50/repo` was
+handed to `PathBuf::from` and `canonicalize()`.
+
+What makes this worth a section rather than a line in the changelog is how
+ordinary it looks. There is no wrong comparison, no missing check, no stale
+assumption. Every branch is correct. The defect is the *shape*: one of the four
+possible answers was also serving as "none of the above", so the two could
+never be told apart. The repair is one line of classification -- `Local` is now
+chosen for `file://` or for a string with no `scheme://` at all -- plus a fifth
+variant for the case that previously had nowhere to go.
+
+**When a classifier's last arm is a value rather than an error, check whether
+that value is a real answer somewhere else.** If it is, the classifier cannot
+fail, which sounds like robustness and means every unrecognised input is
+silently relabelled as whatever that arm says. `Local` was a real answer. So
+was `"main"` in the detached-HEAD class, and `1` in the `HEAD~` parser, and
+`None` in `POST /branch`. That is four instances this release of the same
+sentence: *the default collided with a meaning something else already had.*
+
+The cost of the collision is paid somewhere else, too, which is why it survived
+so long. `remote add` reported success; the failure surfaced at the first
+`fetch`, as an opaque `GENERAL_ERROR`, in a different command on a different
+day. A guard that refuses at the moment of the mistake is worth more than a
+correct failure later, and the fix refuses at `remote add`.
+
+### A refusal that no caller can reach is not a fix, and I wrote that down wrong
+
+The `validate_url` scheme fix is correct and tested, and nothing reaches it.
+`validate_url` has exactly one call site, and that call sits inside an
+`is_lit_url` test, so a non-native URL never arrives. The useful half of the
+change is that `ironvcs://` is now *accepted*; the new refusal is defensive.
+
+I had written the changelog entry as though a caller would see that refusal --
+"names both accepted spellings and has a `suggestions()` arm", true of the code
+and misleading about the behaviour. It was corrected only because driving a
+`gopher://` URL to check the refusal returned `"status":"ok"` instead, which is
+how I learned the path was unreachable. **Verifying a fix is the cheapest way
+to find out whether the thing you fixed was on a path at all** -- the same
+lesson as `§ Driving a fix is a better bug-finder than auditing for one`, one
+step further back: driving did not find a new bug here, it found that my
+description of the old one was wrong.
+
+The general form, for a codebase with this much defensive code in it: a guard's
+reachability is part of the claim. "I added a check" and "callers now get a
+better error" are different statements, and only the second one needs a call
+path.
+
+### Identical responses to different questions
+
+`GET /api/v1/diff?ref1=A&ref2=B` returned a response byte-for-byte identical to
+`GET /api/v1/diff` with no parameters. The route passed `false, None, None` to a
+function taking `word_diff, ref1, ref2`, so the two named commits were
+discarded and the working-tree diff came back with `"status":"ok"`.
+
+This is the worst member of a family this release has found repeatedly, and the
+ranking is worth keeping. When `POST /branch` dropped a wrongly typed `name` it
+at least returned `action:"list"` -- a different field, something a careful
+caller could notice. Here there was nothing: same status, same shape, same
+field set, different question answered. **An argument that is dropped silently
+is bad; an argument whose dropping leaves the response indistinguishable is
+worse, because no amount of care at the call site can detect it.** Worth asking
+of any defaulted argument: if this default is used, does the response differ
+from the one the caller expected in any way they could see?
+
+### A sweep whose ratio is the finding
+
+The error-message sweep returned 424 authored messages with 303 matching no
+`suggestions()` guard, and was candid that it had not hand-verified them and
+that many were not `LitError` at all. Three hundred unverified sites is not a
+work queue, and treating it as one would have been the trap.
+
+The number that matters is the ratio in `src/commands`: 284 messages, 223
+unreadable. Four out of five authored messages in the directory holding every
+command cannot be read by a caller, and nothing about writing one tells the
+author so. That reframes the recurring `suggestions()` defect from "people keep
+forgetting the arm" into "the mechanism's default is wrong" -- and a default
+that is wrong four times in five is not a discipline problem, which is the
+conclusion `§ The third missing-suggestions() arm, and why discipline is not
+the fix` reached about three instances and did not follow far enough.
+
+So the entry in `CHANGELOG.md` proposes inverting it: an error carries its own
+caller-facing text, and sanitization becomes opt-in for messages that really do
+leak internals. That touches every construction site, which is why it is
+recorded rather than done. **A delegated sweep that returns a number too large
+to act on has still earned its cost if the number changes what you think the
+problem is.**
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

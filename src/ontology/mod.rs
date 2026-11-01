@@ -1357,7 +1357,14 @@ fn build_workflows() -> Vec<Workflow> {
 fn build_protocols() -> Protocols {
     Protocols {
         cli: CliProtocol {
-            binary: "lit",
+            // Was the literal "lit". Driven:
+            // `/ontology/protocols/cli/binary` reported "lit" on a 3.0.0
+            // build. This is the one field in the whole machine-readable
+            // contract that says what command to run, and an agent on an
+            // install that has only the primary binary would have been told to
+            // run a name it does not have -- exactly the failure
+            // `progname.rs` was written to prevent.
+            binary: crate::progname::DEFAULT,
             global_flags: vec![
                 flag("--json", "Output as JSON (default)"),
                 flag("--human", "Output as human-readable text"),

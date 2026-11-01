@@ -51,8 +51,27 @@ impl ObjectHash {
     }
 
     /// Create from a hex string
+    ///
+    /// Validates nothing: the string becomes the key the object store is asked
+    /// for. Call [`ObjectHash::is_valid_hex`] first on anything a caller
+    /// supplied, or a typo is reported as a missing object, which reads as a
+    /// corrupt repository rather than as a name that does not exist.
     pub fn from_hex(hex: String) -> Self {
         ObjectHash(hex)
+    }
+
+    /// Could `candidate` be a commit ID at all?
+    ///
+    /// The object store looks hashes up by exact key -- it resolves no
+    /// prefixes -- so anything that is not the full hex form was never going to
+    /// be found, and saying so beats reporting a missing object.
+    ///
+    /// This was `checkout::is_object_hash`, private, while the three revision
+    /// resolvers accepted any 16-or-more hex characters and then failed with
+    /// "Reference not found", whose suggestions point the caller at branch and
+    /// tag listings for what was clearly a commit prefix.
+    pub fn is_valid_hex(candidate: &str) -> bool {
+        candidate.len() == ObjectHash::HEX_LEN && candidate.chars().all(|c| c.is_ascii_hexdigit())
     }
 
     /// Get short hash (first 16 characters for quantum-resistant display)

@@ -3,6 +3,7 @@ pub mod layout;
 pub mod merge;
 pub mod objects;
 pub mod refs;
+pub mod revision;
 pub mod worktree;
 
 pub use layout::{metadata_dir, Layout};

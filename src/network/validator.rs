@@ -40,6 +40,9 @@ impl Default for NetworkConfig {
     }
 }
 
+/// The LAN policy file, new name first. See [`NetworkConfig::config_path`].
+pub const CONFIG_FILES: [&str; 2] = [".ironvcsconfig", ".litconfig"];
+
 impl NetworkConfig {
     /// Load configuration from file
     pub fn load() -> Result<Self, String> {
@@ -55,10 +58,24 @@ impl NetworkConfig {
         toml::from_str(&content).map_err(|e| format!("Failed to parse config: {}", e))
     }
 
-    /// Get the config file path
+    /// Get the config file path.
+    ///
+    /// New name first, old name second, the same precedence
+    /// `core::layout::USER_CONFIG_FILES` uses for the other user config. This
+    /// file predates that list and is not in it: after the rename the LAN host
+    /// allowlist -- the one place a network policy is written down -- was
+    /// readable only under the pre-rename name, with no new-name path at all.
+    /// Note it is `.litconfig`, with no extension, so it is a third file
+    /// distinct from both entries of `USER_CONFIG_FILES`.
     fn config_path() -> Result<PathBuf, String> {
         let home = dirs::home_dir().ok_or("Could not find home directory")?;
-        Ok(home.join(".litconfig"))
+        for name in CONFIG_FILES {
+            let candidate = home.join(name);
+            if candidate.exists() {
+                return Ok(candidate);
+            }
+        }
+        Ok(home.join(CONFIG_FILES[0]))
     }
 
     /// Save configuration to file
@@ -70,6 +87,37 @@ impl NetworkConfig {
 
         fs::write(&config_path, content).map_err(|e| format!("Failed to write config: {}", e))
     }
+}
+
+/// Is `scheme` (written with its `://`) one of the native-transport spellings?
+///
+/// `is_lit_url` is what decides whether [`NetworkValidator::validate_url`] is
+/// consulted at all, and it accepts both `ironvcs://` and `lit://`. This used
+/// to be `url_parts.protocol != "lit"` inline, which refused the scheme this
+/// project writes while accepting the one kept for compatibility -- the
+/// rename's compatibility story exactly inverted, in the one code path that
+/// exists to enforce a network policy.
+fn is_native_scheme(scheme: &str) -> bool {
+    crate::network::lit_protocol::SCHEMES.contains(&scheme)
+}
+
+/// Refuse a scheme this validator does not handle.
+///
+/// Driven before the fix: `remote add origin ironvcs://192.168.1.50/repo` was
+/// refused while `lit://192.168.1.50/repo` on the same host was accepted, and
+/// the refusal reached the caller as `"message":"Operation failed"` with only
+/// the generic suggestions. Nothing in the response said the scheme was the
+/// problem, let alone that the other spelling of the same protocol worked. The
+/// message names both, and `errors.rs` has an arm for it.
+fn refuse_scheme(scheme: &str) -> String {
+    format!(
+        "'{}' is not a native-transport scheme, so it is not a LAN operation this validator \
+         can check. The accepted schemes are {} and {}, which are the same protocol under two \
+         names.",
+        scheme,
+        crate::network::lit_protocol::SCHEMES[0],
+        crate::network::lit_protocol::SCHEMES[1]
+    )
 }
 
 /// URL validator for LAN-only access
@@ -89,12 +137,10 @@ impl NetworkValidator {
         // Parse the URL
         let url_parts = self.parse_url(url)?;
 
-        // Check protocol
-        if url_parts.protocol != "lit" {
-            return Err(format!(
-                "Invalid protocol '{}'. Only 'lit://' protocol is allowed for LAN operations",
-                url_parts.protocol
-            ));
+        // Check protocol -- both spellings of it, not just the old one.
+        let scheme = format!("{}://", url_parts.protocol);
+        if !is_native_scheme(&scheme) {
+            return Err(refuse_scheme(&scheme));
         }
 
         // Validate host
@@ -142,7 +188,7 @@ impl NetworkValidator {
 
         Err(format!(
             "Host '{}' is not in the allowed LAN hosts list. \
-             Configure allowed hosts in ~/.litconfig",
+             Configure allowed hosts in ~/.ironvcsconfig (or ~/.litconfig)",
             host
         ))
     }
@@ -165,7 +211,7 @@ impl NetworkValidator {
 
         Err(format!(
             "IP address '{}' is not in any allowed LAN network range. \
-             Configure allowed networks in ~/.litconfig",
+             Configure allowed networks in ~/.ironvcsconfig (or ~/.litconfig)",
             ip
         ))
     }
@@ -234,6 +280,33 @@ mod tests {
         let ip: Ipv4Addr = "192.168.1.100".parse().unwrap();
         assert!(validator.ip_in_cidr(&ip, "192.168.0.0/16").unwrap());
         assert!(!validator.ip_in_cidr(&ip, "10.0.0.0/8").unwrap());
+    }
+
+    #[test]
+    fn both_spellings_of_the_native_scheme_are_accepted() {
+        // `ironvcs://` was refused and `lit://` accepted, which is the
+        // compatibility contract backwards.
+        assert!(is_native_scheme("ironvcs://"));
+        assert!(is_native_scheme("lit://"));
+    }
+
+    #[test]
+    fn other_schemes_are_refused_and_the_refusal_names_both() {
+        for scheme in ["http://", "https://", "ssh://", "file://", "ironvc://"] {
+            assert!(!is_native_scheme(scheme), "{} is not native", scheme);
+        }
+        let msg = refuse_scheme("http://");
+        assert!(
+            msg.contains("ironvcs://") && msg.contains("lit://"),
+            "the refusal must name both accepted spellings, got: {}",
+            msg
+        );
+    }
+
+    #[test]
+    fn the_lan_policy_file_is_looked_for_under_the_new_name_first() {
+        assert_eq!(CONFIG_FILES[0], ".ironvcsconfig");
+        assert_eq!(CONFIG_FILES[1], ".litconfig");
     }
 
     #[test]
