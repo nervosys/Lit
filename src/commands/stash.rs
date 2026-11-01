@@ -311,15 +311,19 @@ fn apply_stash_entry(
     // temporary files and renaming them would fix that. It does remove the
     // failure that an unreadable object store actually produces, which is the
     // one a corrupt or partially-fetched repository hits.
+    //
+    // The walk was also one level deep -- `te.object_type == "blob"` with no
+    // branch for a subtree -- so a stash of a modified file inside a
+    // subdirectory restored nothing for that file. The recursion now comes from
+    // `core::diff::collect_tree_blobs`, the one walk in the crate.
+    let blobs = crate::core::diff::collect_tree_blobs(&tree, &store, "")?;
     let mut to_write: Vec<(std::path::PathBuf, Vec<u8>)> = Vec::new();
-    for te in &tree.entries {
-        if te.object_type == "blob" {
-            let blob = match store.read(&te.hash)? {
-                Object::Blob(b) => b,
-                _ => continue,
-            };
-            to_write.push((repo_root.join(&te.name), blob.content));
-        }
+    for (path, hash, _mode) in &blobs {
+        let blob = match store.read(hash)? {
+            Object::Blob(b) => b,
+            _ => continue,
+        };
+        to_write.push((repo_root.join(path), blob.content));
     }
 
     for (full_path, content) in &to_write {
@@ -336,9 +340,14 @@ fn apply_stash_entry(
         _ => return Err("Invalid stash: index not a tree".into()),
     };
 
+    // Keyed by full path, for the reason given in `reset_index_to_tree`: an
+    // index that records `sub` as a blob makes `status` call `fs::read` on a
+    // directory. This is a different tree from the working-tree one above --
+    // a stash stores the index and the working tree separately -- so it needs
+    // its own walk, not the `blobs` from earlier in this function.
     let mut index = Index::new();
-    for te in &index_tree.entries {
-        index.add(te.name.clone(), te.hash.to_string(), te.mode.clone());
+    for (path, hash, mode) in crate::core::diff::collect_tree_blobs(&index_tree, &store, "")? {
+        index.add(path, hash.to_string(), mode);
     }
     index.save(repo_root)?;
 
@@ -362,27 +371,37 @@ fn restore_to_commit(
         _ => return Err("Not a tree".into()),
     };
 
-    // Update working directory files
-    for te in &tree.entries {
-        if te.object_type == "blob" {
-            let blob = match store.read(&te.hash)? {
-                Object::Blob(b) => b,
-                _ => continue,
-            };
-            let full_path = repo_root.join(&te.name);
-            if let Some(parent) = full_path.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("Failed to create directory: {}", e))?;
-            }
-            fs::write(&full_path, &blob.content)
-                .map_err(|e| format!("Failed to write file: {}", e))?;
-        }
+    // Put the working tree back to this commit.
+    //
+    // This walked one level deep, so `stash push` left a modified file inside a
+    // subdirectory exactly as it was while reporting "Saved working directory
+    // and index state". It is the half of the round trip that made
+    // `a_nested_file_is_stashed_and_restored` pass: the file looked correctly
+    // restored after a pop because the push had never reverted it. Two defects
+    // cancelling, and the test asserted the right thing throughout -- see
+    // `docs/HANDOFF.md`.
+    let blobs = crate::core::diff::collect_tree_blobs(&tree, &store, "")?;
+
+    let mut to_write: Vec<(std::path::PathBuf, Vec<u8>)> = Vec::new();
+    for (path, hash, _mode) in &blobs {
+        let blob = match store.read(hash)? {
+            Object::Blob(b) => b,
+            _ => continue,
+        };
+        to_write.push((repo_root.join(path), blob.content));
     }
 
-    // Reset index
+    for (full_path, content) in &to_write {
+        if let Some(parent) = full_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Failed to create directory: {}", e))?;
+        }
+        fs::write(full_path, content).map_err(|e| format!("Failed to write file: {}", e))?;
+    }
+
+    // Reset index, keyed by full path.
     let mut index = Index::new();
-    for te in &tree.entries {
-        index.add(te.name.clone(), te.hash.to_string(), te.mode.clone());
+    for (path, hash, mode) in blobs {
+        index.add(path, hash.to_string(), mode);
     }
     index.save(repo_root)?;
 

@@ -1288,6 +1288,15 @@ it can prove neither. Where that matters, assert against the stored artifact
 in the middle: these new tests check the committed tree rather than the working
 tree, because the working tree is exactly where the defect was invisible.
 
+**Fixed 2026-11-01**, in the commit after the one that added this section. Both
+`stash` walks recurse now, and the two halves have a test each rather than one
+round trip between them: `stash_push_reverts_a_file_in_a_subdirectory` checks
+the half that was invisible, and the pop test writes a sentinel over the file
+before popping so it cannot pass by the pop doing nothing. Re-check with
+`cargo test --test command_tests nested_paths`. The round-trip test is still
+there and still passes -- now for the right reason, which is the point: it was
+never wrong, it was just not evidence.
+
 ### `reset` had the fix next door, with a comment describing the bug
 
 `checkout_commit` carries a long comment explaining that the index used to be
@@ -1308,6 +1317,19 @@ whoever wrote that comment did the hard part -- they diagnosed the mechanism
 precisely and wrote it down. They then fixed the instance. **Writing the
 diagnosis down is not the same as searching for it**, and a comment this good is
 a grep pattern someone chose not to run.
+
+**Fixed 2026-11-01**, in the commit after the one that added this section. Both
+`reset` walks use the shared recursion, and `reset --hard` now removes files the
+target commit does not have -- which its own comment had claimed it did, above
+code that removed nothing. Re-check with `ironvcs reset HEAD~1` in a repository
+with a subdirectory, then `ironvcs status`; `a_plain_reset_leaves_status_working`
+asserts it.
+
+The paragraph above is left in the present tense it was written in, with this
+note under it, for the reason §6 gives: this document has twice misled a reader
+with a status sentence that was true when written. A lesson is worth keeping
+after the bug is gone; a claim about the state of the world is not, unless it
+carries a date and a way to re-check it.
 
 ### Loose ends
 

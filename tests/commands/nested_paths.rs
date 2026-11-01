@@ -180,3 +180,172 @@ fn the_shared_walk_reaches_a_blob_two_levels_down() {
         );
     }
 }
+
+// ── `reset`: the recovery command left `status` permanently broken ──────────
+//
+// Same defect, two more copies. `reset_index_to_tree` keyed the index on
+// `entry.name`, so a subdirectory was recorded as a blob carrying the
+// subtree's hash and `status` then called `fs::read` on a directory. This is
+// the mechanism `checkout_commit`'s comment describes as already fixed -- in
+// `checkout`, one file away from the code that still had it.
+
+#[test]
+fn a_plain_reset_leaves_status_working() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    write_nested(temp.path(), "top.txt", "one");
+    write_nested(temp.path(), "sub/deep.txt", "one");
+    let first = add_all_and_commit("one");
+    write_nested(temp.path(), "top.txt", "two");
+    add_all_and_commit("two");
+
+    // The default mode. No flags. This is the form that broke `status`.
+    ironvcs::commands::reset::execute(first, false, false).unwrap();
+
+    let status = ironvcs::commands::status::execute();
+    assert!(
+        status.is_ok(),
+        "`status` fails after a plain `reset`, so the reset corrupted the index it \
+         rebuilt: {:?}",
+        status.err()
+    );
+}
+
+#[test]
+fn reset_hard_restores_a_file_in_a_subdirectory() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    write_nested(temp.path(), "top.txt", "committed");
+    write_nested(temp.path(), "sub/deep.txt", "committed");
+    let base = add_all_and_commit("base");
+
+    write_nested(temp.path(), "top.txt", "modified");
+    write_nested(temp.path(), "sub/deep.txt", "modified");
+
+    ironvcs::commands::reset::execute(base, false, true).unwrap();
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("top.txt")).unwrap(),
+        "committed"
+    );
+    assert_eq!(
+        fs::read_to_string(temp.path().join("sub/deep.txt")).unwrap(),
+        "committed",
+        "`reset --hard` reported HEAD was at the target and left the nested file \
+         modified. The top-level file alongside it was restored, which is what made \
+         this hard to see."
+    );
+}
+
+#[test]
+fn reset_hard_removes_a_file_the_target_commit_does_not_have() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    write_nested(temp.path(), "keep.txt", "keep");
+    let base = add_all_and_commit("base");
+
+    write_nested(
+        temp.path(),
+        "added/later.txt",
+        "added after the target commit",
+    );
+    add_all_and_commit("add a file");
+
+    ironvcs::commands::reset::execute(base, false, true).unwrap();
+
+    assert!(
+        !temp.path().join("added/later.txt").exists(),
+        "`reset --hard` left a tracked file the target commit does not have. Its \
+         documented purpose is to discard changes, and a file added after the target \
+         is a change."
+    );
+    assert!(
+        temp.path().join("keep.txt").exists(),
+        "the removal reached a file the target commit does have"
+    );
+}
+
+#[test]
+fn reset_hard_leaves_an_untracked_file_alone() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    write_nested(temp.path(), "tracked.txt", "tracked");
+    let base = add_all_and_commit("base");
+
+    // Never added, so never in any commit and never in the index.
+    write_nested(temp.path(), "scratch/notes.txt", "mine");
+
+    ironvcs::commands::reset::execute(base, false, true).unwrap();
+
+    assert!(
+        temp.path().join("scratch/notes.txt").exists(),
+        "the new removal deleted an untracked file. `reset --hard` discards changes to \
+         tracked content; a file that was never committed is not a change to it, and \
+         deleting it would make this command destroy work it has no record of."
+    );
+}
+
+// ── `stash`: two defects cancelling inside one passing test ────────────────
+//
+// `a_nested_file_is_stashed_and_restored` passed throughout with both halves
+// broken: push could not revert a nested file and pop could not restore one,
+// so the content looked right at the end because nothing had happened to it in
+// the middle. These two tests exist separately because a round-trip test
+// proves the round trip and neither half -- and when the halves share a defect,
+// it proves nothing at all.
+
+#[test]
+fn stash_push_reverts_a_file_in_a_subdirectory() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    write_nested(temp.path(), "top.txt", "committed");
+    write_nested(temp.path(), "sub/deep.txt", "committed");
+    add_all_and_commit("base");
+
+    write_nested(temp.path(), "top.txt", "work in progress");
+    write_nested(temp.path(), "sub/deep.txt", "work in progress");
+    ironvcs::commands::add::execute(vec![".".to_string()]).unwrap();
+
+    ironvcs::commands::stash::execute(Some(ironvcs::StashCommands::Push { message: None }))
+        .unwrap();
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("sub/deep.txt")).unwrap(),
+        "committed",
+        "`stash push` reported \"Saved working directory and index state\" and left the \
+         nested file at its modified content. This is the half that was invisible: a \
+         later pop then restored the same content and the round trip looked correct."
+    );
+}
+
+#[test]
+fn stash_pop_restores_a_file_in_a_subdirectory_from_the_stash() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    write_nested(temp.path(), "sub/deep.txt", "committed");
+    add_all_and_commit("base");
+
+    write_nested(temp.path(), "sub/deep.txt", "work in progress");
+    ironvcs::commands::add::execute(vec![".".to_string()]).unwrap();
+    ironvcs::commands::stash::execute(Some(ironvcs::StashCommands::Push { message: None }))
+        .unwrap();
+
+    // Overwrite with a sentinel before popping. Without this the assertion
+    // below would also pass if the pop did nothing and the push had failed to
+    // revert -- which is exactly how the original round-trip test passed.
+    write_nested(temp.path(), "sub/deep.txt", "sentinel");
+
+    ironvcs::commands::stash::execute(Some(ironvcs::StashCommands::Pop)).unwrap();
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("sub/deep.txt")).unwrap(),
+        "work in progress",
+        "`stash pop` did not restore the nested file from the stash"
+    );
+}

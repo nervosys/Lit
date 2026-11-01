@@ -202,6 +202,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`reset` corrupted the index it had just rebuilt, and the default mode did
+  it.** Driven against the binary: `ironvcs reset HEAD~1`, no flags, reports
+  `"status":"ok"` and `"HEAD is now at ..."`, and afterwards `ironvcs status`
+  fails with `GENERAL_ERROR` and never recovers. `reset_index_to_tree` rebuilt
+  the index from the root tree's entries keyed by `entry.name`, so a
+  subdirectory was recorded as though it were a file -- `sub` carrying the
+  subtree's hash -- and no blob beneath it got an entry. `status` then called
+  `fs::read` on a directory. The recovery command left the most basic query
+  permanently broken and reported success.
+
+  `checkout_commit` carries a comment describing this mechanism exactly -- the
+  name-keyed index, the subdirectory recorded as a file, the blobs with no
+  entry, `status` failing outright -- as something already fixed in `checkout`.
+  It was fixed there and left here, one file from the comment diagnosing it.
+
+  `reset --hard` had a second copy in `reset_working_tree`, restoring only
+  top-level files, so a nested file stayed at its modified content while the
+  response said HEAD was at the target -- and the top-level file beside it was
+  restored, which is what made it hard to see. That function's comment read
+  "Remove tracked files that aren't in the tree" above code that removed
+  nothing: the intended contract stated in a sentence, over an implementation
+  that did not honour it, which reads to the next person as handled. It now
+  removes them. That is right for this command specifically -- `reset --hard`
+  is documented as "Discard all changes" and takes no `--force`, so there is no
+  guard to add and nothing to escape. Untracked files are left alone, with a
+  test, because a file that was never committed is not a change to tracked
+  content. Which files were tracked comes from the index read before the
+  rebuild; if the index cannot be read the reset proceeds without removing
+  anything and warns, because an unreadable index is one of the states
+  `reset --hard` exists to get out of.
+
+- **`stash push` left nested changes in the working tree, and `stash pop` could
+  not restore them.** Three more copies: `restore_to_commit` cleared the
+  working tree one level deep, so `stash push` left a modified file inside a
+  subdirectory exactly as it was while reporting "Saved working directory and
+  index state"; `apply_stash_entry` could not restore one, in its working-tree
+  walk or in the separate walk over the stashed index tree.
+
+  Those two are why `a_nested_file_is_stashed_and_restored` passed, and had
+  passed throughout: the file holds the right content after a pop because the
+  push never reverted it. A test asserting the correct behaviour and passing
+  for the wrong reason -- harder to see than one asserting the wrong thing, and
+  the reason these walks were missed when `stash push`'s tree-building bug was
+  fixed earlier in this release. The suite reported the nested case as covered.
+
+  So the new tests are split by half, not by round trip:
+  `stash_push_reverts_a_file_in_a_subdirectory` checks the half that was
+  invisible, and the pop test overwrites the file with a sentinel first so it
+  cannot pass by the pop doing nothing. A round-trip test proves the round trip
+  and neither half; when the halves share a defect it proves nothing.
+
 - **`rebase`, `cherry-pick` and `revert` dropped every subdirectory from the
   commits they wrote.** `rebase main` reported "Successfully rebased 2
   commit(s)" and the rebased commits no longer contained `sub/deep.txt`. Driven
@@ -1955,40 +2006,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its own target directory, and `cargo check --all-targets` on it passes. It
   is not that the crate could not be verified; it is that nothing had asked.
 
-- **`reset` corrupts the index in any repository with a subdirectory, and the
-  default mode does it.** Verified by driving the binary: `ironvcs reset HEAD~1`
-  with no flags reports `"status":"ok"` and `"HEAD is now at ..."`, and
-  afterwards `ironvcs status` fails outright with `GENERAL_ERROR` and does not
-  recover. `reset_index_to_tree` rebuilds the index from the root tree's
-  entries keyed by `entry.name`, so a subdirectory is recorded as though it
-  were a file -- `sub` carrying the subtree's hash -- and no blob beneath it
-  gets an entry at all. `status` then calls `fs::read` on a directory.
-
-  This is verbatim the bug `checkout_commit`'s own comment describes as having
-  been fixed in `checkout`: the comment is still there, naming the symptom and
-  the cause, next to a sibling command that was never changed. `--hard` adds a
-  second instance in `reset_working_tree`, which restores only top-level files,
-  so `reset --hard` leaves every nested file at its modified content while
-  reporting that HEAD is now at the target. Not fixed in this commit only
-  because the fix is the next one; it is recorded here because the recovery
-  command leaving `status` permanently broken is the most severe item in this
-  list.
-
-- **`reset --hard` does not remove files the target commit does not have**, and
-  neither does `checkout`, and neither does `stash`. There is no
-  `fs::remove_file` in any working-tree restore path in `src/`. `reset --hard`
-  to a commit that predates a file leaves that file on disk and in the index.
-
-- **`stash push` does not clear nested changes from the working tree.**
-  `restore_to_commit` is the fourth non-recursive walk, so `stash push` leaves
-  a modified file inside a subdirectory exactly as it was, while reporting
-  "Saved working directory and index state". `apply_stash_entry` is the fifth
-  and cannot restore one either.
-
-  This is why `a_nested_file_is_stashed_and_restored` passes: the nested file
-  looks correctly restored after a pop because the push never reverted it. Two
-  defects cancelling inside one test, which is a worse failure of a test than
-  not having one -- the suite reported the nested case as covered and working.
+- **`checkout` does not remove files the target commit does not have**, and
+  neither does `stash`. `reset --hard` was fixed in this release; these two
+  were not. Switching to a branch that never had a file leaves that file on
+  disk, so the working tree is the union of both branches rather than the
+  branch that was checked out. Unlike `reset --hard`, `checkout` already has
+  `refuse_if_work_would_be_lost` and a `--force`, so adding removal changes
+  branch-switch semantics and interacts with that guard -- it belongs in its own
+  commit rather than bolted onto the walk fix.
 
 - **`stash apply` and `stash pop` overwrite uncommitted work with no check
   and no `--force`.** Both reach `fs::write` over the working tree without
