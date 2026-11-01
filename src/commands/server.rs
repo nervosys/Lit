@@ -81,6 +81,31 @@ fn error_body(message: &str) -> String {
     .to_string()
 }
 
+/// The HTTP answer for a refused administrative change.
+///
+/// The split is the entire point of `AdminError`. A `Request` refusal is the
+/// caller's own mistake and its text goes back, because an operator who typed a
+/// 5-character password cannot fix it without being told the limit. A `Store`
+/// refusal is the server's, and its text -- serde and io messages from the
+/// account file -- goes to the audit record and no further, which is the rule
+/// every other caller-facing path in this codebase follows.
+///
+/// Both used to be a 400 carrying the text verbatim, so a full disk was
+/// reported as a bad request and the account store's internal messages went out
+/// to the network.
+fn admin_error_response(e: &crate::server::auth::AdminError) -> (u16, String) {
+    use crate::server::auth::AdminError;
+    match e {
+        AdminError::Request(msg) => (400, error_body(msg)),
+        // Through `LitError::Config`, which is where the suggestions for these
+        // strings already live -- so a corrupt store still tells the operator
+        // to restore it from a backup, without quoting the parse error.
+        AdminError::Store(msg) => {
+            crate::errors::error_http(&crate::errors::LitError::Config(msg.clone()))
+        }
+    }
+}
+
 /// Stops a running server. Cloneable, and safe to call from another thread.
 ///
 /// The loop ends after the request it is currently serving, so a shutdown is
@@ -432,7 +457,8 @@ impl BoundServer {
                                 .source(remote)
                                 .object(format!("{:?} {}", method, path)),
                         );
-                        json_response(500, error_body(e.user_message()))
+                        let (status, body) = crate::errors::error_http(&e);
+                        json_response(status, body)
                     }
                 }
             };
@@ -740,8 +766,12 @@ fn handle_admin(
                     )
                 }
                 Err(e) => {
-                    audit(Err(e.clone()), format!("create user={}", username));
-                    json_response(400, error_body(&e))
+                    audit(
+                        Err(e.message().to_string()),
+                        format!("create user={}", username),
+                    );
+                    let (status, body) = admin_error_response(&e);
+                    json_response(status, body)
                 }
             }
         }
@@ -781,8 +811,12 @@ fn handle_admin(
                     )
                 }
                 Err(e) => {
-                    audit(Err(e.clone()), format!("remove user={}", username));
-                    json_response(400, error_body(&e))
+                    audit(
+                        Err(e.message().to_string()),
+                        format!("remove user={}", username),
+                    );
+                    let (status, body) = admin_error_response(&e);
+                    json_response(status, body)
                 }
             }
         }
@@ -819,9 +853,7 @@ pub fn user_add(
 ) -> Result<ServerAdminResponse, LitError> {
     let role = Role::parse(&role).map_err(LitError::Config)?;
     let mut store = open_store(store_path)?;
-    store
-        .add_user(&username, &password, role)
-        .map_err(LitError::Config)?;
+    store.add_user(&username, &password, role)?;
     Ok(ServerAdminResponse {
         action: "user-add".to_string(),
         message: format!("Created account '{}' with role {}", username, role),
@@ -849,7 +881,7 @@ pub fn user_role(
 ) -> Result<ServerAdminResponse, LitError> {
     let role = Role::parse(&role).map_err(LitError::Config)?;
     let mut store = open_store(store_path)?;
-    store.set_role(&username, role).map_err(LitError::Config)?;
+    store.set_role(&username, role)?;
     Ok(ServerAdminResponse {
         action: "user-role".to_string(),
         message: format!(
@@ -868,9 +900,7 @@ pub fn user_password(
     store_path: Option<PathBuf>,
 ) -> Result<ServerAdminResponse, LitError> {
     let mut store = open_store(store_path)?;
-    store
-        .set_password(&username, &password)
-        .map_err(LitError::Config)?;
+    store.set_password(&username, &password)?;
     Ok(ServerAdminResponse {
         action: "user-password".to_string(),
         message: format!(
@@ -888,9 +918,7 @@ pub fn user_set_disabled(
     store_path: Option<PathBuf>,
 ) -> Result<ServerAdminResponse, LitError> {
     let mut store = open_store(store_path)?;
-    store
-        .set_disabled(&username, disabled)
-        .map_err(LitError::Config)?;
+    store.set_disabled(&username, disabled)?;
     Ok(ServerAdminResponse {
         action: if disabled {
             "user-disable"
@@ -913,7 +941,7 @@ pub fn user_remove(
     store_path: Option<PathBuf>,
 ) -> Result<ServerAdminResponse, LitError> {
     let mut store = open_store(store_path)?;
-    store.remove_user(&username).map_err(LitError::Config)?;
+    store.remove_user(&username)?;
     Ok(ServerAdminResponse {
         action: "user-remove".to_string(),
         message: format!("Removed account '{}'", username),
@@ -927,7 +955,7 @@ pub fn user_unlock(
     store_path: Option<PathBuf>,
 ) -> Result<ServerAdminResponse, LitError> {
     let mut store = open_store(store_path)?;
-    store.unlock(&username).map_err(LitError::Config)?;
+    store.unlock(&username)?;
     Ok(ServerAdminResponse {
         action: "user-unlock".to_string(),
         message: format!("Cleared the lockout on '{}'", username),
@@ -938,6 +966,42 @@ pub fn user_unlock(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_store_failure_is_a_server_error_and_does_not_quote_the_store() {
+        use crate::server::auth::AdminError;
+        let (status, body) = admin_error_response(&AdminError::Store(
+            "Failed to write account store: Access is denied. (os error 5)".to_string(),
+        ));
+        assert_eq!(status, 500, "a failed disk write is not a bad request");
+        assert!(
+            !body.contains("os error 5") && !body.contains("Access is denied"),
+            "the account store's internal message reached the caller: {body}"
+        );
+        // The guidance survives the sanitizing, through the `LitError::Config`
+        // suggestions table -- which is the reason for routing it that way.
+        let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert!(
+            !parsed["error"]["suggestions"]
+                .as_array()
+                .expect("suggestions is an array")
+                .is_empty(),
+            "a refusal that offers no way forward: {body}"
+        );
+    }
+
+    #[test]
+    fn a_bad_request_is_a_client_error_and_says_what_was_wrong() {
+        use crate::server::auth::AdminError;
+        let (status, body) = admin_error_response(&AdminError::request(
+            "Password must be at least 15 characters",
+        ));
+        assert_eq!(status, 400);
+        assert!(
+            body.contains("15 characters"),
+            "an operator cannot fix this without the limit: {body}"
+        );
+    }
     use tempfile::TempDir;
 
     #[test]

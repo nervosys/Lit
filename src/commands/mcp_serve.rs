@@ -37,6 +37,28 @@ struct JsonRpcError {
     data: Option<serde_json::Value>,
 }
 
+/// A JSON-RPC error carrying the full sanitized payload in `data`.
+///
+/// `data` is JSON-RPC 2.0's own field for structured error information, and
+/// every construction site in this file passed `None`. So an MCP client got a
+/// one-line message with no code, no suggestions and no details, while the
+/// `tools/call` path a few lines away had the whole object in hand. Nothing had
+/// to be invented for this; the field was already there and already serialized.
+fn rpc_error(e: &crate::errors::LitError) -> JsonRpcError {
+    JsonRpcError {
+        // -32602 is "invalid params", and it was sent for every failure --
+        // including an unreadable repository, which tells a client its
+        // parameters were wrong when they were fine. -32603 is "internal
+        // error", which is what those are.
+        code: match e.code() {
+            crate::errors::ErrorCode::InvalidInput => -32602,
+            _ => -32603,
+        },
+        message: e.user_message().to_string(),
+        data: Some(crate::errors::error_object(e)),
+    }
+}
+
 /// MCP tool definition
 #[derive(Debug, Serialize)]
 struct McpTool {
@@ -129,21 +151,40 @@ pub fn execute_http(port: u16) -> Result<McpServeResponse, crate::errors::LitErr
             }
         }
 
-        let content_length = request.body_length().unwrap_or(0);
-        if content_length > MAX_BODY_SIZE {
+        // `body_length()` is the *declared* Content-Length and is `None` for a
+        // chunked request, so this check alone let a chunked body skip the cap
+        // entirely -- the same hole `serve.rs::read_body` was fixed for, and
+        // this copy was missed. The declared length is only an early reject
+        // now; the real bound is on the read.
+        if let Some(declared) = request.body_length() {
+            if declared > MAX_BODY_SIZE {
+                let _ = request.respond(tiny_http::Response::from_string(
+                    r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Request body too large"}}"#,
+                ));
+                continue;
+            }
+        }
+
+        // Read one byte past the cap so overshoot is detectable rather than
+        // silently truncated: `take(MAX_BODY_SIZE)` cut the body off at the
+        // limit and left it to fail as a *parse* error, which told the caller
+        // its JSON was malformed when the JSON was fine and too long.
+        let mut body = String::new();
+        let mut limited = request.as_reader().take(MAX_BODY_SIZE as u64 + 1);
+        if limited.read_to_string(&mut body).is_err() {
+            // This used to `continue` without responding at all, leaving a
+            // client waiting on a reply that was never going to come. A refusal
+            // is a worse answer than a good one and a far better answer than
+            // none.
             let _ = request.respond(tiny_http::Response::from_string(
-                r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Request body too large"}}"#,
+                r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Request body could not be read"}}"#,
             ));
             continue;
         }
-
-        let mut body = String::new();
-        if request
-            .as_reader()
-            .take(MAX_BODY_SIZE as u64)
-            .read_to_string(&mut body)
-            .is_err()
-        {
+        if body.len() > MAX_BODY_SIZE {
+            let _ = request.respond(tiny_http::Response::from_string(
+                r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Request body too large"}}"#,
+            ));
             continue;
         }
 
@@ -348,11 +389,7 @@ fn handle_mcp_method(req: &JsonRpcRequest) -> JsonRpcResponse {
                         jsonrpc: "2.0",
                         id: req.id.clone(),
                         result: None,
-                        error: Some(JsonRpcError {
-                            code: -32602,
-                            message: e.user_message().to_string(),
-                            data: None,
-                        }),
+                        error: Some(rpc_error(&e)),
                     }
                 }
             }

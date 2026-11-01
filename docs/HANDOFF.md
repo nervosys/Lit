@@ -1006,6 +1006,123 @@ why they ranked below the `batch` disclosure -- but it does mean `details` does
 not reach a caller going through the HTTP server, and the field is not finished
 until it does.
 
+### The status code is part of the error contract, and it was the part nobody filled in
+
+Last round ended with `details` reaching the CLI and the MCP `tools/call` path
+but not the HTTP servers, and "wire up the remaining output paths" looked like
+the job. It was the smaller half. Both servers also sent **500 for every
+error**, because `serve.rs` wrote the status beside each body it built and
+every `?` on a `String` becomes `LitError::General`.
+
+A caller branches on the status before it parses anything, often in a generic
+HTTP layer that never sees the body at all -- a retry wrapper, a load balancer,
+an agent framework's transport. So the richest body in the world cannot undo a
+wrong status: "Missing 'message' field" reported as 500 tells a retrying client
+that the server is broken and the request is worth sending again, and it will
+send it again forever. The body said "Operation failed", which corrected
+nothing.
+
+What makes this worth writing down is that the body was the visible problem and
+the status was the expensive one. The fix is the same move as the message: one
+`ErrorCode::http_status`, derived from the code, so the two cannot disagree.
+The same validation had been getting a 400 on the eight routes that hand-wrote
+one and a 500 on the twenty that did not, which is what a contract authored at
+each call site always converges to.
+
+### A guard cloned, found, documented, and fixed in one of its two copies
+
+`serve.rs::read_body` carries five lines of comment explaining that
+`body_length()` is the *declared* Content-Length, is `None` for a chunked
+request, and that trusting it alone lets a chunked body skip the size cap and
+be read into memory without limit, unauthenticated. That was found and fixed.
+
+`mcp_serve.rs` still had `body_length().unwrap_or(0)`, on the same server
+binary, reachable by the same unauthenticated request. The comment explaining
+the hazard was already written -- in the other file. Whoever fixed it had the
+whole analysis in hand and fixed the copy they were looking at.
+
+**When a defect is found in duplicated code, the duplicate is the finding.**
+Searching for the *pattern* rather than the instance costs one grep, and the
+grep here was `body_length()`. The same round also found the MCP server
+silently truncating an oversized body with `take(MAX_BODY_SIZE)`, so an
+over-long request failed as a *parse* error -- telling the caller its JSON was
+malformed when the JSON was fine.
+
+### The field was already there
+
+`JsonRpcError` has had `data: Option<serde_json::Value>` since it was written,
+with `skip_serializing_if` so it vanishes when absent -- JSON-RPC 2.0's own
+slot for structured error information, declared, serialized, and correct. All
+six construction sites passed `None`. Meanwhile the `tools/call` arm a few
+lines away already built the full `error_object`.
+
+Nothing had to be designed or added to carry the code and the suggestions to an
+MCP client. The capability was complete and unused, which is a different thing
+from missing and does not show up in a search for what is absent. The same
+path also answered `-32602`, "invalid params", for *every* failure including an
+unreadable repository -- a wrong answer that is harder to spot than no answer,
+because it parses.
+
+### Driving it caught a sentence I had written one tool call earlier
+
+With the statuses fixed, `POST /api/v1/commit` with `{}` returned a real 400
+and this body:
+
+    {"error":{"code":"INVALID_INPUT","message":"Invalid input",
+              "suggestions":["...","Read error.suggestions: the field or value
+              at fault is named there. ..."]}}
+
+The field at fault is not named there. I had written that suggestion in the
+same session, and it was false the moment it shipped: `user_message` reduces
+the authored "Missing 'message' field" to "Invalid input", which is exactly
+what sanitization is for, so there was nowhere for the name to go.
+
+Two things follow. The first is that **reading the code would not have caught
+this**: each half was right, and the defect lived in the relationship between
+a string in `errors.rs` and a sanitizer in another function. Only the rendered
+output showed it. The second is which way to fix it. Softening the sentence to
+stop promising the name would have made the tool honest and useless; the right
+fix was to make the promise true, which is what `ErrorDetails::names` had been
+built for a round earlier. Seventeen refusals now name their field, and a test
+asserts it, because a suggestion that describes a field the caller cannot see is
+the same class of defect as a status that describes a failure that did not
+happen.
+
+### "Not produced" was true of one caller
+
+`ErrorCode::InvalidInput` was documented as unreachable, with a reason:
+argument errors come from clap, which exits before a code is chosen. That is
+true, and it is true only of the CLI. Both servers parse request bodies
+themselves, had no way to say "your request is malformed", and so said
+`GENERAL_ERROR`.
+
+The note was load-bearing: `PRODUCED` is what the ontology advertises, and an
+agent that read it and wrote no branch for `INVALID_INPUT` was following
+documentation that was wrong. A claim about what a program *cannot* do has to
+be quantified over every entry point, and this one had been checked against the
+entry point its author was working in.
+
+### Two kinds of failure in one `String`
+
+`UserStore::add_user` returned `Result<(), String>` mixing "Account 'x'
+already exists" with "Failed to write account store: ...". The HTTP admin
+route sent both as a 400 with the text verbatim, which is two defects in one
+line: the store's io and serde text went to the network, and an operator whose
+disk was full was told they had made a bad request.
+
+The tempting cheap fix -- route the string through `LitError::Config`, which
+already has suggestions for every one of these prefixes -- closes the leak and
+keeps the guidance, and turns a rejected weak password into a 500. That is a
+regression in exactly the dimension the rest of the round is about, so it was
+not worth taking. `AdminError::{Request, Store}` costs more and answers both
+questions.
+
+Worth recording for the next one of these: the type change looked expensive and
+was not. Of ~95 call sites, all but about ten are `.unwrap()` in tests, and
+`.unwrap()` compiles unchanged against any `E: Debug`. Counting call sites
+overestimates the cost of a signature change by a wide margin; what matters is
+how many sites *use* the error, and that was six.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

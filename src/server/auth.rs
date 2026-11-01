@@ -229,6 +229,66 @@ fn stamp_of(path: &Path) -> Option<(SystemTime, u64)> {
     Some((meta.modified().ok()?, meta.len()))
 }
 
+/// Why an administrative change was refused.
+///
+/// These methods returned a bare `String`, and the two kinds of failure mixed
+/// into it are precisely the two a server must answer differently. "Account
+/// 'x' already exists" and "Password must be at least 15 characters" are the
+/// caller's own mistake, and an operator cannot fix the request without being
+/// told which rule it broke. "Failed to write account store" and "Account
+/// store is not valid JSON" are the server's, and carry serde and io text that
+/// every other caller-facing path in this codebase withholds.
+///
+/// The HTTP admin routes could not tell them apart, because by the time the
+/// string arrived the distinction was gone. So they sent *both* as a 400 with
+/// the text verbatim: an operator whose disk was full was told they had made a
+/// bad request, and the account store's internal messages went out to the
+/// network.
+///
+/// A variant rather than a predicate over the message text. The suggestions
+/// table in `errors.rs` already classifies these exact strings once, by prefix,
+/// and a second copy of that classification keyed on the same prefixes is the
+/// shape of defect this release keeps finding: two pieces of code deriving one
+/// contract separately, with nothing driving both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdminError {
+    /// The request is at fault. This message is safe to return to its sender.
+    Request(String),
+    /// The account store is at fault. This message is for the audit log only.
+    Store(String),
+}
+
+impl AdminError {
+    pub fn request(msg: impl Into<String>) -> Self {
+        AdminError::Request(msg.into())
+    }
+
+    /// The text, whichever kind it is. Callers that are allowed to see it
+    /// choose by matching the variant, not by calling this.
+    pub fn message(&self) -> &str {
+        match self {
+            AdminError::Request(msg) | AdminError::Store(msg) => msg,
+        }
+    }
+}
+
+impl std::fmt::Display for AdminError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.message())
+    }
+}
+
+impl From<AdminError> for crate::errors::LitError {
+    /// Both kinds become `Config`, which is right for the CLI: it edits the
+    /// store file directly, as the operator, and `LitError::Config` is where
+    /// the suggestions for all of these strings already live. Only the HTTP
+    /// boundary has an untrusted caller, and that is the one place that matches
+    /// the variant instead.
+    fn from(e: AdminError) -> Self {
+        crate::errors::LitError::Config(e.message().to_string())
+    }
+}
+
 impl UserStore {
     /// Open the store at `path`, creating an empty one if absent.
     pub fn open(path: &Path, policy: LockoutPolicy) -> Result<Self, String> {
@@ -407,27 +467,36 @@ impl UserStore {
     }
 
     /// Create an account. Fails if the username is taken.
-    pub fn add_user(&mut self, username: &str, password: &str, role: Role) -> Result<(), String> {
-        self.refresh()?;
+    pub fn add_user(
+        &mut self,
+        username: &str,
+        password: &str,
+        role: Role,
+    ) -> Result<(), AdminError> {
+        self.refresh().map_err(AdminError::Store)?;
         let key = username.to_ascii_lowercase();
         if username.trim().is_empty() {
-            return Err("Username must not be empty".to_string());
+            return Err(AdminError::request("Username must not be empty"));
         }
         if !username
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' || c == '@')
         {
-            return Err(
-                "Username may contain only letters, digits, and the characters -_.@".to_string(),
-            );
+            return Err(AdminError::request(
+                "Username may contain only letters, digits, and the characters -_.@",
+            ));
         }
         if self.users.contains_key(&key) {
-            return Err(format!("Account '{}' already exists", username));
+            return Err(AdminError::request(format!(
+                "Account '{}' already exists",
+                username
+            )));
         }
-        Self::check_password_policy(username, password)?;
+        Self::check_password_policy(username, password).map_err(AdminError::Request)?;
 
-        let salt = crate::crypto::random::array::<SALT_SIZE>()?;
-        let verifier = Self::derive(password, &salt, PBKDF2_ITERATIONS)?;
+        let salt = crate::crypto::random::array::<SALT_SIZE>().map_err(AdminError::Store)?;
+        let verifier =
+            Self::derive(password, &salt, PBKDF2_ITERATIONS).map_err(AdminError::Store)?;
 
         self.users.insert(
             key,
@@ -445,21 +514,22 @@ impl UserStore {
                 locked_until: None,
             },
         );
-        self.save()
+        self.save().map_err(AdminError::Store)
     }
 
     /// Replace an account's password.
-    pub fn set_password(&mut self, username: &str, password: &str) -> Result<(), String> {
-        self.refresh()?;
+    pub fn set_password(&mut self, username: &str, password: &str) -> Result<(), AdminError> {
+        self.refresh().map_err(AdminError::Store)?;
         let key = username.to_ascii_lowercase();
-        Self::check_password_policy(username, password)?;
+        Self::check_password_policy(username, password).map_err(AdminError::Request)?;
         let user = self
             .users
             .get_mut(&key)
-            .ok_or_else(|| format!("No such account '{}'", username))?;
+            .ok_or_else(|| AdminError::request(format!("No such account '{}'", username)))?;
 
-        let salt = crate::crypto::random::array::<SALT_SIZE>()?;
-        let verifier = Self::derive(password, &salt, PBKDF2_ITERATIONS)?;
+        let salt = crate::crypto::random::array::<SALT_SIZE>().map_err(AdminError::Store)?;
+        let verifier =
+            Self::derive(password, &salt, PBKDF2_ITERATIONS).map_err(AdminError::Store)?;
         user.salt = hex::encode(salt);
         user.verifier = hex::encode(verifier.as_slice());
         user.iterations = PBKDF2_ITERATIONS;
@@ -467,78 +537,84 @@ impl UserStore {
         user.failed_attempts = 0;
         user.first_failure = None;
         user.locked_until = None;
-        self.save()
+        self.save().map_err(AdminError::Store)
     }
 
     /// Change an account's role, refusing to strand the server without an admin.
-    pub fn set_role(&mut self, username: &str, role: Role) -> Result<(), String> {
-        self.refresh()?;
+    pub fn set_role(&mut self, username: &str, role: Role) -> Result<(), AdminError> {
+        self.refresh().map_err(AdminError::Store)?;
         let key = username.to_ascii_lowercase();
         let current = self
             .users
             .get(&key)
-            .ok_or_else(|| format!("No such account '{}'", username))?;
+            .ok_or_else(|| AdminError::request(format!("No such account '{}'", username)))?;
         if current.role == Role::Admin
             && !current.disabled
             && role != Role::Admin
             && self.enabled_admin_count() <= 1
         {
-            return Err("Refusing to demote the only enabled admin account".to_string());
+            return Err(AdminError::request(
+                "Refusing to demote the only enabled admin account",
+            ));
         }
         if let Some(user) = self.users.get_mut(&key) {
             user.role = role;
         }
-        self.save()
+        self.save().map_err(AdminError::Store)
     }
 
     /// Enable or disable an account (`03.01.01`).
-    pub fn set_disabled(&mut self, username: &str, disabled: bool) -> Result<(), String> {
-        self.refresh()?;
+    pub fn set_disabled(&mut self, username: &str, disabled: bool) -> Result<(), AdminError> {
+        self.refresh().map_err(AdminError::Store)?;
         let key = username.to_ascii_lowercase();
         let current = self
             .users
             .get(&key)
-            .ok_or_else(|| format!("No such account '{}'", username))?;
+            .ok_or_else(|| AdminError::request(format!("No such account '{}'", username)))?;
         if disabled
             && current.role == Role::Admin
             && !current.disabled
             && self.enabled_admin_count() <= 1
         {
-            return Err("Refusing to disable the only enabled admin account".to_string());
+            return Err(AdminError::request(
+                "Refusing to disable the only enabled admin account",
+            ));
         }
         if let Some(user) = self.users.get_mut(&key) {
             user.disabled = disabled;
         }
-        self.save()
+        self.save().map_err(AdminError::Store)
     }
 
     /// Remove an account.
-    pub fn remove_user(&mut self, username: &str) -> Result<(), String> {
-        self.refresh()?;
+    pub fn remove_user(&mut self, username: &str) -> Result<(), AdminError> {
+        self.refresh().map_err(AdminError::Store)?;
         let key = username.to_ascii_lowercase();
         let current = self
             .users
             .get(&key)
-            .ok_or_else(|| format!("No such account '{}'", username))?;
+            .ok_or_else(|| AdminError::request(format!("No such account '{}'", username)))?;
         if current.role == Role::Admin && !current.disabled && self.enabled_admin_count() <= 1 {
-            return Err("Refusing to remove the only enabled admin account".to_string());
+            return Err(AdminError::request(
+                "Refusing to remove the only enabled admin account",
+            ));
         }
         self.users.remove(&key);
-        self.save()
+        self.save().map_err(AdminError::Store)
     }
 
     /// Clear a lockout ahead of its expiry.
-    pub fn unlock(&mut self, username: &str) -> Result<(), String> {
-        self.refresh()?;
+    pub fn unlock(&mut self, username: &str) -> Result<(), AdminError> {
+        self.refresh().map_err(AdminError::Store)?;
         let key = username.to_ascii_lowercase();
         let user = self
             .users
             .get_mut(&key)
-            .ok_or_else(|| format!("No such account '{}'", username))?;
+            .ok_or_else(|| AdminError::request(format!("No such account '{}'", username)))?;
         user.failed_attempts = 0;
         user.first_failure = None;
         user.locked_until = None;
-        self.save()
+        self.save().map_err(AdminError::Store)
     }
 
     /// The account's current role and whether it is enabled, or `None` if the
@@ -747,6 +823,47 @@ mod tests {
             s.authenticate("nobody", "correct horse battery staple"),
             AuthOutcome::InvalidCredentials
         );
+    }
+
+    /// The two kinds of administrative failure, told apart.
+    ///
+    /// Both used to be a bare `String`, and the HTTP admin routes sent both as
+    /// a 400 carrying the text verbatim -- so an operator whose disk was full
+    /// was told they had made a bad request, and the account store's serde and
+    /// io messages went out to the network. The split is only worth having if
+    /// each kind really does land on its own side, which is what this asserts.
+    #[test]
+    fn a_bad_request_and_a_broken_store_are_different_refusals() {
+        let dir = TempDir::new().unwrap();
+        let mut s = store(&dir, LockoutPolicy::default());
+        s.add_user("alice", "correct horse battery staple", Role::Reader)
+            .unwrap();
+
+        // The caller's own mistake. Safe to repeat back, and close to useless
+        // unless it is: an operator cannot fix a rejected password without
+        // being told which rule it broke.
+        match s.add_user("alice", "correct horse battery staple", Role::Reader) {
+            Err(AdminError::Request(msg)) => assert!(msg.contains("already exists"), "{msg}"),
+            other => panic!("expected a Request refusal, got {other:?}"),
+        }
+        match s.add_user("bob", "short", Role::Reader) {
+            Err(AdminError::Request(msg)) => {
+                assert!(msg.contains("Password must be at least"), "{msg}")
+            }
+            other => panic!("expected a Request refusal, got {other:?}"),
+        }
+
+        // The store's own fault. The text is io and serde detail, and the
+        // caller is not the one who can act on it.
+        std::fs::remove_dir_all(dir.path()).unwrap();
+        match s.add_user("carol", "correct horse battery staple", Role::Reader) {
+            Err(AdminError::Store(_)) => {}
+            other => panic!("expected a Store refusal, got {other:?}"),
+        }
+        match s.remove_user("alice") {
+            Err(AdminError::Store(_)) => {}
+            other => panic!("expected a Store refusal, got {other:?}"),
+        }
     }
 
     /// A store that cannot be written still locks the account in the running

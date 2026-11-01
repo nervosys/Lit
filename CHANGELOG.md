@@ -202,6 +202,133 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Every error from either HTTP server claimed to be the server's own
+  fault.** `serve.rs` wrote `500` beside every error body it built, and in
+  `route_request` every `?` on a `String` becomes `LitError::General` -- so
+  "Missing 'message' field", "Invalid JSON", "Invalid object hash" and "the
+  object store is corrupt" were one answer. The same validation got a 400 on
+  the eight routes that hand-wrote one and a 500 on the twenty that did not.
+
+  For an agent the 4xx/5xx split is the whole signal: 5xx means the server
+  failed and the request may be worth sending again, 4xx means the request was
+  wrong and sending it again cannot work. Reporting a missing field as 500
+  tells a retrying client to keep trying forever, and nothing in the body
+  corrected it -- the body said "Operation failed".
+
+  The status now comes from the code, through a new `ErrorCode::http_status`,
+  for the same reason the message does: so the two cannot disagree. Request
+  parsing raises a new `LitError::InvalidInput`, which is a real variant rather
+  than a guard on the message text -- the other codes are chosen by text
+  because the conditions they match are raised from several layers that cannot
+  agree on a phrase in advance, whereas this one is raised only where a request
+  is parsed. 17 `?` sites and all 8 hand-written 400 bodies now go through it.
+
+  **A refusal now names the field it is about.** With the statuses fixed, a
+  `POST /api/v1/commit` with `{}` returned a real 400 carrying the guidance
+  "the field or value at fault is named there" -- and nothing named it.
+  `user_message` reduces the authored "Missing 'message' field" to "Invalid
+  input", which is what sanitization is for, so there was nowhere for the name
+  to go. Found by driving the server, not by reading it: each half was right
+  and the defect was in the relationship between them. Seventeen refusals now
+  attach the field to `error.details.names`, which is what that field was added
+  for last round, and a test asserts it. Softening the sentence instead would
+  have made the tool honest and useless.
+
+  `INVALID_INPUT` was also documented as *not produced*, on the reasoning that
+  argument errors come from clap. True of the CLI, false of the servers, which
+  parse request bodies themselves -- so a caller that wrote no branch for it on
+  that advice was wrong. It is in `ErrorCode::PRODUCED` now, which the ontology
+  derives from.
+
+- **The servers sent one error shape and the CLI sent another.** Four more
+  copies of the error body, on top of the five found last round: the HTTP loop,
+  the stdio loop, the `lit://` daemon and `server.rs`, each building
+  `{"error":{"message": e.user_message()}}` and dropping the code, the
+  suggestions and the details. All four now call `crate::errors::error_http`,
+  which returns the status and the body together. `error.message` still says
+  what it said, so this adds keys to the existing contract rather than
+  replacing one.
+
+- **The MCP server never used JSON-RPC's field for structured error data.**
+  `JsonRpcError` has had a `data: Option<Value>` field, correctly serialized
+  and skipped when absent, since it was written. Every one of the six
+  construction sites passed `None`, so an MCP client got a one-line message
+  with no code and no suggestions -- while the `tools/call` path a few lines
+  away already had the whole `error_object` in hand. Nothing had to be built
+  for this. `resources/read` now sends it.
+
+  That path also answered `-32602`, "invalid params", for *every* failure,
+  including an unreadable repository -- telling a client its parameters were
+  wrong when they were fine. It is `-32602` only for `INVALID_INPUT` now, and
+  `-32603` otherwise.
+
+- **An oversized request body was answered as though it were empty.**
+  `serve.rs` read the body with `read_body(&mut request).unwrap_or_default()`,
+  which discarded the body-too-large refusal and then routed an *empty* body.
+  A request over the cap was answered with whatever the route says about a
+  missing field, so the caller was told its JSON was wrong rather than that its
+  request was too big. `server.rs` already answered 413 for the same
+  condition. This is the release's recurring shape once more: the refusal was
+  written, correct, and made unreachable by a default.
+
+- **The MCP server sent no response at all when it could not read a body.**
+  `if request.as_reader().read_to_string(&mut body).is_err() { continue; }` --
+  so a client waited on a reply that was never coming. It now answers
+  `-32700`. A refusal is a worse answer than a good one and a far better
+  answer than none.
+
+- **The chunked-body cap bypass was fixed in one of its two copies.**
+  `serve.rs::read_body` carries a comment explaining that `body_length()` is
+  the *declared* Content-Length and is `None` for a chunked request, so
+  trusting it alone lets a chunked body skip the cap entirely and be read into
+  memory unauthenticated. `mcp_serve.rs` still had `body_length().unwrap_or(0)`
+  beside its own `take(MAX_BODY_SIZE)`, which silently truncated an oversized
+  body and left it to fail as a *parse* error -- telling the caller its JSON
+  was malformed when the JSON was fine and too long. Both are fixed the way
+  `read_body` is: declared length as an early reject, the real bound on the
+  read, one byte of overshoot read so it is detectable.
+
+- **SECURITY: the push route returned authored text from the ref and crypto
+  layers verbatim.** `serve.rs` interpolated a raw `String` from
+  `core::refs::read_ref` into a 500 body (`"...could not be read ({})..."`),
+  where every other caller-facing path in the codebase returns a fixed phrase
+  per code. The reachable texts are io and serde messages and a decryption
+  failure; none of them carries an absolute path, because Rust's `fs::read`
+  errors do not include the path -- so this is a contract violation rather than
+  a path disclosure, and it is reported as the former. The guidance the
+  sentence carried is not lost: it is the internal message in the secure log,
+  and the branch name reaches the caller as a sanitized `details.names`.
+
+  The non-fast-forward refusal on the same route was a hand-written 409. It is
+  now a `LitError`, which makes it a 409 through the existing
+  `code()` guard -- and that guard tests for lower-case `non-fast-forward`,
+  while the sentence it replaced began "Non-fast-forward". Had it simply been
+  passed through, the rejection would have become a 500.
+
+- **SECURITY: the admin routes returned the account store's internal messages,
+  and reported a failed disk write as a bad request.** `UserStore::add_user`
+  and `remove_user` returned `Result<_, String>` mixing two kinds of failure:
+  "Account 'x' already exists" and "Password must be at least 15 characters",
+  which are the caller's own mistake and which an operator cannot act on
+  without being told, and "Failed to write account store: ..." and "Account
+  store is not valid JSON: ...", which are the server's and carry serde and io
+  text. The HTTP handler could not tell them apart, because by the time the
+  string arrived the distinction was gone -- so it sent **both** as a 400 with
+  the text verbatim.
+
+  Split into `AdminError::{Request, Store}`, so the boundary can answer 400
+  with the text for the first and 500 with a fixed phrase for the second, with
+  the internal text in the audit record and nowhere else. A variant rather
+  than a predicate over the message text: the suggestions table in `errors.rs`
+  already classifies these exact strings once, by prefix, and a second copy
+  keyed on the same prefixes is the defect this release keeps finding.
+
+  The six `UserStore` methods with mixed error sets are converted. Every CLI
+  call site got *shorter* -- `.map_err(LitError::Config)?` became `?`, through
+  a `From<AdminError>` that keeps both kinds as `Config`, which is right there:
+  the CLI edits the store file directly, as the operator, and `Config` is where
+  the suggestions for all of these strings already live.
+
 - **SECURITY: `batch` returned unsanitized internal messages to its caller.**
   `batch.rs` set `error: Some(e.internal_message().to_string())` -- the
   authored text that `user_message` exists to withhold. Every other
@@ -330,8 +457,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   On its own this loses nothing -- the files stay on disk. It becomes loss in
   the ordinary workflow: stash, believe the tree is clean and the work is held,
   then run anything that overwrites the working tree, and `stash pop` cannot
-  give it back. `checkout` overwrites without a dirty-tree check, which is
-  listed separately below as still outstanding.
+  give it back. `checkout` overwrote without a dirty-tree check when this was
+  written; that is fixed later in this release, so the remaining exposure is
+  whatever else rewrites the tree.
 
   The tree format already supported this -- entries are keyed by the full
   relative path, and `restore_to_commit` joins that onto the root and creates
@@ -1505,14 +1633,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Still outstanding
 
-- **`checkout` overwrites the working tree with no dirty-tree check.** It
-  writes every blob of the target tree over whatever is on disk and reports
-  success, with no test for uncommitted modifications or untracked files that
-  would be clobbered. Unlike everything fixed above this is deliberate rather
-  than a quiet read failure, which is why it was not changed here -- but it is
-  the mechanism that turns the `stash push` defect into actual loss, and it is
-  the single most destructive remaining behaviour. Deciding it needs a policy
-  call: refuse by default and add `--force`, or stash automatically.
+- ~~**`checkout` overwrites the working tree with no dirty-tree check.**~~
+  **FIXED** later in this release -- see "`checkout` silently destroyed
+  uncommitted work and reported success" above. The policy call this entry
+  asked for was made the way it proposed: refuse by default, with `--force` to
+  discard. Struck rather than deleted because the entry shipped, and quietly
+  removing a published claim that a destructive behaviour exists is worse than
+  marking it answered.
+
+- **The Tauri GUI flattens every error through `to_string()`.** `LitError`'s
+  `Display` is sanitized, so this leaks nothing -- it discards the code, the
+  suggestions and the details, leaving a bare category phrase like
+  "Configuration error" as the only thing a GUI user sees. `gui/src-tauri` is
+  not a workspace member, so it is not built by the gate and the change cannot
+  be verified here; it needs a build in that crate.
+
+- **The pre-authentication error bodies carry no code.** The rate-limit (429),
+  unauthorized (401), forbidden (403), too-large (413) and locked (423)
+  responses in both servers are hand-written fixed strings with a `message` and
+  nothing else. This is deliberate: they answer callers who have not
+  authenticated, and `server.rs` documents the reasoning at `error_body` --
+  they should say what to do without saying why it failed. The cost is that a
+  caller cannot branch on `error.code` uniformly, because for these it is
+  absent. Worth revisiting only with a decision about which codes are safe to
+  disclose before authentication.
+
+- **`error_envelope`'s `command` field never reaches an HTTP caller.** The
+  servers use `error_http`, which omits it, because a route is not a command
+  name and inventing one would be worse than leaving it out. A caller
+  correlating a response to a request still has to use its own identifier.
+
+- **The MCP parse errors echo serde's text.** `-32700` responses carry
+  `format!("Parse error: {}", e)`. The text is serde's own and names no path,
+  but it is authored text reaching a caller, which is the pattern the rest of
+  this release removed. Left because the alternative -- a fixed phrase -- makes
+  a malformed-JSON report genuinely harder to act on, and unlike the cases
+  fixed above there is no sanitized channel carrying the offset.
 
 - **`reflog::append_reflog` has the read-then-rewrite defect but no callers.**
   It parses the existing file with `unwrap_or(ReflogFile { entries: vec![] })`

@@ -134,8 +134,28 @@ pub fn execute_at(
         let method = request.method().clone();
         let url = request.url().to_string();
 
-        // Read body before routing so request is available for respond
-        let body_str = read_body(&mut request).unwrap_or_default();
+        // Read body before routing so request is available for respond.
+        //
+        // This used to be `unwrap_or_default()`, which discarded the
+        // body-too-large refusal and then routed an *empty* body -- so a
+        // request over the cap was answered with whatever the route says about
+        // a missing field, and the caller was told its JSON was wrong rather
+        // than that its request was too big. `server.rs` already answered 413
+        // for the same condition.
+        let body_str = match read_body(&mut request) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("API error: {}", e.internal_message());
+                let body =
+                    serde_json::json!({"status":"error","error":{"message":"Request rejected"}})
+                        .to_string();
+                let resp = Response::from_string(body)
+                    .with_status_code(StatusCode(413))
+                    .with_header(json_content_type());
+                let _ = request.respond(resp);
+                continue;
+            }
+        };
         let result = route_request(method, &url, &body_str, &repo_root);
 
         match result {
@@ -148,13 +168,9 @@ pub fn execute_at(
             Err(e) => {
                 // SECURITY: Log internal message server-side, return generic message to client
                 eprintln!("API error: {}", e.internal_message());
-                let body = serde_json::json!({
-                    "status": "error",
-                    "error": {"message": e.user_message()}
-                })
-                .to_string();
+                let (status, body) = error_response(&e);
                 let resp = Response::from_string(body)
-                    .with_status_code(StatusCode(500))
+                    .with_status_code(StatusCode(status))
                     .with_header(json_content_type());
                 let _ = request.respond(resp);
             }
@@ -189,8 +205,14 @@ pub fn execute_stdio() -> Result<ServeResponse, crate::errors::LitError> {
         let req: serde_json::Value = match serde_json::from_str(&line) {
             Ok(v) => v,
             Err(e) => {
-                let resp =
-                    serde_json::json!({"status": 400, "body": format!("Invalid JSON: {}", e)});
+                // `body` carried a bare sentence here, while every other
+                // response on this wire carries a JSON document -- so a caller
+                // that parses `body` failed on exactly the response that was
+                // telling it why.
+                let (status, body) = error_response(&crate::errors::LitError::invalid_input(
+                    format!("Invalid JSON: {}", e),
+                ));
+                let resp = serde_json::json!({"status": status, "body": body});
                 let _ = writeln!(writer, "{}", resp);
                 let _ = writer.flush();
                 continue;
@@ -214,12 +236,7 @@ pub fn execute_stdio() -> Result<ServeResponse, crate::errors::LitError> {
             Err(e) => {
                 // SECURITY: Log internal message server-side, return generic message to client
                 eprintln!("Stdio API error: {}", e.internal_message());
-                let err_body = serde_json::json!({
-                    "status": "error",
-                    "error": {"message": e.user_message()}
-                })
-                .to_string();
-                (500, err_body)
+                error_response(&e)
             }
         };
 
@@ -301,8 +318,14 @@ fn handle_daemon_connection(stream: std::net::TcpStream, repo_root: &std::path::
         let req: serde_json::Value = match serde_json::from_str(&line) {
             Ok(v) => v,
             Err(e) => {
-                let resp =
-                    serde_json::json!({"status": 400, "body": format!("Invalid JSON: {}", e)});
+                // `body` carried a bare sentence here, while every other
+                // response on this wire carries a JSON document -- so a caller
+                // that parses `body` failed on exactly the response that was
+                // telling it why.
+                let (status, body) = error_response(&crate::errors::LitError::invalid_input(
+                    format!("Invalid JSON: {}", e),
+                ));
+                let resp = serde_json::json!({"status": status, "body": body});
                 let _ = writeln!(writer, "{}", resp);
                 let _ = writer.flush();
                 continue;
@@ -326,12 +349,7 @@ fn handle_daemon_connection(stream: std::net::TcpStream, repo_root: &std::path::
             Err(e) => {
                 // SECURITY: Log internal message server-side, return sanitized message to client (FINDING-002)
                 eprintln!("Daemon API error: {}", e.internal_message());
-                let err_body = serde_json::json!({
-                    "status": "error",
-                    "error": {"message": e.user_message()}
-                })
-                .to_string();
-                (500, err_body)
+                error_response(&e)
             }
         };
 
@@ -374,6 +392,39 @@ pub(crate) fn read_body(
         return Err("Request body too large".into());
     }
     Ok(body)
+}
+
+/// The one error response this file sends, on every transport it serves.
+///
+/// There were four copies of the body and a hard-coded `500` beside each. The
+/// body is now `crate::errors::error_object`, the same builder the CLI and the
+/// MCP server use, so a caller gets the code, the suggestions and the details
+/// instead of a bare sanitized sentence -- and the status comes from the code
+/// rather than from whichever line happened to construct the response.
+///
+/// The `{"status":"error","error":{...}}` envelope is kept: `error.message` is
+/// still there and still says the same thing, so this adds keys to an existing
+/// contract rather than replacing one.
+fn error_response(e: &crate::errors::LitError) -> (u16, String) {
+    crate::errors::error_http(e)
+}
+
+/// A missing required field, with the field named in `details`.
+///
+/// The sanitized message cannot carry the name -- withholding authored text is
+/// the whole reason `user_message` exists -- so before `ErrorDetails` there was
+/// nowhere for it to go and the caller got "Invalid input" and nothing else.
+/// Driving the real server is what showed this mattered: the guidance for
+/// `INVALID_INPUT` promised the field was named, and it was not.
+fn missing_field(field: &str) -> crate::errors::LitError {
+    crate::errors::LitError::invalid_input(format!("Missing '{}' field", field))
+        .with_details(crate::errors::ErrorDetails::names([field.to_string()]))
+}
+
+/// A field or parameter whose value is not of the shape the route requires.
+fn invalid_field(field: &str, internal: impl Into<String>) -> crate::errors::LitError {
+    crate::errors::LitError::invalid_input(internal)
+        .with_details(crate::errors::ErrorDetails::names([field.to_string()]))
 }
 
 pub(crate) fn route_request(
@@ -450,10 +501,10 @@ pub(crate) fn route_request(
         (Method::Get, p) if p.starts_with("/api/v1/show/") => {
             let object = &p["/api/v1/show/".len()..];
             if object.is_empty() {
-                return Ok((400, r#"{"status":"error","error":{"message":"Missing object ref"}}"#.to_string()));
+                return Err(invalid_field("ref", "Missing object ref"));
             }
             if !is_valid_ref(object) {
-                return Ok((400, r#"{"status":"error","error":{"message":"Invalid object ref"}}"#.to_string()));
+                return Err(invalid_field("ref", "Invalid object ref"));
             }
             let resp = commands::show::execute_at(repo_root.to_path_buf(), object.to_string())?;
             Ok((200, resp.to_json_output()))
@@ -477,7 +528,7 @@ pub(crate) fn route_request(
         (Method::Get, "/api/v1/search") => {
             let query = parse_query_param(url, "q").unwrap_or_default();
             if query.is_empty() {
-                return Ok((400, r#"{"status":"error","error":{"message":"Missing query parameter 'q'"}}"#.to_string()));
+                return Err(invalid_field("q", "Missing query parameter 'q'"));
             }
             let messages = parse_query_param(url, "messages")
                 .map(|s| s == "true")
@@ -503,13 +554,13 @@ pub(crate) fn route_request(
         // POST endpoints
         (Method::Post, "/api/v1/add") => {
             let payload: serde_json::Value = serde_json::from_str(body)
-                .map_err(|e| format!("Invalid JSON: {}", e))?;
+                .map_err(|e| crate::errors::LitError::invalid_input(format!("Invalid JSON: {}", e)))?;
             let files: Vec<String> = payload
                 .get("files")
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
                 .unwrap_or_default();
             if files.is_empty() {
-                return Ok((400, r#"{"status":"error","error":{"message":"Missing 'files' array"}}"#.to_string()));
+                return Err(invalid_field("files", "Missing 'files' array"));
             }
             let resp = commands::add::execute_at(repo_root.to_path_buf(), files)?;
             Ok((200, resp.to_json_output()))
@@ -517,11 +568,11 @@ pub(crate) fn route_request(
 
         (Method::Post, "/api/v1/commit") => {
             let payload: serde_json::Value = serde_json::from_str(body)
-                .map_err(|e| format!("Invalid JSON: {}", e))?;
+                .map_err(|e| crate::errors::LitError::invalid_input(format!("Invalid JSON: {}", e)))?;
             let message = payload
                 .get("message")
                 .and_then(|v| v.as_str())
-                .ok_or("Missing 'message' field")?
+                .ok_or_else(|| missing_field("message"))?
                 .to_string();
             let author = payload
                 .get("author")
@@ -533,11 +584,11 @@ pub(crate) fn route_request(
 
         (Method::Post, "/api/v1/snapshot") => {
             let payload: serde_json::Value = serde_json::from_str(body)
-                .map_err(|e| format!("Invalid JSON: {}", e))?;
+                .map_err(|e| crate::errors::LitError::invalid_input(format!("Invalid JSON: {}", e)))?;
             let message = payload
                 .get("message")
                 .and_then(|v| v.as_str())
-                .ok_or("Missing 'message' field")?
+                .ok_or_else(|| missing_field("message"))?
                 .to_string();
             let author = payload
                 .get("author")
@@ -550,11 +601,11 @@ pub(crate) fn route_request(
 
         (Method::Post, "/api/v1/checkout") => {
             let payload: serde_json::Value = serde_json::from_str(body)
-                .map_err(|e| format!("Invalid JSON: {}", e))?;
+                .map_err(|e| crate::errors::LitError::invalid_input(format!("Invalid JSON: {}", e)))?;
             let target = payload
                 .get("target")
                 .and_then(|v| v.as_str())
-                .ok_or("Missing 'target' field")?
+                .ok_or_else(|| missing_field("target"))?
                 .to_string();
             let create = payload
                 .get("create")
@@ -567,11 +618,11 @@ pub(crate) fn route_request(
 
         (Method::Post, "/api/v1/merge") => {
             let payload: serde_json::Value = serde_json::from_str(body)
-                .map_err(|e| format!("Invalid JSON: {}", e))?;
+                .map_err(|e| crate::errors::LitError::invalid_input(format!("Invalid JSON: {}", e)))?;
             let branch = payload
                 .get("branch")
                 .and_then(|v| v.as_str())
-                .ok_or("Missing 'branch' field")?
+                .ok_or_else(|| missing_field("branch"))?
                 .to_string();
             let strategy = payload
                 .get("strategy")
@@ -583,7 +634,7 @@ pub(crate) fn route_request(
 
         (Method::Post, "/api/v1/branch") => {
             let payload: serde_json::Value = serde_json::from_str(body)
-                .map_err(|e| format!("Invalid JSON: {}", e))?;
+                .map_err(|e| crate::errors::LitError::invalid_input(format!("Invalid JSON: {}", e)))?;
             let name = payload
                 .get("name")
                 .and_then(|v| v.as_str())
@@ -629,7 +680,7 @@ pub(crate) fn route_request(
         (Method::Get, p) if p.starts_with("/api/v1/transport/refs/heads/") => {
             let branch = &p["/api/v1/transport/refs/heads/".len()..];
             if !is_valid_ref(branch) {
-                return Ok((400, r#"{"status":"error","error":{"message":"Invalid branch name"}}"#.to_string()));
+                return Err(invalid_field("branch", "Invalid branch name"));
             }
             let hash = crate::core::refs::read_ref(repo_root, &format!("heads/{}", branch))?;
             Ok((200, serde_json::json!({"branch": branch, "hash": hash}).to_string()))
@@ -639,7 +690,7 @@ pub(crate) fn route_request(
         (Method::Get, p) if p.starts_with("/api/v1/transport/objects/") && p.ends_with("/exists") => {
             let hash_str = &p["/api/v1/transport/objects/".len()..p.len() - "/exists".len()];
             if !is_valid_hex_hash(hash_str) {
-                return Ok((400, r#"{"status":"error","error":{"message":"Invalid object hash"}}"#.to_string()));
+                return Err(invalid_field("hash", "Invalid object hash"));
             }
             let store = ObjectStore::new(repo_root);
             let exists = store.exists(&ObjectHash::from_hex(hash_str.to_string()));
@@ -650,7 +701,7 @@ pub(crate) fn route_request(
         (Method::Get, p) if p.starts_with("/api/v1/transport/objects/") => {
             let hash_str = &p["/api/v1/transport/objects/".len()..];
             if !is_valid_hex_hash(hash_str) {
-                return Ok((400, r#"{"status":"error","error":{"message":"Invalid object hash"}}"#.to_string()));
+                return Err(invalid_field("hash", "Invalid object hash"));
             }
             let store = ObjectStore::new(repo_root);
             let hash = ObjectHash::from_hex(hash_str.to_string());
@@ -668,21 +719,21 @@ pub(crate) fn route_request(
         (Method::Post, "/api/v1/transport/objects") => {
             let store = ObjectStore::new(repo_root);
             let payload: serde_json::Value = serde_json::from_str(body)
-                .map_err(|e| format!("Invalid JSON: {}", e))?;
+                .map_err(|e| crate::errors::LitError::invalid_input(format!("Invalid JSON: {}", e)))?;
             let objects = payload.get("objects")
                 .and_then(|v| v.as_array())
-                .ok_or("Missing 'objects' array")?;
+                .ok_or_else(|| invalid_field("objects", "Missing 'objects' array"))?;
             let mut written = 0;
             for entry in objects {
                 let b64_data = entry.get("data")
                     .and_then(|v| v.as_str())
-                    .ok_or("Missing 'data' field in object entry")?;
+                    .ok_or_else(|| invalid_field("data", "Missing 'data' field in object entry"))?;
                 let compressed = base64_decode(b64_data)?;
                 use std::io::Read as _;
                 let mut decoder = flate2::read::ZlibDecoder::new(&compressed[..]);
                 let mut raw = Vec::new();
                 decoder.read_to_end(&mut raw)
-                    .map_err(|e| format!("Decompress error: {}", e))?;
+                    .map_err(|e| crate::errors::LitError::invalid_input(format!("Decompress error: {}", e)))?;
                 let obj = Object::from_bytes(&raw)?;
                 store.write(&obj)?;
                 written += 1;
@@ -694,13 +745,13 @@ pub(crate) fn route_request(
         (Method::Put, p) if p.starts_with("/api/v1/transport/refs/heads/") => {
             let branch = &p["/api/v1/transport/refs/heads/".len()..];
             if !is_valid_ref(branch) {
-                return Ok((400, r#"{"status":"error","error":{"message":"Invalid branch name"}}"#.to_string()));
+                return Err(invalid_field("branch", "Invalid branch name"));
             }
             let payload: serde_json::Value = serde_json::from_str(body)
-                .map_err(|e| format!("Invalid JSON: {}", e))?;
+                .map_err(|e| crate::errors::LitError::invalid_input(format!("Invalid JSON: {}", e)))?;
             let hash = payload.get("hash")
                 .and_then(|v| v.as_str())
-                .ok_or("Missing 'hash' field")?;
+                .ok_or_else(|| missing_field("hash"))?;
             let force = payload.get("force")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
@@ -724,10 +775,22 @@ pub(crate) fn route_request(
                         let new_hash = ObjectHash::from_hex(hash.to_string());
                         let is_ff = crate::core::merge::is_ancestor(&store, &old_hash, &new_hash)?;
                         if !is_ff {
-                            return Ok((409, serde_json::json!({
-                                "status": "error",
-                                "error": {"message": "Non-fast-forward update rejected. Use force=true."}
-                            }).to_string()));
+                            // Lower-case "non-fast-forward" on purpose: that
+                            // substring is what `LitError::code` keys
+                            // `REF_CONFLICT` off, and `REF_CONFLICT` is what
+                            // turns this into a 409 instead of a 500. The
+                            // sentence this replaced began "Non-fast-forward",
+                            // which the guard does not match.
+                            return Err(crate::errors::LitError::general(format!(
+                                "Rejected: this is a non-fast-forward update to '{}'. The \
+                                 new tip is not a descendant of the current one, so commits \
+                                 already on the server would stop being reachable. Pass \
+                                 force=true only if discarding them is intended.",
+                                branch
+                            ))
+                            .with_details(crate::errors::ErrorDetails::names([
+                                branch.to_string()
+                            ])));
                         }
                     }
                     // The branch genuinely is new: there is no tip to
@@ -737,16 +800,24 @@ pub(crate) fn route_request(
                     // history is unknown, and an unknown must not be read as
                     // "new branch".
                     Err(e) => {
-                        return Ok((500, serde_json::json!({
-                            "status": "error",
-                            "error": {"message": format!(
-                                "The branch '{}' exists on this server but could not be read \
-                                 ({}), so whether this update is a fast-forward is unknown. \
-                                 Refusing rather than updating; pass force=true only if \
-                                 losing the current tip is intended.",
-                                branch, e
-                            )}
-                        }).to_string()));
+                        // The authored text used to go out verbatim, which is
+                        // the one thing `user_message` exists to prevent: this
+                        // interpolates `e`, a raw `String` from the ref and
+                        // crypto layers, and every other caller-facing path in
+                        // the codebase sends a fixed phrase per code. The
+                        // guidance it carried is not lost -- it is the reason
+                        // for the `suggestions` arm keyed on "is a fast-forward
+                        // is unknown", and the branch reaches the caller as a
+                        // sanitized `details.names`.
+                        return Err(crate::errors::LitError::general(format!(
+                            "The branch '{}' exists on this server but could not be read \
+                             ({}), so whether this update is a fast-forward is unknown. \
+                             Refusing rather than updating.",
+                            branch, e
+                        ))
+                        .with_details(crate::errors::ErrorDetails::names([
+                            branch.to_string()
+                        ])));
                     }
                 }
             }
@@ -759,7 +830,7 @@ pub(crate) fn route_request(
         (Method::Post, "/api/v1/transport/negotiate") => {
             let store = ObjectStore::new(repo_root);
             let payload: serde_json::Value = serde_json::from_str(body)
-                .map_err(|e| format!("Invalid JSON: {}", e))?;
+                .map_err(|e| crate::errors::LitError::invalid_input(format!("Invalid JSON: {}", e)))?;
             let wants: Vec<String> = payload.get("wants")
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
                 .unwrap_or_default();
@@ -910,6 +981,111 @@ mod tests {
 
     fn ip(n: u32) -> IpAddr {
         IpAddr::V4(std::net::Ipv4Addr::from(n))
+    }
+
+    fn repo() -> tempfile::TempDir {
+        let temp = tempfile::TempDir::new().unwrap();
+        crate::commands::init::execute(false, Some(temp.path().to_string_lossy().to_string()))
+            .unwrap();
+        temp
+    }
+
+    /// The status a caller actually receives for this request, routed the same
+    /// way the serving loop routes it.
+    fn status_of(method: Method, path: &str, body: &str, root: &std::path::Path) -> u16 {
+        match route_request(method, path, body, root) {
+            Ok((status, _)) => status,
+            Err(e) => error_response(&e).0,
+        }
+    }
+
+    #[test]
+    fn a_request_missing_a_field_is_a_client_error_not_a_server_one() {
+        let temp = repo();
+        // Every one of these was a 500. `?` on a `String` becomes
+        // `LitError::General`, and the serving loop wrote `500` beside every
+        // error body it built -- so "you left out a required field" and "the
+        // object store is corrupt" were one answer, and a client that retries
+        // 5xx had no way to learn that retrying could not possibly help.
+        for path in ["/api/v1/add", "/api/v1/commit", "/api/v1/checkout"] {
+            assert_eq!(
+                status_of(Method::Post, path, "{}", temp.path()),
+                400,
+                "{} with an empty object as its body",
+                path
+            );
+        }
+
+        // Not every route has a required field, and this one does not: a
+        // branch POST with no `name` lists the branches. Pinned here because
+        // the obvious version of this test asserted 400 for it and was wrong
+        // about the route rather than about the status.
+        assert_eq!(
+            status_of(Method::Post, "/api/v1/branch", "{}", temp.path()),
+            200
+        );
+    }
+
+    #[test]
+    fn a_refusal_names_the_field_it_is_about() {
+        // The guidance for `INVALID_INPUT` tells a caller that
+        // `error.details.names` holds the field at fault. For most of this
+        // release that sentence would have been a lie: the sanitized message
+        // is "Invalid input" and there was nowhere for the name to go. Driving
+        // the real server is what surfaced it.
+        let temp = repo();
+        let (_, body) = match route_request(Method::Post, "/api/v1/commit", "{}", temp.path()) {
+            Err(e) => error_response(&e),
+            Ok(_) => panic!("a commit with no message should be refused"),
+        };
+        let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            parsed["error"]["details"]["names"][0], "message",
+            "the field at fault is not named: {body}"
+        );
+    }
+
+    #[test]
+    fn a_body_that_is_not_json_is_a_client_error() {
+        let temp = repo();
+        assert_eq!(
+            status_of(
+                Method::Post,
+                "/api/v1/commit",
+                "not json at all",
+                temp.path()
+            ),
+            400
+        );
+    }
+
+    #[test]
+    fn a_client_error_never_reports_itself_as_a_server_failure() {
+        // The property rather than the instance: whatever route raises it, an
+        // `INVALID_INPUT` refusal has to land in 4xx. This is what fails if the
+        // mapping ever drifts back.
+        let (status, body) = error_response(&crate::errors::LitError::invalid_input(
+            "Missing 'message' field",
+        ));
+        assert!(
+            (400..500).contains(&status),
+            "a malformed request reported as {}",
+            status
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(parsed["error"]["code"], "INVALID_INPUT");
+        assert!(
+            !parsed["error"]["suggestions"]
+                .as_array()
+                .expect("suggestions is an array")
+                .is_empty(),
+            "a refusal that offers no way forward: {}",
+            body
+        );
+        // And the sanitized message is still under the key it has always been
+        // under, so this added keys to the contract rather than replacing one.
+        assert_eq!(parsed["status"], "error");
+        assert!(parsed["error"]["message"].is_string());
     }
 
     #[test]

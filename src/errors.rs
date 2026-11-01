@@ -59,13 +59,18 @@ impl ErrorCode {
     /// - `ObjectNotFound`: nothing constructs `LitError::Object`; a missing
     ///   object arrives as a string and becomes `General`.
     /// - `IndexLocked`: nothing constructs `LitError::Index` outside this file.
-    /// - `InvalidInput`: nothing produces it; argument errors come from clap,
-    ///   which exits before an error code is chosen.
     /// - `NotImplemented`: no message in the source says "not yet implemented".
+    ///
+    /// `InvalidInput` used to be on that list, on the reasoning that argument
+    /// errors come from clap, which exits before a code is chosen. That was
+    /// true of the CLI and false of the servers, which parse a request body
+    /// themselves -- and because they had no way to say "your request is
+    /// malformed", a missing field became `General` and went out as HTTP 500.
     ///
     /// `ontology_categories_match_the_produced_codes` fails if the ontology
     /// drifts from this list.
-    pub const PRODUCED: [ErrorCode; 10] = [
+    pub const PRODUCED: [ErrorCode; 11] = [
+        ErrorCode::InvalidInput,
         ErrorCode::RepoNotFound,
         ErrorCode::RepoCorrupt,
         ErrorCode::RefNotFound,
@@ -144,7 +149,8 @@ impl ErrorCode {
             }
             ErrorCode::IndexLocked => "Not produced",
             ErrorCode::InvalidInput => {
-                "Not produced: argument errors are reported by the argument parser"
+                "The request itself is malformed: a field is missing, or a value is not of \
+                 the expected shape"
             }
             ErrorCode::NotImplemented => "Not produced",
         }
@@ -158,7 +164,11 @@ impl ErrorCode {
             | ErrorCode::RefConflict
             | ErrorCode::AuthFailed
             | ErrorCode::CryptoError
-            | ErrorCode::ConfigError => true,
+            | ErrorCode::ConfigError
+            // The most recoverable condition there is: the caller holds
+            // everything needed to fix it, and no retry of the same request
+            // will ever succeed.
+            | ErrorCode::InvalidInput => true,
             ErrorCode::RepoCorrupt
             | ErrorCode::TransportDenied
             | ErrorCode::IoError
@@ -167,7 +177,6 @@ impl ErrorCode {
             ErrorCode::MergeConflict
             | ErrorCode::ObjectNotFound
             | ErrorCode::IndexLocked
-            | ErrorCode::InvalidInput
             | ErrorCode::NotImplemented => false,
         }
     }
@@ -185,10 +194,10 @@ impl ErrorCode {
             ErrorCode::IoError => "Check the path exists and its permissions",
             ErrorCode::ConfigError => "Read error.suggestions: the precondition is named there",
             ErrorCode::GeneralError => "Read error.suggestions; set IRONVCS_DEBUG=1 to record the internal message to the secure error log",
+            ErrorCode::InvalidInput => "error.details.names holds the field or parameter at fault, where the route can name it. Retrying the same request unchanged cannot succeed",
             ErrorCode::MergeConflict
             | ErrorCode::ObjectNotFound
             | ErrorCode::IndexLocked
-            | ErrorCode::InvalidInput
             | ErrorCode::NotImplemented => "This code is not produced; no caller receives it",
         }
     }
@@ -228,6 +237,37 @@ impl ErrorCode {
                 "This error code is not produced by any condition in this build, so \
                  receiving it means the taxonomy and the code have drifted apart",
             ],
+        }
+    }
+
+    /// The HTTP status a server should send for this code.
+    ///
+    /// Derived from the code for the same reason the message is: the status is
+    /// the *first* thing a caller branches on, and it was previously authored
+    /// at each call site. Every route in `serve.rs` sent 500 for every error,
+    /// because every `?` on a `String` becomes `General` -- so "Missing
+    /// 'message' field" and "the object store is corrupt" were one answer.
+    ///
+    /// For an agent that distinction is the whole signal. 5xx means the server
+    /// failed and the request may be worth retrying unchanged; 4xx means the
+    /// request was wrong and retrying it unchanged cannot work. Reporting a
+    /// malformed body as 500 tells a retrying client to keep trying forever.
+    pub fn http_status(&self) -> u16 {
+        match self {
+            ErrorCode::InvalidInput => 400,
+            ErrorCode::AuthFailed => 401,
+            ErrorCode::TransportDenied => 403,
+            ErrorCode::RepoNotFound | ErrorCode::RefNotFound | ErrorCode::ObjectNotFound => 404,
+            ErrorCode::RefConflict | ErrorCode::MergeConflict => 409,
+            ErrorCode::IndexLocked => 423,
+            ErrorCode::NotImplemented => 501,
+            // Genuinely the server's problem, and genuinely worth a retry in
+            // the `IoError` case.
+            ErrorCode::RepoCorrupt
+            | ErrorCode::CryptoError
+            | ErrorCode::IoError
+            | ErrorCode::ConfigError
+            | ErrorCode::GeneralError => 500,
         }
     }
 
@@ -359,6 +399,17 @@ pub enum LitError {
     Index(String),
     /// General errors
     General(String),
+    /// The caller's request is malformed: a missing field, or a value that is
+    /// not of the shape the route requires.
+    ///
+    /// A variant rather than a guard on the message text, which is how the
+    /// other codes are chosen. Those guards exist because the conditions they
+    /// match are raised from several layers that cannot agree in advance on a
+    /// phrase. This one is different: it is raised only where a request is
+    /// parsed, the parser knows exactly what it is saying, and keying a `400`
+    /// off a substring of an authored sentence would be one more contract
+    /// derived twice.
+    InvalidInput(String),
     /// Any of the above, carrying a sanitized structured payload.
     ///
     /// A decorator rather than a field on each variant: the variants are
@@ -409,6 +460,12 @@ impl LitError {
     }
 
     /// Create a general error with detailed internal message
+    /// A malformed request from the caller. Maps to `INVALID_INPUT`, and so
+    /// to HTTP 400 rather than 500.
+    pub fn invalid_input(internal_msg: impl Into<String>) -> Self {
+        LitError::InvalidInput(internal_msg.into())
+    }
+
     pub fn general(internal_msg: impl Into<String>) -> Self {
         LitError::General(internal_msg.into())
     }
@@ -450,6 +507,7 @@ impl LitError {
             LitError::Repository(msg) => msg,
             LitError::Object(msg) => msg,
             LitError::Index(msg) => msg,
+            LitError::InvalidInput(msg) => msg,
             LitError::General(msg) => msg,
         }
     }
@@ -528,6 +586,7 @@ impl LitError {
                 }
             }
             LitError::Index(_) => ErrorCode::GeneralError,
+            LitError::InvalidInput(_) => ErrorCode::InvalidInput,
             LitError::General(msg) => {
                 if msg.contains("not found") {
                     ErrorCode::RefNotFound
@@ -1683,6 +1742,7 @@ impl fmt::Display for LitError {
             LitError::Repository(_) => write!(f, "Repository operation failed"),
             LitError::Object(_) => write!(f, "Object operation failed"),
             LitError::Index(_) => write!(f, "Index operation failed"),
+            LitError::InvalidInput(_) => write!(f, "Invalid input"),
             LitError::General(_) => write!(f, "Operation failed"),
         }
     }
@@ -1746,6 +1806,26 @@ pub fn error_human(error: &LitError) -> String {
         }
     }
     out
+}
+
+/// The HTTP answer for a failure: the status and the body, together.
+///
+/// Together on purpose. Both servers authored the status beside the body at
+/// each call site, and every one of them wrote `500` -- so a malformed request
+/// body and a corrupt object store were one answer, and a client that retries
+/// 5xx had no way to learn that retrying could not help. Deriving both from the
+/// code is the only way the two cannot disagree.
+///
+/// The `{"status":"error","error":{...}}` envelope is the one both servers
+/// already sent, and `error.message` still says what it said; this adds the
+/// code, the suggestions and the details alongside it.
+pub fn error_http(error: &LitError) -> (u16, String) {
+    let body = serde_json::json!({
+        "status": "error",
+        "error": error_object(error),
+    })
+    .to_string();
+    (error.code().http_status(), body)
 }
 
 /// The full error envelope, for the paths that send one.
@@ -2009,6 +2089,90 @@ mod password_limit_tests {
 /// `cli.rs`, a `migrate-layout` refusal, and two ontology descriptions that
 /// agents read. It is invisible in review because the source looks correctly
 /// indented; only the output is wrong. So it is checked instead.
+#[cfg(test)]
+mod http_status_tests {
+    use super::*;
+
+    #[test]
+    fn every_produced_code_has_a_plausible_status() {
+        for code in ErrorCode::PRODUCED {
+            let status = code.http_status();
+            assert!(
+                (400..600).contains(&status),
+                "{code:?} maps to {status}, which is not an error status"
+            );
+        }
+    }
+
+    #[test]
+    fn a_recoverable_code_is_never_a_server_failure_except_where_a_retry_helps() {
+        // The two have to agree, because `recoverable` is what an agent reads
+        // to decide whether to try again and the status is what a plain HTTP
+        // client reads for the same decision. The exceptions are deliberate:
+        // `CryptoError`, `IoError` and `ConfigError` are the server's fault and
+        // so 5xx, but they are still fixable by whoever runs it.
+        for code in ErrorCode::PRODUCED {
+            if !code.recoverable() {
+                continue;
+            }
+            let status = code.http_status();
+            let server_side = matches!(
+                code,
+                ErrorCode::CryptoError | ErrorCode::IoError | ErrorCode::ConfigError
+            );
+            assert!(
+                (400..500).contains(&status) || server_side,
+                "{code:?} is recoverable but reports {status}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_malformed_request_is_a_400_and_a_broken_server_is_a_500() {
+        assert_eq!(
+            LitError::invalid_input("Missing 'message' field").code(),
+            ErrorCode::InvalidInput
+        );
+        assert_eq!(ErrorCode::InvalidInput.http_status(), 400);
+        assert_eq!(ErrorCode::GeneralError.http_status(), 500);
+        assert_eq!(ErrorCode::AuthFailed.http_status(), 401);
+        assert_eq!(ErrorCode::TransportDenied.http_status(), 403);
+        assert_eq!(ErrorCode::RefConflict.http_status(), 409);
+    }
+
+    #[test]
+    fn invalid_input_is_advertised_as_produced() {
+        // It was listed as *not* produced, with a reason that was true of the
+        // CLI and false of the servers. A caller that wrote no branch for
+        // `INVALID_INPUT` on that advice would have been wrong.
+        assert!(
+            ErrorCode::PRODUCED.contains(&ErrorCode::InvalidInput),
+            "INVALID_INPUT is produced by the request parsers and must be advertised"
+        );
+        assert!(
+            !ErrorCode::InvalidInput
+                .description()
+                .contains("Not produced"),
+            "the description still says it is not produced"
+        );
+    }
+
+    #[test]
+    fn the_http_answer_carries_the_code_the_suggestions_and_the_details() {
+        let error = LitError::general("Rejected: this is a non-fast-forward update to 'main'.")
+            .with_details(ErrorDetails::names(["main".to_string()]));
+        let (status, body) = error_http(&error);
+        // The `code` guard for a non-fast-forward is what makes this a 409
+        // rather than a 500.
+        assert_eq!(status, 409, "body: {body}");
+        let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(parsed["status"], "error");
+        assert_eq!(parsed["error"]["code"], "REF_CONFLICT");
+        assert_eq!(parsed["error"]["details"]["names"][0], "main");
+        assert!(parsed["error"]["message"].is_string());
+    }
+}
+
 #[cfg(test)]
 mod error_details_tests {
     use super::*;
