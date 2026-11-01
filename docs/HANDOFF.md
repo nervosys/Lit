@@ -998,13 +998,12 @@ person at a terminal, who reads the human format. **A duplicated contract
 punishes you in the copy you were least thinking about**, so the fix is one
 `error_object` and one `error_human`, with every path calling them.
 
-Still flattening, and not fixed here: `serve.rs` (HTTP, stdio and daemon) and
-the MCP `resources/read` path send only `user_message()`, so they drop the
-code, the suggestions and now the details; the Tauri GUI drops everything
-through `to_string()`. Those lose information rather than leaking it, which is
-why they ranked below the `batch` disclosure -- but it does mean `details` does
-not reach a caller going through the HTTP server, and the field is not finished
-until it does.
+Still flattening when this was written, and all fixed since: `serve.rs` (HTTP,
+stdio and daemon) and the MCP `resources/read` path sent only `user_message()`,
+dropping the code, the suggestions and the details; the Tauri GUI dropped
+everything through `to_string()`. Those lost information rather than leaking
+it, which is why they ranked below the `batch` disclosure. The servers were
+fixed in the round below, the GUI in the one after that.
 
 ### The status code is part of the error contract, and it was the part nobody filled in
 
@@ -1661,6 +1660,89 @@ three cross-platform clippy errors, disabled tests, and tests writing into
 If something here looks like it was never checked, that is why.
 
 ---
+
+### A crate nothing builds is a crate whose contracts nobody checks
+
+`gui/src-tauri` is not a workspace member. For three rounds that fact was
+recorded, in the CHANGELOG and in my own handover notes, as the reason the
+GUI's error flattening could not be fixed: the gate cannot verify a change
+there. Checking that claim cost one command. `cargo check --all-targets` in
+that directory, with its own `CARGO_TARGET_DIR`, finishes in forty-one
+seconds and passes.
+
+The claim was never true. It had the form of a verified constraint -- specific,
+technical, repeated -- and it was a guess that had been written down once and
+then cited. **A reason not to do something is a claim, and it decays like any
+other.** Everything else in that entry was correct, which is what made it
+convincing.
+
+What the crate's isolation actually caused is worth separating from what it was
+blamed for. Two things were true because nothing ever built it:
+
+- `cargo clippy --all-targets -- -D warnings` had never run against it. The
+  first run failed, on a redundant import that predates every change I made.
+- Its `Cargo.lock` still pinned `pqcrypto-*`, `sha3` and `pbkdf2` -- crates the
+  library stopped using when it moved to the `ic-*` stack, two releases back.
+
+Neither is serious on its own. Together they date the last time anyone compiled
+it, and that is the real explanation for the flattening surviving a release
+spent almost entirely on error contracts: not that the crate was hard to
+verify, but that it was never in the set of things being checked.
+
+### A payload change that compiles, passes, and shows the same three words
+
+The GUI fix had two halves and only one of them was in Rust. `errMsg` in
+`gui/src/lib/tauri.ts` already had a branch that read `.message` off an object:
+
+```ts
+if (e && typeof e === "object" && "message" in e) {
+  return String((e as { message: unknown }).message);
+}
+```
+
+So switching the Rust side from `e.to_string()` to `error_object` compiles,
+type-checks, passes every test, rejects with the full payload -- and shows the
+user exactly what it showed before, because `message` is the sanitized fixed
+phrase and that branch takes it and stops. The structured error would have been
+arriving correctly, in full, and being thrown away at the last step.
+
+There was a third place, too. `errMsg` now joins the message, the subjects and
+the suggestions with newlines, and the banner was `display: flex` with no
+`white-space` set, which collapses them. Without one CSS property the whole
+change is invisible.
+
+**Whenever a fix spans a boundary, the half that renders is the half that
+decides whether the fix exists.** Both halves looked right in isolation, which
+is the same shape as the false suggestion in the previous round: a promise in
+`errors.rs` and a sanitizer in another function, each correct, with the defect
+living in between. There the check was curling the server; here it was reading
+the one function on the other side of the wire before believing the Rust diff
+was the job.
+
+### The audit's categories were the auditor's, not the caller's
+
+A subagent audit of the remaining error paths returned one finding: two lines
+in `commands/verify.rs` putting `internal_message()` into
+`VerifyResult.details`, which `GET /api/v1/verify` and the `ironvcs_verify`
+MCP tool return. Confirmed in source, and the audit had been asked to separate
+`LitError` flattening from other leaks, so it filed the other two arms of the
+same `match` separately as "adjacent, not `LitError`".
+
+They are not adjacent. Four arms of one loop put un-authored text into one
+field of one response over the same two transports. Two happen to come from a
+`String` and two from a `LitError`, which is an implementation detail on our
+side of the wire and nothing the caller can see. **An audit answers the
+question it was given; the categories in the brief become the seams in the
+report.** Reading the function rather than the finding is what showed it was
+one defect of four parts.
+
+It also showed the fix is not the one the report proposed. Every other
+`details` in that file is a curated sentence -- "All 1203 objects verified",
+"Points to non-commit object" -- so that field is a deliberately authored
+channel, and replacing the four error arms with `user_message()` would leave an
+integrity checker that reports a corrupt repository without saying what is
+corrupt. It is recorded as open with that reasoning rather than fixed with the
+mechanical answer.
 
 ## 3. Known-open, with honest severity
 

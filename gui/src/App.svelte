@@ -227,13 +227,22 @@
 
   .error-banner {
     display: flex;
-    align-items: center;
+    /* Top, not centre: the text is now several lines -- the message, the
+       files or names it is about, then what to do -- and a dismiss button
+       floating in the middle of that reads as unrelated to it. */
+    align-items: flex-start;
     justify-content: space-between;
     padding: var(--space-8) var(--space-16);
     background: var(--danger-soft);
     color: var(--danger-text);
     font-size: var(--text-sm);
     border-bottom: 1px solid var(--danger);
+  }
+  /* `errMsg` joins the message, the subjects and the suggestions with
+     newlines. Without `pre-wrap` they collapse into one run of text and the
+     whole point of carrying them here is lost. */
+  .error-banner span {
+    white-space: pre-wrap;
   }
   .error-banner button {
     color: var(--danger-text);

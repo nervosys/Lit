@@ -202,6 +202,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The desktop GUI showed a category phrase where the reason had already
+  been computed.** All 21 `#[tauri::command]` functions rejected with
+  `e.to_string()`, which is `LitError`'s `Display`: one fixed phrase per
+  variant. Nothing leaked -- `Display` is sanitized for exactly that reason --
+  but the code, the suggestions and the details were dropped on the way to the
+  window.
+
+  The cost is sharpest at the refusal added earlier in this release. A checkout
+  that would overwrite uncommitted work walks the working tree, collects the
+  files at risk, puts them in `details.paths`, and names the three ways
+  forward: commit, stash, or `--force`. Through `to_string()` a user clicking
+  "checkout" in the window saw `Operation failed`. The whole of the warning
+  was computed and then discarded one line later -- on the one refusal in this
+  codebase whose purpose is to prevent data loss.
+
+  Both the commands and the frontend had to change, and the frontend half is
+  not optional: the Rust side now rejects with `errors::error_object`, the same
+  builder the CLI, both HTTP servers and the MCP server share, and `errMsg` in
+  `gui/src/lib/tauri.ts` renders the message, the subjects and the
+  suggestions. `errMsg` already had a branch that read `.message` off an
+  object, so the payload change alone would have compiled, passed, shown the
+  same three words, and looked finished. The banner also needed
+  `white-space: pre-wrap`, without which the newlines collapse and none of it
+  is visible.
+
+  The serialization arm changed too, from `e.to_string()` to the same object
+  shape. A caller that must first ask whether this rejection is a string or an
+  object is back to branching on the shape of a failure.
+
+  Verified by `cargo clippy --all-targets -- -D warnings` and `cargo test` in
+  `gui/src-tauri`, `svelte-check` (111 files, 0 errors) and `vite build`, plus
+  two new tests pinning that a rejection carries more than the category phrase
+  and that both arms reject in one shape. The one link no test here reaches is
+  Tauri's own serialization, checked instead in the pinned source: tauri
+  2.10.3 defines `InvokeError(pub serde_json::Value)` with a blanket
+  `From<T: Serialize>` that calls `serde_json::to_value`, so a `Value` error
+  arrives in the JavaScript `catch` verbatim.
+
+- **`gui/src-tauri` had never been gated.** It is not a workspace member, so
+  `cargo clippy --all-targets -- -D warnings` had never run against it; the
+  first run failed on a redundant `use serde_json;` that predates this change.
+  Its `Cargo.lock` had also drifted far enough to still pin `pqcrypto-*`,
+  `sha3` and `pbkdf2`, which the library stopped using when it moved to the
+  `ic-*` stack. Both are the same fact: a crate nothing builds is a crate
+  whose contracts nobody checks, which is why the flattening above survived
+  every round of this release. The lock is updated here and the lint fixed.
+
 - **Every error from either HTTP server claimed to be the server's own
   fault.** `serve.rs` wrote `500` beside every error body it built, and in
   `route_request` every `?` on a `String` becomes `LitError::General` -- so
@@ -1641,12 +1688,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   removing a published claim that a destructive behaviour exists is worse than
   marking it answered.
 
-- **The Tauri GUI flattens every error through `to_string()`.** `LitError`'s
-  `Display` is sanitized, so this leaks nothing -- it discards the code, the
-  suggestions and the details, leaving a bare category phrase like
-  "Configuration error" as the only thing a GUI user sees. `gui/src-tauri` is
-  not a workspace member, so it is not built by the gate and the change cannot
-  be verified here; it needs a build in that crate.
+- ~~**The Tauri GUI flattens every error through `to_string()`.**~~ **FIXED**
+  later in this release -- see "the desktop GUI showed a category phrase where
+  the reason had already been computed" above. The reason this entry gave for
+  not fixing it was wrong: `gui/src-tauri` builds in about forty seconds with
+  its own target directory, and `cargo check --all-targets` on it passes. It
+  is not that the crate could not be verified; it is that nothing had asked.
+
+- **`verify` splices foreign text into a field that is otherwise authored.**
+  All four arms of the check loop in `commands/verify.rs` put un-authored text
+  into `VerifyResult.details`: lines 40 and 61 pass a raw `String` from
+  `verify_objects` and `verify_refs`, and lines 79 and 97 pass
+  `e.internal_message()` from `list_refs` and `Index::load`. That field is
+  reached by `GET /api/v1/verify` and by the `ironvcs_verify` MCP tool, so the
+  text goes to a network caller.
+
+  Not fixed here because the obvious fix is wrong. Every other `details` in
+  that file is a curated sentence -- "All 1203 objects verified", "Points to
+  non-commit object", "4 missing parent commit(s)" -- so this is a
+  deliberately authored channel, and reducing the four error arms to a fixed
+  phrase would leave an integrity checker that reports a corrupt repository
+  without saying what is corrupt. That is the same trade as the MCP parse
+  error below, but with more at stake, and it wants per-condition authored
+  sentences rather than a sanitizer. Found by an audit this round and
+  confirmed in source; the audit reported two of the four, having split them
+  by whether the error was a `LitError` or a `String`, which is a distinction
+  the caller cannot see.
 
 - **The pre-authentication error bodies carry no code.** The rate-limit (429),
   unauthorized (401), forbidden (403), too-large (413) and locked (423)
