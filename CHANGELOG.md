@@ -202,6 +202,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A default chose where repository content was sent.**
+  `ai.rs::load_ai_config` could not fail: an `ai.json` present but unreadable,
+  or present and not valid JSON, became `AiConfig::default()` --
+  `provider: "openai"`, `endpoint: None` -- which `call_ai_api` resolves to
+  `https://api.openai.com`. An operator who had configured a self-hosted
+  gateway had the staged diff and commit messages sent to a third party
+  instead, silently, because the config failed to parse. The fallback was to
+  the least private destination available, selected by code that had just
+  failed to learn what the operator wanted. A config that exists and cannot be
+  read is now an error; a missing file is still the default, and the airgap
+  validator gates the request either way.
+
+  Three more of the same shape, none of which write but each of which reports
+  a number or a list a caller acts on. `export_git` read remote-tracking refs
+  with `unwrap_or_default()`, so an unreadable ref store became zero refs,
+  none were exported, and `refs_exported` counted only what it wrote -- a
+  short export reported as a complete one, in the command whose purpose is to
+  hand the repository to git. `cli.rs`'s sync-plan reported "0 objects wanted"
+  when the want list could not be computed, telling the operator the peer
+  needs nothing; the sentence around that number had already been made honest
+  about not contacting the peer. `diff --staged` defaulted the HEAD tree to
+  empty and then took its "New file" branch for every indexed path, reporting
+  the whole index as newly added -- and here an empty map is genuinely correct
+  in a repository with no commits, so the two cases are told apart by
+  `LitError::code()`, which already classifies "not found" once, rather than
+  by a second copy of that classification.
+
+- **`stash pop` deleted the entry before applying it.** The list was saved
+  with the entry already removed and `apply_stash_entry` ran afterwards, so
+  any failure inside it -- an unreadable tree, a missing blob, a write that
+  failed partway -- left the stash entry gone and the working tree partially
+  restored, with nothing to retry from. The stashed trees survived in the
+  object store, but their hashes were not in the response, so the content was
+  unreachable in practice. `stash apply` never had this problem: it borrows
+  the entry and does not save the list. Pop differs from apply only in
+  removing the entry, and that is now the last thing it does.
+
+  `apply_stash_entry` also read and wrote alternately, so a blob that could
+  not be read stopped the restore with the files before it already
+  overwritten -- a working tree that is half the stash and half what was there
+  before, which is neither state a caller can reason about. It now reads every
+  blob before writing any. The write phase is still not atomic: a disk error
+  partway through leaves a partial restore, and only writing to temporary
+  files and renaming them would fix that. What this removes is the failure an
+  unreadable or partially-fetched object store actually produces.
+
 - **`absorb` reported work it had never done, and `NOT_IMPLEMENTED` became a
   code a caller can see.** `absorb`'s two `if dry_run` arms were
   byte-identical: both appended to a vector, and nothing in the function wrote
@@ -1869,6 +1915,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its own target directory, and `cargo check --all-targets` on it passes. It
   is not that the crate could not be verified; it is that nothing had asked.
 
+- **`stash apply` and `stash pop` overwrite uncommitted work with no check
+  and no `--force`.** Both reach `fs::write` over the working tree without
+  comparing it against the index, HEAD, or the stash tree, so a local edit to
+  a file the stash also contains is replaced without a word. `checkout` has
+  `refuse_if_work_would_be_lost` for exactly this, and `stash apply` is
+  reachable over MCP as well as the CLI.
+
+  Not fixed here because, unlike `checkout`, `stash` has no `--force` flag to
+  escape the guard: adding one means changing the CLI subcommand, the library
+  `StashCommands` enum and the MCP tool schema, which is a wider change than
+  the rest of this round. It would also break
+  `a_nested_file_is_stashed_and_restored`, which overwrites the stashed file
+  with "clobbered" before popping in order to prove the restore comes from the
+  stash rather than from the file having been left alone. That test is not
+  asserting that clobbering is correct -- the overwrite is its instrument --
+  but it does mean the guard has to arrive together with a `--force` and an
+  updated test, as one piece of work.
+
+- **A failed `apply_stash_entry` can still leave a partial write.** Reading
+  every blob first removes the unreadable-object failure, but a disk error
+  midway through the write loop leaves some files from the stash and some not.
+  Fixing it properly means writing to temporary files and renaming them into
+  place, which is the same mechanism the index and ref writes want and do not
+  have either.
+
 - **`reset --hard` does not remove files the target commit does not have.**
   `reset_working_tree` carries the comment "Remove tracked files that aren't
   in the tree", immediately followed by "(simple approach: write all files
@@ -1888,25 +1959,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   what `undo` claims -- its message says the working tree and index were not
   touched -- but it means the oplog is not a safety net for the one command
   that discards uncommitted work by design.
-
-- **`ai.rs` fails open to the least private destination.** A `.ironvcs/ai.json`
-  that is present but unparseable becomes `AiConfig::default()`, which is
-  `provider: openai` and the public OpenAI endpoint. An operator who
-  configured a self-hosted gateway would have the staged diff sent to a third
-  party instead, silently, because the config failed to parse. The airgap
-  gate added earlier in this release does block it when `--airgapped` is set,
-  so the exposure is limited to non-airgapped repositories with a corrupt
-  config and a usable key. Worth the same treatment as `stack.json`: a config
-  that exists and cannot be read is an error, not a default.
-
-- **`clean`, `export_git`, `cli.rs` and `diff` report counts derived from
-  defaulted values.** `export_git` reads remote-tracking refs with
-  `unwrap_or_default()` and reports `refs_exported` counting only what it
-  wrote; `cli.rs`'s sync-plan path defaults the want list and prints
-  "0 objects wanted"; `diff` defaults the HEAD tree to empty and then lists
-  every staged file as a new file. None of these writes, which is why they
-  rank below the four fixed above, but each reports a number a caller would
-  act on.
 
 - **The pre-authentication error bodies carry no code.** The rate-limit (429),
   unauthorized (401), forbidden (403), too-large (413) and locked (423)

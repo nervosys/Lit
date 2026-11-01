@@ -190,12 +190,27 @@ fn stash_pop(repo_root: &std::path::Path) -> Result<StashResponse, crate::errors
         return Err("No stash entries".into());
     }
 
-    let entry = stash_list.entries.pop().unwrap();
-    let index = stash_list.entries.len();
-    stash_list.save(repo_root)?;
+    // Apply first, then record the removal.
+    //
+    // The old order saved the list with the entry already gone and applied it
+    // afterwards, so any failure inside `apply_stash_entry` -- an unreadable
+    // tree, a missing blob, a write that fails partway -- left the entry
+    // deleted and the working tree partially restored, with nothing to retry
+    // from. The stashed trees stayed in the object store, but their hashes
+    // were not in the response, so the content was unreachable in practice.
+    //
+    // `stash apply` never had this problem: it borrows the entry and does not
+    // save the list, so a failed apply leaves the stash intact. Pop differs
+    // from apply only in removing the entry, and that is now the last thing it
+    // does.
+    let entry = stash_list.entries.last().cloned().unwrap();
+    let index = stash_list.entries.len() - 1;
 
     // Restore working tree from stash
     apply_stash_entry(repo_root, &entry)?;
+
+    stash_list.entries.pop();
+    stash_list.save(repo_root)?;
 
     Ok(StashResponse::Pop {
         index,
@@ -283,23 +298,35 @@ fn apply_stash_entry(
         _ => return Err("Invalid stash: not a tree".into()),
     };
 
-    // Restore files from the stashed working tree
+    // Read every blob before writing any of them.
+    //
+    // The loop used to read and write alternately, so a blob that could not be
+    // read stopped the restore with the files before it already overwritten --
+    // a working tree that is half the stash and half whatever was there
+    // before, which is neither state the caller can reason about. Reading
+    // first means a damaged stash is refused with the working tree untouched.
+    //
+    // This does not make the write phase atomic: a disk error partway through
+    // still leaves a partial restore, and nothing short of writing to
+    // temporary files and renaming them would fix that. It does remove the
+    // failure that an unreadable object store actually produces, which is the
+    // one a corrupt or partially-fetched repository hits.
+    let mut to_write: Vec<(std::path::PathBuf, Vec<u8>)> = Vec::new();
     for te in &tree.entries {
         if te.object_type == "blob" {
             let blob = match store.read(&te.hash)? {
                 Object::Blob(b) => b,
                 _ => continue,
             };
-
-            let full_path = repo_root.join(&te.name);
-            if let Some(parent) = full_path.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("Failed to create directory: {}", e))?;
-            }
-
-            fs::write(&full_path, &blob.content)
-                .map_err(|e| format!("Failed to write file: {}", e))?;
+            to_write.push((repo_root.join(&te.name), blob.content));
         }
+    }
+
+    for (full_path, content) in &to_write {
+        if let Some(parent) = full_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Failed to create directory: {}", e))?;
+        }
+        fs::write(full_path, content).map_err(|e| format!("Failed to write file: {}", e))?;
     }
 
     // Restore index from stashed index tree

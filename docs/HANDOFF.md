@@ -1122,6 +1122,92 @@ was not. Of ~95 call sites, all but about ten are `.unwrap()` in tests, and
 overestimates the cost of a signature change by a wide margin; what matters is
 how many sites *use* the error, and that was six.
 
+### What a default defaults *to* is the whole severity
+
+Nine fail-open defaults have been fixed in this release and they were all the
+same shape -- a `Result` turned into a value by `unwrap_or_default()`, `.ok()`
+or `unwrap_or_else`. I had been ranking them by what the command did next:
+whether it wrote, how much it could destroy. That ordering missed the worst one.
+
+`ai.rs::load_ai_config` writes nothing. It returns a config. But
+`AiConfig::default()` is `provider: "openai"`, `endpoint: None`, and
+`call_ai_api` resolves that to `https://api.openai.com`. An operator who had
+configured a self-hosted gateway had the staged diff and commit messages sent to
+a third party, silently, because their config file failed to parse. The default
+was the *least private destination available*, chosen by code that had just
+failed to find out what the operator wanted -- and that is not a coincidence of
+this one struct. A `Default` impl is written to be the sensible thing for a user
+who has configured nothing, so it is biased toward the most permissive, most
+reachable, most public option. That bias is correct for a missing file and
+exactly backwards for an unreadable one.
+
+So the question to ask of a fail-open default is not "does this path write?" but
+"what does the default *say*, and to whom?" The two cases also need telling
+apart, and `ai.rs` now does: a missing `ai.json` is still the default, because
+configuring nothing is a choice; a present-but-unparseable one is an error.
+
+`diff.rs` is the same distinction in a different register. `unwrap_or_default()`
+on the HEAD tree hid two failures, and an empty map is genuinely right for one
+of them -- a repository with no commits yet, where every staged file really is
+new. With an unreadable commit or tree, the same empty map makes
+`diff --staged` report the whole index as newly added. The two are now told
+apart by `LitError::code()` rather than by a second text classification, because
+`code()` already classifies "not found" once and §"Five copies of one contract"
+is about what happens when it is classified twice.
+
+### Record the removal after the work it pays for
+
+`stash pop` saved the stash list with the entry already removed and then called
+`apply_stash_entry`. Any failure inside the apply -- an unreadable tree, a
+missing blob, a partial write -- left the entry gone and the working tree half
+restored, with nothing to retry from. The stashed trees were still in the object
+store, but their hashes were not in the response, so the content was
+unreachable in practice.
+
+What makes this one instructive is the control: `stash apply` does not have the
+bug, and not because anyone guarded against it. Apply borrows the entry and
+never saves the list, so there is nothing to undo. Pop differs from apply in
+exactly one respect -- it removes the entry -- and the defect is entirely in
+where that one difference was placed. The fix is to put it last.
+
+The same function also read and wrote alternately, so an unreadable blob stopped
+the restore with the files before it already overwritten: a working tree that is
+half the stash and half what was there before, which is neither state a caller
+can reason about. Reading every blob before writing any makes a damaged stash a
+refusal with the working tree untouched. It does *not* make the write phase
+atomic -- a disk error partway through still leaves a partial restore -- and the
+comment in the code says so, because the honest claim is "this removes the
+failure a corrupt object store actually produces", not "this is safe now".
+
+### Facts, not verdicts, from a delegated sweep
+
+The stash ordering came back right because the brief asked for line-exact
+ordering of reads, writes and saves, not for a judgement about whether the
+command was correct. The before/after question then had one answer and no room
+for a plausible-sounding wrong one.
+
+Two sweep verdicts in the same batch needed overriding, both with the facts
+correct underneath. One reported that `reset --hard` has no dirty-tree check and
+no `--force` flag and concluded it needs a guard; both facts hold, and the
+conclusion is wrong, because the command's documented purpose is "Discard all
+changes" -- a guard would break the one command whose contract is to destroy
+uncommitted work. (The real defect there is that it does not *remove* files the
+target tree lacks, which is in `CHANGELOG.md` unfixed.) The other said
+`a_nested_file_is_stashed_and_restored` "passes only because pop overwrites the
+clobbered content silently", implying the test specifies clobbering; its own
+comment shows the overwrite is instrumentation, written to prove the restore
+comes from the stash rather than from the file having been left alone. The
+correction matters in one direction only: the test is not asserting that
+clobbering is right, but adding a pop guard would still break it, so the guard
+has to arrive with a `--force` flag and an updated test as one change. That is
+why the missing `stash apply`/`pop` dirty-tree check is recorded and not fixed
+-- it touches the CLI subcommand, the library `StashCommands` enum and the MCP
+tool schema.
+
+**A sweep is most useful when its brief cannot be answered with an opinion.**
+Ask for ordering, call sites, signatures, line numbers; derive the verdict here,
+where the contract is known.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

@@ -124,8 +124,32 @@ fn diff_staged(
 ) -> Result<Vec<FileDiff>, crate::errors::LitError> {
     let index = Index::load(repo_root)?;
 
-    // Get HEAD tree files
-    let head_files = get_head_tree_files(repo_root, store).unwrap_or_default();
+    // Get HEAD tree files.
+    //
+    // Two different failures hid behind `unwrap_or_default()` here, and only
+    // one of them makes an empty map correct. In a repository with no commits
+    // yet, HEAD points at a branch that does not exist, every staged file
+    // genuinely is new, and empty is the right answer. If HEAD exists and its
+    // commit or tree cannot be read, empty means the `else` arm below is taken
+    // for every indexed path and `diff --staged` reports the whole index as
+    // newly added files.
+    //
+    // The two are told apart by the code rather than by the message text,
+    // because `LitError::code` already classifies "not found" once and a
+    // second copy of that classification here would be one more contract
+    // derived twice.
+    let head_files = match get_head_tree_files(repo_root, store) {
+        Ok(files) => files,
+        Err(e)
+            if matches!(
+                e.code(),
+                crate::errors::ErrorCode::RefNotFound | crate::errors::ErrorCode::RepoNotFound
+            ) =>
+        {
+            std::collections::HashMap::new()
+        }
+        Err(e) => return Err(e),
+    };
 
     let mut diffs = Vec::new();
 

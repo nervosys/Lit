@@ -80,7 +80,7 @@ pub fn execute_commit_message(context: Option<String>) -> Result<AiResponse, Lit
     }
 
     // Try to call AI API (requires configured API key)
-    let config = load_ai_config(&repo_root);
+    let config = load_ai_config(&repo_root)?;
     let api_key = std::env::var(&config.api_key_env).ok();
 
     let generated = if let Some(key) = api_key {
@@ -120,7 +120,7 @@ pub fn execute_commit_message(context: Option<String>) -> Result<AiResponse, Lit
 /// Generate a branch name from a description
 pub fn execute_branch_name(description: String) -> Result<AiResponse, LitError> {
     let repo_root = crate::core::find_repo_root()?;
-    let config = load_ai_config(&repo_root);
+    let config = load_ai_config(&repo_root)?;
     let api_key = std::env::var(&config.api_key_env).ok();
 
     let (generated, used_model) = if let Some(key) = api_key {
@@ -170,7 +170,7 @@ pub fn execute_pr_description(
     base: Option<String>,
 ) -> Result<AiResponse, LitError> {
     let repo_root = crate::core::find_repo_root()?;
-    let config = load_ai_config(&repo_root);
+    let config = load_ai_config(&repo_root)?;
     let api_key = std::env::var(&config.api_key_env).ok();
 
     let head_ref = head.unwrap_or_else(|| {
@@ -234,16 +234,44 @@ pub fn execute_pr_description(
     })
 }
 
-fn load_ai_config(repo_root: &std::path::Path) -> AiConfig {
+/// The configured AI provider, or a refusal.
+///
+/// This could not fail, and the default it fell back to is the problem. An
+/// `ai.json` that was present but unreadable, or present and not valid JSON,
+/// became `AiConfig::default()` -- `provider: "openai"`, `endpoint: None` --
+/// and `call_ai_api` resolves that to `https://api.openai.com`. So an operator
+/// who had configured a self-hosted gateway, or any other endpoint, had the
+/// staged diff and commit messages sent to a third party instead, silently,
+/// because their config file failed to parse.
+///
+/// A default is the wrong shape for this whole class: the fallback was to the
+/// *least* private destination available, chosen by code that had just failed
+/// to find out what the operator wanted. A config file that exists and cannot
+/// be read is an error.
+///
+/// A missing file is still the default, because choosing no configuration is a
+/// choice and the airgap validator still gates the request either way.
+fn load_ai_config(repo_root: &std::path::Path) -> Result<AiConfig, LitError> {
     let config_path = crate::core::layout::metadata_dir(repo_root).join("ai.json");
-    if config_path.exists() {
-        match std::fs::read_to_string(&config_path) {
-            Ok(data) => serde_json::from_str(&data).unwrap_or_default(),
-            Err(_) => AiConfig::default(),
-        }
-    } else {
-        AiConfig::default()
+    if !config_path.exists() {
+        return Ok(AiConfig::default());
     }
+    let data = std::fs::read_to_string(&config_path).map_err(|e| {
+        LitError::io(format!(
+            "ai.json exists but could not be read, so the configured provider and endpoint \
+             are unknown. Refusing rather than sending repository content to a default \
+             destination: {}",
+            e
+        ))
+    })?;
+    serde_json::from_str(&data).map_err(|e| {
+        LitError::Config(format!(
+            "ai.json is not valid JSON, so the configured provider and endpoint are \
+             unknown. Refusing rather than sending repository content to a default \
+             destination. Repair or remove it: {}",
+            e
+        ))
+    })
 }
 
 fn call_ai_api(config: &AiConfig, api_key: &str, prompt: &str) -> Result<String, LitError> {

@@ -77,7 +77,20 @@ pub fn execute(destination: String) -> Result<ExportGitResponse, crate::errors::
     }
 
     // Remote-tracking refs
-    let remotes = list_refs(&repo_root, "remotes").unwrap_or_default();
+    //
+    // `unwrap_or_default()` turned an unreadable ref store into zero remote
+    // refs, and the loop below then exported none of them while
+    // `refs_exported` counted only what it wrote -- so the response reported a
+    // successful export with a short ref set and no indication that anything
+    // had been skipped. An export whose purpose is to hand the repository to
+    // git is the worst place to silently omit refs.
+    let remotes = list_refs(&repo_root, "remotes").map_err(|e| {
+        format!(
+            "the remote-tracking refs could not be read, so this export would be \
+             incomplete without saying so: {}",
+            e
+        )
+    })?;
     for remote_ref in &remotes {
         if let Some(git_hash) = hash_map.get(&remote_ref.hash) {
             let ref_path = dest_path

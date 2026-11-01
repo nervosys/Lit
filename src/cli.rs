@@ -3009,28 +3009,35 @@ fn run() {
                     // The action and the message now say what was done, and
                     // the peer's own reachability is reported rather than
                     // implied.
-                    let wants =
-                        federation::peers::generate_want_list(&repo_root).unwrap_or_default();
-
-                    run!(federation::peers::get_peer(&repo_root, &did).map(|peer| {
-                        response::FederationResponse::new(
-                            "sync-plan".into(),
-                            format!(
-                                "Planned a sync with {}: {} objects wanted. Nothing was \
+                    // The message around this was already made honest about
+                    // not transferring anything; the number in it was not.
+                    // `unwrap_or_default()` reported "0 objects wanted" when
+                    // the want list could not be computed, which tells the
+                    // operator the peer needs nothing -- the one answer that
+                    // makes a sync look unnecessary.
+                    run!(
+                        federation::peers::generate_want_list(&repo_root).and_then(|wants| {
+                            federation::peers::get_peer(&repo_root, &did).map(|peer| {
+                                response::FederationResponse::new(
+                                    "sync-plan".into(),
+                                    format!(
+                                        "Planned a sync with {}: {} objects wanted. Nothing was \
                                  transferred and the peer was not contacted -- object exchange \
                                  is not implemented.",
-                                did,
-                                wants.len()
-                            ),
-                        )
-                        .with_details(serde_json::json!({
-                            "wants": wants,
-                            "transferred": 0,
-                            "peer_contacted": false,
-                            "endpoint": peer.endpoint,
-                            "last_known_reachable": peer.reachable,
-                        }))
-                    }))
+                                        did,
+                                        wants.len()
+                                    ),
+                                )
+                                .with_details(serde_json::json!({
+                                    "wants": wants,
+                                    "transferred": 0,
+                                    "peer_contacted": false,
+                                    "endpoint": peer.endpoint,
+                                    "last_known_reachable": peer.reachable,
+                                }))
+                            })
+                        })
+                    )
                 }
             }
         }
