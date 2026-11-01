@@ -178,6 +178,15 @@ pub fn execute_create(name: String) -> Result<WorkspaceResponse, LitError> {
     let head_hash = read_head(&repo_root)?;
     let mut meta = load_workspace(&repo_root)?;
 
+    // Two different questions, and this file only asked one of them. The
+    // check below asks whether a *virtual branch* by this name is recorded in
+    // `workspace.json`; it says nothing about whether a real branch ref of
+    // that name exists on disk. A branch created by `branch`, `checkout -b` or
+    // `stack push` is invisible to it, and the `write_ref` below would move
+    // that branch to HEAD. The doc comment on `load_workspace` has noted the
+    // `write_ref` half of this since the metadata half was fixed.
+    crate::commands::branch::refuse_if_branch_exists(&repo_root, &name)?;
+
     // Check for duplicate
     if meta.branches.iter().any(|b| b.name == name) {
         return Err(LitError::general(format!(

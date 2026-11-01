@@ -1849,6 +1849,84 @@ truthfulness and safety.** Running three narrow sweeps found strictly more
 than one broad one would have, and each one's misses were the others' hits.
 Worth repeating with these three shapes on any area that has not had them.
 
+### The guard belongs to the mutation, not to the command named after it
+
+Four commands create a branch: `branch <name>`, `checkout -b`, `stack push`
+and `workspace create`. All four finish with a `write_ref` to `heads/<name>`,
+which writes unconditionally and will happily move an existing branch's tip to
+HEAD. One of them checked first.
+
+Which one is not a coincidence. `branch` is the command whose *name* is the
+operation, so it is the one where "what if the branch already exists" occurs to
+whoever writes it. The other three create a branch *incidentally*, on the way
+to switching, stacking or setting up a workspace -- and in that frame the
+branch creation is a detail, not the thing being designed.
+
+**So the predictor of a missing guard is not how destructive the path is; it is
+how incidental the mutation looks at that call site.** `checkout -b`,
+`stack push` and `workspace create` are all about something else. Searching
+for `write_ref` found all four in one call; searching for "the branch command"
+would have found one.
+
+The same reasoning applied to `undo`/`redo` and to `checkout`'s four routes
+earlier in this release, and in all three cases the fix was a shared function
+rather than another copy. Three copies of two lines is what produced this.
+
+### A check that exists is not a check that is correct, and it is worse
+
+`workspace create` did check for a duplicate:
+
+```rust
+if meta.branches.iter().any(|b| b.name == name) {
+    return Err(... "Virtual branch '{}' already exists" ...);
+}
+```
+
+It asks whether a *virtual branch* of that name is recorded in
+`workspace.json`. It never looks at the ref on disk. A branch made by
+`branch`, `checkout -b` or `stack push` is invisible to it, and the `write_ref`
+two lines later moves that branch to HEAD.
+
+This is worse than `stack push`, which had no check at all, because the code
+reads as though the case is handled. Anyone auditing it sees a duplicate check
+and moves on -- and so did I, until the sweep report said precisely *what* the
+check examined. **When a guard is present, read what it compares, not that it
+is there.** The question a check asks is as load-bearing as its existence, and
+the wrong question is camouflage.
+
+`load_workspace`'s own doc comment had noted the `write_ref` half of this since
+the metadata half was fixed, which is how long a correct note can sit beside
+the code it describes without being acted on.
+
+### A no-op that fills in a response struct is invisible from the call site
+
+`absorb` returned `Ok(AbsorbResponse { absorbed, unmatched, message })` with a
+populated `absorbed` vector and the message "Absorbed N file(s)". It wrote
+nothing: no tree, no commit, no ref. Its two `if dry_run` arms were
+byte-identical, and the dry-run targeting was a guess too -- the tree was bound
+to `_tree_hash` and discarded, and the loop broke on its first pass, so every
+file was attributed to the newest commit in the walk.
+
+Nothing about the call site gives this away. The signature is right, the
+response type is right, the fields are populated, the JSON validates, and the
+message is a confident sentence. A caller cannot tell it from an
+implementation, and `absorb`'s own doc comment described the implementation it
+did not have.
+
+What would have caught it: **the command had no tests at all.** Not a weak
+test -- zero. A test asserting that the target commit's tree changes would
+have failed on the first run. That is the cheapest available detector for this
+whole class, and the class is not rare here: `stack restack` was the same
+shape, and the transaction WAL still is.
+
+The fix was deletion, not a guard. Leaving the walk in place to produce "true"
+information was my first attempt, and it was wrong twice: two bindings went
+unused and failed `-D warnings`, and more importantly a body that computes a
+plausible plan preserves the appearance of a feature. `NOT_IMPLEMENTED` is now
+a produced code so the refusal is machine-readable, because `GENERAL_ERROR`
+for a permanently-unimplemented command tells an agent to retry forever -- the
+same argument as the 500-versus-400 fix, and the same remedy.
+
 ## 3. Known-open, with honest severity
 
 **Nothing below is a secret defect — each is a documented limit.** They are

@@ -202,6 +202,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`absorb` reported work it had never done, and `NOT_IMPLEMENTED` became a
+  code a caller can see.** `absorb`'s two `if dry_run` arms were
+  byte-identical: both appended to a vector, and nothing in the function wrote
+  a tree, a commit or a ref. It then reported "Absorbed N file(s)", so a
+  caller was told its uncommitted changes had been folded into named commits
+  while they sat untouched in the working tree -- and an agent that believes
+  that is one step from discarding them. The targeting was not real either:
+  `let _tree_hash = &commit.tree;` discarded the tree without reading it and
+  the loop broke on its first pass, so every file was attributed to the newest
+  commit rather than the one that last touched it. Its doc comment described
+  analysing hunks and amending the owning commit, none of which existed.
+
+  The body is deleted rather than guarded. Real absorb needs a diff of
+  adjacent trees and a commit rewrite -- a feature, not a repair -- and
+  leaving the walk in place would preserve the appearance of an
+  implementation. This follows `stack restack`, which reported every stacked
+  branch as restacked without touching one.
+
+  Both now return `NOT_IMPLEMENTED`. `errors.rs` had listed that code as never
+  produced, so both refusals went out as `GENERAL_ERROR` -- which tells an
+  agent a retry might work, when this is the one error in the crate guaranteed
+  to recur for every caller until someone writes the feature. `recoverable()`
+  was already false for it and `http_status` already 501; the distinction
+  existed in the table and never on the wire. A variant rather than a guard on
+  the message text, for the reason `InvalidInput` is one: the site that raises
+  it knows exactly what it is saying.
+
+- **Four ways to create a branch, and only one of them refused to replace
+  one.** `branch <name>`, `checkout -b`, `stack push` and `workspace create`
+  all end in a `write_ref` to `heads/<name>`, which writes unconditionally.
+  `branch` had checked since it was written, with a comment explaining that
+  without the check it "reported `Create` while repointing an existing branch
+  at HEAD -- losing its tip from the ref, with the reflog as the only record".
+  The other three had no check, so each of them did exactly that.
+
+  `workspace create` is the instructive one: it *does* check for a duplicate,
+  and checks the wrong thing -- the virtual-branch list in `workspace.json`,
+  never the ref on disk -- so a branch made by any of the other three was
+  invisible to it. The doc comment on `load_workspace` has noted the
+  `write_ref` half of this since the metadata half was fixed, which is how
+  long a known-but-unfixed note can sit next to the code it describes.
+
+  The check is now `branch::refuse_if_branch_exists`, called by all four, and
+  it carries the branch name in `details.names`. The inline version produced
+  `General`'s "Operation failed", so even the one command that refused could
+  not say what it was refusing.
+
+- **`intent create` claimed leases it did not hold.** `auto_acquire_leases`
+  returns the paths it could not lease, `execute_create` put them in
+  `details.unleased`, and the message ignored them: it said "scope clear,
+  leases acquired" whenever the separate scope-overlap check came back empty.
+  A path lands in `unleased` when the lease directory cannot be created, when
+  a lease file cannot be read or parsed, or when another agent holds a live
+  lease on it. So an agent was told it held exclusive leases on paths another
+  agent was actively holding, which is the one outcome the lease exists to
+  prevent. The comment directly above the call says it: an intent is not
+  holding what it was not given.
+
 - **The `checkout` guard covered two of its four paths.** `execute_at` has
   four routes that reach `checkout_commit` and rewrite the working tree. When
   `refuse_if_work_would_be_lost` was added earlier in this release it was
@@ -1810,6 +1868,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not fixing it was wrong: `gui/src-tauri` builds in about forty seconds with
   its own target directory, and `cargo check --all-targets` on it passes. It
   is not that the crate could not be verified; it is that nothing had asked.
+
+- **`reset --hard` does not remove files the target commit does not have.**
+  `reset_working_tree` carries the comment "Remove tracked files that aren't
+  in the tree", immediately followed by "(simple approach: write all files
+  from tree)" and no removal. So `reset --hard <older commit>` writes every
+  blob of that tree and leaves files introduced by later commits on disk;
+  since the index was reset too, they become untracked residue and the working
+  tree does not match the commit. Not fixed here because correct removal needs
+  the set of files tracked *before* the reset, and `reset_index_to_tree` has
+  already replaced it by the time the working tree is written -- deleting on a
+  guess is how this class of defect starts. Note that `reset --hard` having no
+  dirty-tree check is *not* a defect: its documented purpose is "Discard all
+  changes", and it takes no `--force`.
+
+- **`undo` after `reset --hard` does not restore the working tree.** The
+  op-log entry records the branch move only, so the undo moves the ref back
+  and leaves the overwritten files as the reset left them. Consistent with
+  what `undo` claims -- its message says the working tree and index were not
+  touched -- but it means the oplog is not a safety net for the one command
+  that discards uncommitted work by design.
+
+- **`ai.rs` fails open to the least private destination.** A `.ironvcs/ai.json`
+  that is present but unparseable becomes `AiConfig::default()`, which is
+  `provider: openai` and the public OpenAI endpoint. An operator who
+  configured a self-hosted gateway would have the staged diff sent to a third
+  party instead, silently, because the config failed to parse. The airgap
+  gate added earlier in this release does block it when `--airgapped` is set,
+  so the exposure is limited to non-airgapped repositories with a corrupt
+  config and a usable key. Worth the same treatment as `stack.json`: a config
+  that exists and cannot be read is an error, not a default.
+
+- **`clean`, `export_git`, `cli.rs` and `diff` report counts derived from
+  defaulted values.** `export_git` reads remote-tracking refs with
+  `unwrap_or_default()` and reports `refs_exported` counting only what it
+  wrote; `cli.rs`'s sync-plan path defaults the want list and prints
+  "0 objects wanted"; `diff` defaults the HEAD tree to empty and then lists
+  every staged file as a new file. None of these writes, which is why they
+  rank below the four fixed above, but each reports a number a caller would
+  act on.
 
 - **The pre-authentication error bodies carry no code.** The rate-limit (429),
   unauthorized (401), forbidden (403), too-large (413) and locked (423)

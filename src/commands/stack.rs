@@ -216,7 +216,10 @@ pub fn execute_push(name: String) -> Result<StackResponse, LitError> {
     let current = get_current_branch(&repo_root)?;
     let head_hash = read_head(&repo_root)?;
 
-    // Create the new branch at HEAD
+    // Create the new branch at HEAD. "Create" is the word in the comment and
+    // was not what the code did: `write_ref` is unconditional, so pushing a
+    // stack entry whose name was already a branch moved that branch to HEAD.
+    crate::commands::branch::refuse_if_branch_exists(&repo_root, &name)?;
     write_ref(&repo_root, &format!("heads/{}", name), &head_hash)?;
 
     // Record stack relationship
@@ -259,7 +262,7 @@ pub fn execute_restack() -> Result<StackResponse, LitError> {
     let mut stacked: Vec<String> = meta.bases.keys().cloned().collect();
     stacked.sort();
 
-    Err(LitError::general(format!(
+    Err(LitError::not_implemented(format!(
         "`stack restack` is not implemented: it does not rebase anything. It previously \
          reported every stacked branch as restacked without touching any of them. There \
          {} stacked branch(es) recorded{}{}.",

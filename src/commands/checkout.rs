@@ -27,6 +27,11 @@ pub fn execute_at(
 ) -> Result<CheckoutResponse, crate::errors::LitError> {
     if create_new {
         use crate::core::read_head;
+        // `checkout -b` is a branch creation, and it was the one that could
+        // replace a branch. `branch <name>` has refused this since it was
+        // written; here the same `write_ref` moved an existing branch's tip to
+        // HEAD and reported a successful checkout of a new branch.
+        crate::commands::branch::refuse_if_branch_exists(&repo_root, &target)?;
         let head_hash = read_head(&repo_root)?;
         write_ref(&repo_root, &format!("heads/{}", target), &head_hash)?;
         update_head(&repo_root, &target)?;

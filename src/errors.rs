@@ -59,7 +59,12 @@ impl ErrorCode {
     /// - `ObjectNotFound`: nothing constructs `LitError::Object`; a missing
     ///   object arrives as a string and becomes `General`.
     /// - `IndexLocked`: nothing constructs `LitError::Index` outside this file.
-    /// - `NotImplemented`: no message in the source says "not yet implemented".
+    ///
+    /// `NotImplemented` was on that list too, and the reasoning was the same
+    /// shape as `InvalidInput`'s: no message in the source said "not yet
+    /// implemented". Two commands did say it, in prose, through `General` --
+    /// `stack restack` and `absorb` -- and a caller branching on the code saw
+    /// `GENERAL_ERROR`, which invites the retry that can never work.
     ///
     /// `InvalidInput` used to be on that list, on the reasoning that argument
     /// errors come from clap, which exits before a code is chosen. That was
@@ -69,7 +74,7 @@ impl ErrorCode {
     ///
     /// `ontology_categories_match_the_produced_codes` fails if the ontology
     /// drifts from this list.
-    pub const PRODUCED: [ErrorCode; 11] = [
+    pub const PRODUCED: [ErrorCode; 12] = [
         ErrorCode::InvalidInput,
         ErrorCode::RepoNotFound,
         ErrorCode::RepoCorrupt,
@@ -81,6 +86,7 @@ impl ErrorCode {
         ErrorCode::IoError,
         ErrorCode::ConfigError,
         ErrorCode::GeneralError,
+        ErrorCode::NotImplemented,
     ];
 
     /// The sanitized one-line message shown to a caller.
@@ -152,7 +158,9 @@ impl ErrorCode {
                 "The request itself is malformed: a field is missing, or a value is not of \
                  the expected shape"
             }
-            ErrorCode::NotImplemented => "Not produced",
+            ErrorCode::NotImplemented => {
+                "The command exists and does not carry out what its name says"
+            }
         }
     }
 
@@ -195,10 +203,10 @@ impl ErrorCode {
             ErrorCode::ConfigError => "Read error.suggestions: the precondition is named there",
             ErrorCode::GeneralError => "Read error.suggestions; set IRONVCS_DEBUG=1 to record the internal message to the secure error log",
             ErrorCode::InvalidInput => "error.details.names holds the field or parameter at fault, where the route can name it. Retrying the same request unchanged cannot succeed",
+            ErrorCode::NotImplemented => "Do not retry and do not work around it: this is permanent until the feature is written. error.message names the command and what it does instead",
             ErrorCode::MergeConflict
             | ErrorCode::ObjectNotFound
-            | ErrorCode::IndexLocked
-            | ErrorCode::NotImplemented => "This code is not produced; no caller receives it",
+            | ErrorCode::IndexLocked => "This code is not produced; no caller receives it",
         }
     }
 
@@ -410,6 +418,26 @@ pub enum LitError {
     /// off a substring of an authored sentence would be one more contract
     /// derived twice.
     InvalidInput(String),
+    /// The command exists and does not do what its name says.
+    ///
+    /// For a code path that is reachable, parses its arguments, and then has
+    /// nothing to carry out. `stack restack` reported every stacked branch as
+    /// restacked without rebasing any of them; `absorb` reported "Absorbed N
+    /// file(s)" from a loop whose two branches were byte-identical and whose
+    /// only effect was to fill in a response.
+    ///
+    /// Both refused via `General` before this existed, which reads to a caller
+    /// as a failure that might not recur. It is the opposite: the one error in
+    /// this crate that is guaranteed to happen again, for every caller, until
+    /// someone writes the feature. `recoverable()` is already false for it and
+    /// `http_status` is already 501; what was missing was any way to produce
+    /// it, so the distinction existed in the table and never on the wire.
+    ///
+    /// A variant rather than a guard on the message text, for the same reason
+    /// as `InvalidInput`: the site that raises it knows exactly what it is
+    /// saying, and keying this off a substring of an authored sentence would
+    /// be one more contract derived twice.
+    NotImplemented(String),
     /// Any of the above, carrying a sanitized structured payload.
     ///
     /// A decorator rather than a field on each variant: the variants are
@@ -462,6 +490,15 @@ impl LitError {
     /// Create a general error with detailed internal message
     /// A malformed request from the caller. Maps to `INVALID_INPUT`, and so
     /// to HTTP 400 rather than 500.
+    /// The command is reachable and does not do what its name says.
+    ///
+    /// The message should name the command and say what it does instead, since
+    /// `user_message` reduces it to a fixed phrase and the authored sentence is
+    /// the only place the specifics can live.
+    pub fn not_implemented(internal_msg: impl Into<String>) -> Self {
+        LitError::NotImplemented(internal_msg.into())
+    }
+
     pub fn invalid_input(internal_msg: impl Into<String>) -> Self {
         LitError::InvalidInput(internal_msg.into())
     }
@@ -508,6 +545,7 @@ impl LitError {
             LitError::Object(msg) => msg,
             LitError::Index(msg) => msg,
             LitError::InvalidInput(msg) => msg,
+            LitError::NotImplemented(msg) => msg,
             LitError::General(msg) => msg,
         }
     }
@@ -587,6 +625,7 @@ impl LitError {
             }
             LitError::Index(_) => ErrorCode::GeneralError,
             LitError::InvalidInput(_) => ErrorCode::InvalidInput,
+            LitError::NotImplemented(_) => ErrorCode::NotImplemented,
             LitError::General(msg) => {
                 if msg.contains("not found") {
                     ErrorCode::RefNotFound
@@ -1743,6 +1782,7 @@ impl fmt::Display for LitError {
             LitError::Object(_) => write!(f, "Object operation failed"),
             LitError::Index(_) => write!(f, "Index operation failed"),
             LitError::InvalidInput(_) => write!(f, "Invalid input"),
+            LitError::NotImplemented(_) => write!(f, "Feature not yet implemented"),
             LitError::General(_) => write!(f, "Operation failed"),
         }
     }

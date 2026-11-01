@@ -3,6 +3,41 @@ use crate::core::{
 };
 use crate::response::{BranchEntry, BranchResponse};
 
+/// Refuse to create a branch whose name is already taken.
+///
+/// Four commands create a branch at HEAD -- `branch <name>`, `checkout -b`,
+/// `stack push` and `workspace create` -- and all four end in a `write_ref` to
+/// `heads/<name>`, which writes unconditionally. `branch` was the only one
+/// that looked first, so the other three silently moved an existing branch's
+/// tip to HEAD and left its commits reachable only from the reflog.
+///
+/// A shared function rather than three more copies of the two lines that used
+/// to live inline here. The copies are how this happened: the check was
+/// written once, with a comment explaining exactly why it was needed, for the
+/// one command whose name says "create a branch" -- and the three other ways
+/// to create a branch did not get it. `workspace create` is the clearest
+/// case, because it does check for a duplicate and checks the wrong thing:
+/// the virtual-branch list in `workspace.json`, not the ref on disk.
+///
+/// The branch name goes in `details.names`. Without it the caller gets
+/// `General`'s "Operation failed", which is what the inline version produced
+/// -- so the one command that did refuse could not say what it was refusing.
+pub fn refuse_if_branch_exists(
+    repo_root: &std::path::Path,
+    branch: &str,
+) -> Result<(), crate::errors::LitError> {
+    if crate::core::read_ref(repo_root, &format!("heads/{}", branch)).is_ok() {
+        return Err(crate::errors::LitError::general(format!(
+            "Branch '{}' already exists. Creating it again would move it to HEAD, and its \
+             commits would be reachable only from the reflog. Switch to it instead, or \
+             choose another name.",
+            branch
+        ))
+        .with_details(crate::errors::ErrorDetails::names([branch.to_string()])));
+    }
+    Ok(())
+}
+
 pub fn execute(
     name: Option<String>,
     delete: bool,
@@ -36,13 +71,7 @@ pub fn execute_at(
             Err("Branch name required for deletion".into())
         }
     } else if let Some(branch_name) = name {
-        // Creating a branch must not move one. `write_ref` writes
-        // unconditionally, so without this check the call reported `Create`
-        // while repointing an existing branch at HEAD -- losing its tip from
-        // the ref, with the reflog as the only record.
-        if crate::core::read_ref(&repo_root, &format!("heads/{}", branch_name)).is_ok() {
-            return Err(format!("Branch '{}' already exists", branch_name).into());
-        }
+        refuse_if_branch_exists(&repo_root, &branch_name)?;
         let head_hash = read_head(&repo_root)?;
         write_ref(&repo_root, &format!("heads/{}", branch_name), &head_hash)?;
         Ok(BranchResponse::Create { name: branch_name })

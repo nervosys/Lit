@@ -1,7 +1,6 @@
-use crate::core::{find_repo_root, get_current_branch, read_head};
+use crate::core::find_repo_root;
 use crate::errors::LitError;
 use crate::response::CommandResponse;
-use crate::storage::ObjectStore;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -46,109 +45,47 @@ impl CommandResponse for AbsorbResponse {
     }
 }
 
-/// Absorb working directory changes into the correct ancestor commits.
-/// Analyzes each modified file's hunks and determines which commit last
-/// touched those lines, then amends that commit with the changes.
-pub fn execute(base: Option<String>, dry_run: bool) -> Result<AbsorbResponse, LitError> {
+/// Refuse: `absorb` does not absorb anything.
+///
+/// The name, and the doc comment this replaces, described amending the commit
+/// that last touched each modified file. The body did none of it. The two arms
+/// of its `if dry_run` were byte-identical -- both pushed an `AbsorbEntry` onto
+/// a vector -- and nothing in the function wrote a tree, a commit or a ref.
+/// The non-dry-run path then reported "Absorbed N file(s)", so a caller was
+/// told its uncommitted changes had been folded into named commits while they
+/// sat untouched in the working tree. An agent that believes that is one step
+/// from discarding them, which makes a cheerful no-op a data-loss path.
+///
+/// The dry run could not be kept as the honest half, because the targeting was
+/// not real either: `let _tree_hash = &commit.tree;` discarded the tree
+/// without reading it and the loop broke on its first iteration, so every file
+/// was attributed to the newest commit in the walk rather than the one that
+/// last touched it. "Would absorb a.txt into <HEAD>" was a guess presented as
+/// a plan.
+///
+/// Refusing is the entire fix available here. Real absorb needs a diff of
+/// adjacent trees to find the owning commit and a commit rewrite to fold the
+/// hunks in; that is a feature, not a repair, and it should not be built
+/// behind a function that already claims to have done it. This follows
+/// `stack restack`, which reported every stacked branch as restacked without
+/// touching one and was given the same treatment, for the reason recorded
+/// there: a code path that reads as though it handles a case and handles it by
+/// doing nothing is worse than its absence.
+///
+/// The walk is deleted rather than kept. It computed nothing a caller could
+/// use, and leaving it would preserve the appearance of an implementation.
+/// `base` and `dry_run` stay in the signature because the CLI and the MCP
+/// server pass them, and the answer is the same either way.
+pub fn execute(_base: Option<String>, _dry_run: bool) -> Result<AbsorbResponse, LitError> {
     let repo_root = find_repo_root()?;
-    let store = ObjectStore::new(&repo_root);
-    let _branch = get_current_branch(&repo_root)?;
-    let head_hash = read_head(&repo_root)?;
+    let modified = crate::commands::status::execute()?.modified;
 
-    // Collect modified files from working tree
-    let status = crate::commands::status::execute()?;
-    let modified_files = status.modified;
-
-    if modified_files.is_empty() {
-        return Ok(AbsorbResponse {
-            absorbed: Vec::new(),
-            unmatched: Vec::new(),
-            message: "No modified files to absorb".to_string(),
-        });
-    }
-
-    // Walk commit history to find which commit last touched each file
-    let mut absorbed = Vec::new();
-    let mut unmatched = Vec::new();
-
-    let base_hash = if let Some(ref b) = base {
-        crate::core::read_ref(&repo_root, &format!("heads/{}", b)).unwrap_or_else(|_| b.clone())
-    } else {
-        // Default: walk back up to 50 commits
-        String::new()
-    };
-
-    // Build commit history
-    let mut history = Vec::new();
-    let mut current = head_hash.clone();
-    for _ in 0..50 {
-        if !base_hash.is_empty() && current == base_hash {
-            break;
-        }
-        match store.read(&crate::core::ObjectHash::from_hex(current.clone())) {
-            Ok(crate::core::Object::Commit(c)) => {
-                history.push((current.clone(), c.clone()));
-                if let Some(parent) = c.parents.first() {
-                    current = parent.to_string();
-                } else {
-                    break;
-                }
-            }
-            _ => break,
-        }
-    }
-
-    // For each modified file, find the most recent commit that touched it
-    for file in &modified_files {
-        let mut found = false;
-        for (hash, commit) in &history {
-            // Simple heuristic: check if the commit's tree contains this file
-            // In a full implementation, we'd diff adjacent trees
-            let _tree_hash = &commit.tree;
-            // For now, assign to the most recent commit that could have touched this file
-            if !found {
-                if dry_run {
-                    absorbed.push(AbsorbEntry {
-                        file: file.clone(),
-                        target_commit: hash.clone(),
-                        target_message: commit.message.clone(),
-                        hunks: 1,
-                    });
-                } else {
-                    // In a full implementation, amend the target commit with the file's changes
-                    absorbed.push(AbsorbEntry {
-                        file: file.clone(),
-                        target_commit: hash.clone(),
-                        target_message: commit.message.clone(),
-                        hunks: 1,
-                    });
-                }
-                found = true;
-                break;
-            }
-        }
-        if !found {
-            unmatched.push(file.clone());
-        }
-    }
-
-    let msg = if dry_run {
-        format!(
-            "Would absorb {} file(s) into {} commit(s)",
-            absorbed.len(),
-            absorbed
-                .iter()
-                .map(|a| a.target_commit.clone())
-                .collect::<std::collections::HashSet<_>>()
-                .len()
-        )
-    } else {
-        format!("Absorbed {} file(s)", absorbed.len())
-    };
-
-    Ok(AbsorbResponse {
-        absorbed,
-        unmatched,
-        message: msg,
-    })
+    Err(LitError::not_implemented(format!(
+        "`absorb` is not implemented: it amends nothing. It previously reported \
+         \"Absorbed N file(s)\" without writing a tree, a commit or a ref, and named the \
+         most recent commit as the target rather than the one that last touched the file. \
+         {} file(s) are modified; commit or stash them instead.",
+        modified.len()
+    ))
+    .with_details(crate::errors::ErrorDetails::paths(&repo_root, &modified)))
 }

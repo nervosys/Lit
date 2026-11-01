@@ -1,8 +1,10 @@
+mod absorb;
 mod add;
 mod batch;
 mod bisect;
 mod blame;
 mod branch;
+mod branch_creation;
 mod checkout;
 mod cherry_pick;
 mod clone;
