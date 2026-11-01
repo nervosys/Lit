@@ -202,6 +202,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **SECURITY: `batch` returned unsanitized internal messages to its caller.**
+  `batch.rs` set `error: Some(e.internal_message().to_string())` -- the
+  authored text that `user_message` exists to withhold. Every other
+  caller-facing path returns a fixed phrase per error code. Driven, against a
+  file with read access denied:
+
+      "error":"Failed to read file E:\\ivtest-batch4\\locked.txt: Access is denied. (os error 5)"
+
+  An absolute filesystem path, through the one path that skipped the
+  sanitization the rest of the codebase applies. `error` now carries
+  `user_message()`, and a new `error_detail` field carries the full sanitized
+  object, so closing the leak relocates the information rather than losing it:
+
+      "error":"I/O operation failed",
+      "error_detail":{"code":"IO_ERROR","message":"I/O operation failed",
+                      "details":{"paths":["locked.txt"]},"suggestions":[...]}
+
+  Reachability was checked rather than assumed. Of the six commands `batch`
+  supports, only `add` carries a path in an authored message, and the leak
+  needed a file that exists and cannot be read.
+
+- **`LitError` can now carry a sanitized structured payload, so a refusal
+  whose content is a list can say what the list is.** `user_message` returns a
+  fixed phrase per code and `suggestions` returns `Vec<&'static str>`, so
+  neither could carry runtime data -- which is why `checkout`'s refusal named
+  the at-risk files in a message that was then sanitized away, leaving the
+  caller to be pointed at `status` instead. Now:
+
+      "error":{"code":"GENERAL_ERROR","message":"Operation failed",
+               "details":{"paths":["a.txt","sub/b.txt"]},"suggestions":[...]}
+
+  `ErrorDetails` is deliberately **not** a `serde_json::Value`, unlike the
+  `with_details` on the success responses in `response.rs`. The reason
+  `user_message` exists is that authored text leaks absolute paths, hostnames
+  and key material; giving an error an arbitrary JSON blob would reopen that.
+  It is two named fields -- `paths` and `names` -- whose constructors drop
+  anything outside the repository root and anything containing `..`, with
+  tests asserting that no rendered path is absolute, carries a drive letter or
+  carries a traversal.
+
+  Implemented as a decorator variant, `LitError::Detailed { inner, details }`,
+  rather than a field on each of the eight tuple variants, which are
+  constructed at several hundred sites. Every method delegates to the inner
+  error, which is what keeps the `suggestions` arms -- all of which match on
+  the inner variant and its message -- working unchanged. The sharp edge:
+  `suggestions` ends in a catch-all that routes to `caller_guidance()`, so the
+  delegating arm has to come *first* or a decorated error silently loses the
+  arm it really matches. That is a test, not a comment.
+
+  **Four copies of one contract, found on the way.** The caller-facing error
+  JSON was built by three byte-identical `json!` blocks, in
+  `formatter::format_error`, in `response.rs` and in the MCP server, and the
+  human rendering by two more identical blocks. Adding `details` to some of
+  them would have been another instance of the defect this release is mostly
+  about. There is now one `error_object` builder and one `error_human`
+  renderer, and all the output paths call them -- which is also why `details`
+  reaches a person reading a terminal and not only a JSON caller.
+
 - **`checkout` silently destroyed uncommitted work and reported success.**
   The worst defect in the release. `checkout_commit` wrote every blob of the
   target tree over whatever was on disk, with no check of any kind. Driven:

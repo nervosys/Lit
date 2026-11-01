@@ -103,28 +103,10 @@ pub fn render_error(
 ) -> String {
     match format {
         OutputFormat::Json => {
-            let err_obj = serde_json::json!({
-                "status": "error",
-                "command": command,
-                "error": {
-                    "code": error.error_code(),
-                    "message": error.user_message(),
-                    "suggestions": error.suggestions(),
-                }
-            });
+            let err_obj = crate::errors::error_envelope(error, command);
             serde_json::to_string(&err_obj).unwrap_or_default()
         }
-        OutputFormat::Human => {
-            let mut out = format!("error: {}", error.user_message());
-            let suggestions = error.suggestions();
-            if !suggestions.is_empty() {
-                out.push_str("\n\nhint:");
-                for s in suggestions {
-                    out.push_str(&format!("\n  {}", s));
-                }
-            }
-            out
-        }
+        OutputFormat::Human => crate::errors::error_human(error),
     }
 }
 
@@ -1230,7 +1212,20 @@ pub struct BatchOperationResult {
     pub command: String,
     pub status: String,
     pub result: Option<serde_json::Value>,
+    /// The sanitized message, as every other caller-facing path renders it.
+    ///
+    /// This used to hold `internal_message()` -- the authored text that
+    /// `user_message` exists to withhold -- so `batch` was the one path that
+    /// returned absolute paths to its caller. Driven: a read-denied file gave
+    /// `"Failed to read file E:\\...\\locked.txt: Access is denied."`.
     pub error: Option<String>,
+    /// The full sanitized error object: `{code, message, suggestions,
+    /// details?}`, the same shape every other path sends.
+    ///
+    /// Without this, sanitizing `error` above would have cost the caller the
+    /// information it needed rather than relocating it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_detail: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

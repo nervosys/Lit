@@ -133,6 +133,7 @@ pub fn execute(atomic: bool, dry_run: bool) -> Result<BatchResponse, crate::erro
                         status: "ok".to_string(),
                         result: Some(serde_json::json!({"dry_run": true})),
                         error: None,
+                        error_detail: None,
                     });
                     succeeded += 1;
                 }
@@ -142,7 +143,8 @@ pub fn execute(atomic: bool, dry_run: bool) -> Result<BatchResponse, crate::erro
                         command: op.command.clone(),
                         status: "error".to_string(),
                         result: None,
-                        error: Some(e.internal_message().to_string()),
+                        error: Some(e.user_message().to_string()),
+                        error_detail: Some(crate::errors::error_object(&e)),
                     });
                     failed += 1;
                 }
@@ -158,6 +160,7 @@ pub fn execute(atomic: bool, dry_run: bool) -> Result<BatchResponse, crate::erro
                     status: "ok".to_string(),
                     result: Some(value),
                     error: None,
+                    error_detail: None,
                 });
                 succeeded += 1;
             }
@@ -167,7 +170,8 @@ pub fn execute(atomic: bool, dry_run: bool) -> Result<BatchResponse, crate::erro
                     command: op.command.clone(),
                     status: "error".to_string(),
                     result: None,
-                    error: Some(e.internal_message().to_string()),
+                    error: Some(e.user_message().to_string()),
+                    error_detail: Some(crate::errors::error_object(&e)),
                 });
                 failed += 1;
 
@@ -191,6 +195,7 @@ pub fn execute(atomic: bool, dry_run: bool) -> Result<BatchResponse, crate::erro
                                  rolled back.",
                                 i, i
                             )),
+                            error_detail: None,
                         });
                     }
                     break;

@@ -954,6 +954,58 @@ hostnames or key material. Note what the design already assumes: the first
 suggestion in several arms is "Nothing was changed", which is the other half of
 what a caller needs and does fit in a `&'static str`.
 
+### `is_absolute()` is not the test for "is this path safe to publish"
+
+The sanitizing constructor for `ErrorDetails::paths` kept anything that
+`Path::is_relative()` reported as relative. On Windows that is not the same
+question. `is_absolute()` requires both a root *and* a prefix, so
+`/etc/shadow` -- root, no drive letter -- is reported **relative**, and the
+first version of the sanitizer published it, along with
+`/home/someone/.ssh/id_ed25519`. For a field whose entire purpose is that it
+cannot carry a path outside the repository, that was the one bug that mattered.
+
+The right test is by component: reject any path containing `Component::RootDir`
+(`/x`, `\x`), `Component::Prefix` (`C:`, a UNC share) or
+`Component::ParentDir` (a `..` that climbs out), and keep only `Normal` and
+`CurDir`. That is one check, platform-independent, and it subsumes the
+separate `..` string scan the first version also needed.
+
+**The test caught it, and that is the whole point of having written it first.**
+The assertion was `no_rendered_path_is_absolute` over a list including
+`/etc/shadow` and a Windows `C:` path, and it failed on the first full gate.
+Three things follow. A security property stated as a doc comment is a hope; the
+same property stated as a test over hostile inputs is a check. Cross-platform
+path predicates do not mean what their names suggest -- `is_absolute`,
+`is_relative` and `has_root` are three different questions on Windows and two
+on Unix. And the inputs to a sanitizer test should be the things you are afraid
+of by name, not a generic "outside" path: had the list only held
+`/elsewhere/d.txt` the failure would have looked like a test artifact rather
+than a disclosure of an SSH key path.
+
+### Five copies of one contract
+
+The caller-facing error JSON was built by three byte-identical `json!` blocks
+(`formatter::format_error`, `response.rs`, the MCP server) and the human
+rendering by two more. Adding `details` to the ones that were convenient would
+have been another instance of the defect most of this release is about: two
+pieces of code deriving one contract separately, with nothing driving both.
+
+The thing worth noticing is which copy would have been missed. Wiring the JSON
+and stopping there is the natural move -- `details` exists for agents, and
+agents read JSON. But the suggestion the field was written to replace is
+`{cmd} status` lists the files this refers to, and that line was written for a
+person at a terminal, who reads the human format. **A duplicated contract
+punishes you in the copy you were least thinking about**, so the fix is one
+`error_object` and one `error_human`, with every path calling them.
+
+Still flattening, and not fixed here: `serve.rs` (HTTP, stdio and daemon) and
+the MCP `resources/read` path send only `user_message()`, so they drop the
+code, the suggestions and now the details; the Tauri GUI drops everything
+through `to_string()`. Those lose information rather than leaking it, which is
+why they ranked below the `batch` disclosure -- but it does mean `details` does
+not reach a caller going through the HTTP server, and the field is not finished
+until it does.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

@@ -270,6 +270,10 @@ fn refuse_if_work_would_be_lost(
         return Ok(());
     }
 
+    // The names go in the message for the log and in `details` for the
+    // caller. The message is sanitized to a fixed phrase on the way out, so
+    // without the second half the caller is told that some files are at risk
+    // and never which.
     Err(crate::errors::LitError::general(format!(
         "Checking out '{}' would overwrite {} file(s) holding changes that are not in \
          any commit, so they could not be recovered afterwards: {}. Commit them, stash \
@@ -277,7 +281,8 @@ fn refuse_if_work_would_be_lost(
         target,
         at_risk.len(),
         at_risk.join(", ")
-    )))
+    ))
+    .with_details(crate::errors::ErrorDetails::paths(repo_root, &at_risk)))
 }
 
 fn tree_of(store: &ObjectStore, commit_hash: &ObjectHash) -> Result<Tree, crate::errors::LitError> {

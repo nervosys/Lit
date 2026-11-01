@@ -74,15 +74,7 @@ pub fn format_response<R: CommandResponse + Serialize>(response: &R, format: For
 
 /// Format an error in the specified format (including MsgPack)
 pub fn format_error(error: &LitError, command: &str, format: Format) -> Vec<u8> {
-    let err_obj = serde_json::json!({
-        "status": "error",
-        "command": command,
-        "error": {
-            "code": error.error_code(),
-            "message": error.user_message(),
-            "suggestions": error.suggestions(),
-        }
-    });
+    let err_obj = crate::errors::error_envelope(error, command);
 
     match format {
         Format::Json => serde_json::to_string(&err_obj)
@@ -91,17 +83,7 @@ pub fn format_error(error: &LitError, command: &str, format: Format) -> Vec<u8> 
         Format::JsonPretty => serde_json::to_string_pretty(&err_obj)
             .unwrap_or_default()
             .into_bytes(),
-        Format::Human => {
-            let mut out = format!("error: {}", error.user_message());
-            let suggestions = error.suggestions();
-            if !suggestions.is_empty() {
-                out.push_str("\n\nhint:");
-                for s in suggestions {
-                    out.push_str(&format!("\n  {}", s));
-                }
-            }
-            out.into_bytes()
-        }
+        Format::Human => crate::errors::error_human(error).into_bytes(),
         Format::MsgPack => rmp_serde::to_vec(&err_obj).unwrap_or_default(),
     }
 }

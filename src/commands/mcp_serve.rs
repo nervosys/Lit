@@ -266,11 +266,7 @@ fn handle_mcp_method(req: &JsonRpcRequest) -> JsonRpcResponse {
                     // is a fixed enum and the suggestions are curated static
                     // strings, neither derived from the internal message that
                     // FINDING-002 is about.
-                    let detail = serde_json::json!({
-                        "code": e.error_code(),
-                        "message": e.user_message(),
-                        "suggestions": e.suggestions(),
-                    });
+                    let detail = crate::errors::error_object(&e);
                     JsonRpcResponse {
                         jsonrpc: "2.0",
                         id: req.id.clone(),

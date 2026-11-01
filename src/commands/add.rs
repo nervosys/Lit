@@ -82,8 +82,18 @@ fn add_file(
     }
 
     // Read file content
-    let content = fs::read(file_path)
-        .map_err(|e| format!("Failed to read file {}: {}", file_path.display(), e))?;
+    let content = fs::read(file_path).map_err(|e| {
+        // The path is in the authored message for the log, and repeated
+        // into `details` -- repository-relative -- for the caller. Before
+        // the sanitization fix in `batch` this authored message was what
+        // the caller got verbatim, absolute path and all.
+        crate::errors::LitError::io(format!(
+            "Failed to read file {}: {}",
+            file_path.display(),
+            e
+        ))
+        .with_details(crate::errors::ErrorDetails::paths(repo_root, [file_path]))
+    })?;
 
     // Create blob object
     let blob = Blob::new(content);

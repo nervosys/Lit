@@ -252,6 +252,94 @@ impl ErrorCode {
     }
 }
 
+/// The sanitized structured payload a refusal can carry to its caller.
+///
+/// `user_message` reduces an error to a fixed phrase per code and
+/// `suggestions` returns `Vec<&'static str>`, so neither can carry a runtime
+/// list. That left refusals whose actionable content *is* a list -- which
+/// files would be overwritten, which branches were not released -- able only
+/// to gesture at another command.
+///
+/// The fields are deliberately not a free `serde_json::Value`, unlike the
+/// `with_details` on the success responses in `response.rs`. The reason
+/// `user_message` exists is that authored text leaks absolute paths,
+/// hostnames and key material; handing an error an arbitrary JSON blob would
+/// reopen exactly that. These are narrow, named, and sanitized by their
+/// constructors.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct ErrorDetails {
+    /// Repository-relative paths, `/`-separated. Never absolute.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
+    /// Ref, branch, tag or agent names. Caller-supplied identifiers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
+}
+
+impl ErrorDetails {
+    /// Paths relative to `repo_root`, with anything outside it dropped.
+    ///
+    /// Dropped rather than truncated or rendered: a path outside the
+    /// repository is exactly the kind of thing this field must not carry, and
+    /// silently keeping a prefix of it would be worse than omitting it.
+    pub fn paths<I, P>(repo_root: &std::path::Path, paths: I) -> Self
+    where
+        I: IntoIterator<Item = P>,
+        P: AsRef<std::path::Path>,
+    {
+        use std::path::Component;
+
+        let mut out = Vec::new();
+        for p in paths {
+            let p = p.as_ref();
+            let rel = p.strip_prefix(repo_root).unwrap_or(p);
+            // Keep only plain relative paths.
+            //
+            // `is_absolute()` is not the right test and an earlier version of
+            // this used it: on Windows `/etc/shadow` has a root but no drive
+            // prefix, so std reports it as *relative* and it went straight
+            // through. Caught by `no_rendered_path_is_absolute`, which is why
+            // that test exists.
+            //
+            // Rejecting by component covers all of it at once and on every
+            // platform: `RootDir` for `/x` and `\x`, `Prefix` for `C:` and
+            // for a UNC share, `ParentDir` for a `..` that would climb out.
+            if rel
+                .components()
+                .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+            {
+                continue;
+            }
+            let text = rel.to_string_lossy().replace('\\', "/");
+            if text.is_empty() {
+                continue;
+            }
+            out.push(text);
+        }
+        out.sort();
+        out.dedup();
+        Self {
+            paths: out,
+            names: Vec::new(),
+        }
+    }
+
+    /// Ref or branch names, which are identifiers the caller already holds.
+    pub fn names<I: IntoIterator<Item = String>>(names: I) -> Self {
+        let mut out: Vec<String> = names.into_iter().collect();
+        out.sort();
+        out.dedup();
+        Self {
+            paths: Vec::new(),
+            names: out,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.paths.is_empty() && self.names.is_empty()
+    }
+}
+
 /// Main error type for IronVCS operations
 #[derive(Debug)]
 pub enum LitError {
@@ -271,6 +359,17 @@ pub enum LitError {
     Index(String),
     /// General errors
     General(String),
+    /// Any of the above, carrying a sanitized structured payload.
+    ///
+    /// A decorator rather than a field on each variant: the variants are
+    /// tuple structs constructed at several hundred sites, and every method
+    /// here delegates through to the inner error -- which is what keeps the
+    /// `suggestions` arms, all of which match on the inner variant and its
+    /// message, working unchanged.
+    Detailed {
+        inner: Box<LitError>,
+        details: ErrorDetails,
+    },
 }
 
 impl LitError {
@@ -315,8 +414,35 @@ impl LitError {
     }
 
     /// Get the internal detailed error message (for logging only)
+    /// Attach a sanitized structured payload.
+    ///
+    /// Named to match `with_details` on the success responses, but typed
+    /// rather than taking a `serde_json::Value`: see [`ErrorDetails`].
+    pub fn with_details(self, details: ErrorDetails) -> Self {
+        if details.is_empty() {
+            return self;
+        }
+        match self {
+            // Attaching twice replaces rather than nests.
+            LitError::Detailed { inner, .. } => LitError::Detailed { inner, details },
+            inner => LitError::Detailed {
+                inner: Box::new(inner),
+                details,
+            },
+        }
+    }
+
+    /// The structured payload, if one was attached.
+    pub fn details(&self) -> Option<&ErrorDetails> {
+        match self {
+            LitError::Detailed { details, .. } => Some(details),
+            _ => None,
+        }
+    }
+
     pub fn internal_message(&self) -> &str {
         match self {
+            LitError::Detailed { inner, .. } => inner.internal_message(),
             LitError::Encryption(msg) => msg,
             LitError::IO(msg) => msg,
             LitError::Config(msg) => msg,
@@ -354,16 +480,10 @@ impl LitError {
         // Checked before the per-variant arms because these conditions are
         // raised from several variants depending on which layer noticed, and
         // the condition is what the caller branches on, not the layer.
-        let msg_any = match self {
-            LitError::Encryption(m)
-            | LitError::IO(m)
-            | LitError::Config(m)
-            | LitError::Network(m)
-            | LitError::Repository(m)
-            | LitError::Object(m)
-            | LitError::Index(m)
-            | LitError::General(m) => m,
-        };
+        // `internal_message` already delegates through `Detailed`, which is
+        // what this needs and what an eight-way `|` match over the variants
+        // could not express without a ninth unreachable arm.
+        let msg_any = self.internal_message();
         if msg_any.contains("Not in an IronVCS repository")
             || msg_any.contains("Not an IronVCS repository")
         {
@@ -378,6 +498,7 @@ impl LitError {
         }
 
         match self {
+            LitError::Detailed { inner, .. } => inner.code(),
             LitError::Encryption(_) => ErrorCode::CryptoError,
             LitError::IO(_) => ErrorCode::IoError,
             LitError::Config(_) => ErrorCode::ConfigError,
@@ -430,6 +551,10 @@ impl LitError {
     /// Actionable suggestions for agents to resolve the error
     pub fn suggestions(&self) -> Vec<&'static str> {
         match self {
+            // Before everything else. The catch-all at the bottom of this
+            // match would otherwise send a decorated error to
+            // `caller_guidance()` and discard the arm it actually matches.
+            LitError::Detailed { inner, .. } => inner.suggestions(),
             // The most common error there is, and it said nothing at all.
             // `Display` sanitizes every message to "Operation failed", which
             // for "not in a repository" leaves the caller with no way to tell
@@ -1550,6 +1675,7 @@ impl LitError {
 impl fmt::Display for LitError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
+            LitError::Detailed { inner, .. } => inner.fmt(f),
             LitError::Encryption(_) => write!(f, "Encryption operation failed"),
             LitError::IO(_) => write!(f, "I/O operation failed"),
             LitError::Config(_) => write!(f, "Configuration error"),
@@ -1560,6 +1686,75 @@ impl fmt::Display for LitError {
             LitError::General(_) => write!(f, "Operation failed"),
         }
     }
+}
+
+/// The caller-facing error object: `{code, message, suggestions, details?}`.
+///
+/// There were three byte-identical copies of this `json!` -- in
+/// `formatter::format_error`, in `response.rs` and in the MCP server -- which
+/// is the same shape as most of the defects in this release: two pieces of
+/// code deriving one contract separately, with nothing driving both. Adding
+/// `details` to two of three would have been the fourth instance.
+///
+/// Everything in here is sanitized: `error_code` is a fixed enum string,
+/// `user_message` a fixed phrase per code, `suggestions` curated `'static`
+/// text, and [`ErrorDetails`] narrow named fields checked by their
+/// constructors. The authored text stays in `internal_message` for the log.
+pub fn error_object(error: &LitError) -> serde_json::Value {
+    let mut obj = serde_json::json!({
+        "code": error.error_code(),
+        "message": error.user_message(),
+        "suggestions": error.suggestions(),
+    });
+    // Absent rather than null when there is nothing to say, matching the
+    // `skip_serializing_if` convention the response structs use.
+    if let Some(details) = error.details() {
+        if !details.is_empty() {
+            obj["details"] = serde_json::to_value(details).unwrap_or_default();
+        }
+    }
+    obj
+}
+
+/// The human-readable rendering: the message, what it is about, then hints.
+///
+/// There were two byte-identical copies of this too, beside the two copies of
+/// the JSON. Without it, `details` would have reached JSON callers and not the
+/// person reading a terminal -- who is the one the `{cmd} status` suggestion
+/// was written for in the first place.
+pub fn error_human(error: &LitError) -> String {
+    let mut out = format!("error: {}", error.user_message());
+    if let Some(details) = error.details() {
+        if !details.paths.is_empty() {
+            out.push_str("\n\nfiles:");
+            for path in &details.paths {
+                out.push_str(&format!("\n  {}", path));
+            }
+        }
+        if !details.names.is_empty() {
+            out.push_str("\n\nnames:");
+            for name in &details.names {
+                out.push_str(&format!("\n  {}", name));
+            }
+        }
+    }
+    let suggestions = error.suggestions();
+    if !suggestions.is_empty() {
+        out.push_str("\n\nhint:");
+        for s in suggestions {
+            out.push_str(&format!("\n  {}", s));
+        }
+    }
+    out
+}
+
+/// The full error envelope, for the paths that send one.
+pub fn error_envelope(error: &LitError, command: &str) -> serde_json::Value {
+    serde_json::json!({
+        "status": "error",
+        "command": command,
+        "error": error_object(error),
+    })
 }
 
 impl std::error::Error for LitError {}
@@ -1814,6 +2009,128 @@ mod password_limit_tests {
 /// `cli.rs`, a `migrate-layout` refusal, and two ontology descriptions that
 /// agents read. It is invisible in review because the source looks correctly
 /// indented; only the output is wrong. So it is checked instead.
+#[cfg(test)]
+mod error_details_tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    /// The whole point of the field: an absolute path must not reach a caller
+    /// through it.
+    #[test]
+    fn an_absolute_path_outside_the_repository_is_dropped() {
+        let root = Path::new("/repo");
+        let d = ErrorDetails::paths(
+            root,
+            [
+                PathBuf::from("/repo/src/main.rs"),
+                PathBuf::from("/etc/shadow"),
+                PathBuf::from("/home/someone/.ssh/id_ed25519"),
+            ],
+        );
+        assert_eq!(
+            d.paths,
+            vec!["src/main.rs".to_string()],
+            "a path outside the repository reached the caller"
+        );
+    }
+
+    /// `..` would let a relative path point outside the repository too.
+    #[test]
+    fn a_parent_traversal_is_dropped() {
+        let d = ErrorDetails::paths(Path::new("/repo"), [PathBuf::from("../../etc/shadow")]);
+        assert!(d.paths.is_empty(), "a `..` path was kept: {:?}", d.paths);
+    }
+
+    /// Whatever goes in, nothing that comes out looks absolute.
+    #[test]
+    fn no_rendered_path_is_absolute() {
+        let root = Path::new("/repo");
+        let d = ErrorDetails::paths(
+            root,
+            [
+                PathBuf::from("/repo/a/b.txt"),
+                PathBuf::from("rel/c.txt"),
+                PathBuf::from("/elsewhere/d.txt"),
+                PathBuf::from("C:/Windows/system32/config/SAM"),
+            ],
+        );
+        for path in &d.paths {
+            assert!(!Path::new(path).is_absolute(), "{path:?} is absolute");
+            assert!(!path.contains(':'), "{path:?} carries a drive letter");
+            assert!(!path.contains(".."), "{path:?} carries a traversal");
+            assert!(!path.starts_with('/'), "{path:?} starts at the root");
+        }
+    }
+
+    /// Decorating an error must not cost it its code or its suggestions.
+    ///
+    /// `suggestions()` matches on the inner variant and its message, and its
+    /// catch-all would have sent a decorated error to `caller_guidance()`
+    /// instead of the arm it really matches.
+    #[test]
+    fn decorating_an_error_preserves_its_code_and_suggestions() {
+        let plain = LitError::general("Not in an IronVCS repository");
+        let code = plain.code();
+        let suggestions = plain.suggestions();
+        let message = plain.user_message();
+        assert!(!suggestions.is_empty(), "premise: the plain error has arms");
+
+        let decorated = LitError::general("Not in an IronVCS repository")
+            .with_details(ErrorDetails::names(vec!["main".to_string()]));
+
+        assert_eq!(decorated.code(), code, "the code changed");
+        assert_eq!(decorated.user_message(), message, "the message changed");
+        assert_eq!(
+            decorated.suggestions(),
+            suggestions,
+            "the suggestions changed"
+        );
+        assert_eq!(
+            decorated.internal_message(),
+            "Not in an IronVCS repository",
+            "the internal message changed"
+        );
+    }
+
+    /// Empty details are not worth a variant, and the key must not appear.
+    #[test]
+    fn empty_details_are_not_attached() {
+        let e = LitError::general("x").with_details(ErrorDetails::default());
+        assert!(e.details().is_none());
+        let obj = error_object(&e);
+        assert!(
+            obj.get("details").is_none(),
+            "an empty details object was serialized: {obj}"
+        );
+    }
+
+    /// The payload carries the list when there is one.
+    #[test]
+    fn the_error_object_carries_details() {
+        let e = LitError::general("would overwrite")
+            .with_details(ErrorDetails::paths(Path::new("/repo"), ["/repo/a.txt"]));
+        let obj = error_object(&e);
+        assert_eq!(obj["details"]["paths"][0], "a.txt");
+        // And the sanitized fields are still all there.
+        assert!(obj.get("code").is_some());
+        assert!(obj.get("message").is_some());
+        assert!(obj.get("suggestions").is_some());
+    }
+
+    /// Attaching twice replaces rather than nesting, so `details()` cannot be
+    /// shadowed by an outer empty layer.
+    #[test]
+    fn attaching_twice_replaces() {
+        let e = LitError::general("x")
+            .with_details(ErrorDetails::names(vec!["first".to_string()]))
+            .with_details(ErrorDetails::names(vec!["second".to_string()]));
+        assert_eq!(
+            e.details().map(|d| d.names.clone()),
+            Some(vec!["second".to_string()])
+        );
+    }
+}
+
 #[cfg(test)]
 mod fallback_guidance_tests {
     use super::*;
