@@ -28,6 +28,55 @@ fn create_commit(repo_path: &std::path::Path, filename: &str, content: &str, mes
     ironvcs::commands::commit::execute(message.to_string(), None).unwrap();
 }
 
+/// The same refusal, for a checkout by commit hash.
+///
+/// `execute_at` has four paths that rewrite the working tree, and when the
+/// guard above was added it was wired into two of them. This is one of the two
+/// that was missed: a detached checkout by hash called `checkout_commit`
+/// directly, so it went on silently overwriting modified files while the
+/// release notes said the behaviour was fixed.
+///
+/// The gap survived because the test above covers the branch path, and a
+/// branch name and a hash do not take the same route through `execute_at`.
+/// One test per guard is not the same as one test per path that needs it.
+#[test]
+fn a_detached_checkout_by_hash_will_not_destroy_uncommitted_work_either() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    fs::write(temp.path().join("a.txt"), "first").unwrap();
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("first".to_string(), None).unwrap();
+    let first = ironvcs::core::read_head(temp.path()).unwrap();
+
+    fs::write(temp.path().join("a.txt"), "second").unwrap();
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("second".to_string(), None).unwrap();
+
+    fs::write(temp.path().join("a.txt"), "UNCOMMITTED").unwrap();
+
+    let result = ironvcs::commands::checkout::execute(first.clone(), false, false);
+    assert!(
+        result.is_err(),
+        "checkout by hash overwrote uncommitted work and reported success"
+    );
+    assert_eq!(
+        fs::read_to_string(temp.path().join("a.txt")).unwrap(),
+        "UNCOMMITTED",
+        "the refusal still overwrote the file"
+    );
+
+    // And `--force` still gets through, so the guard has not simply made the
+    // path unusable.
+    ironvcs::commands::checkout::execute(first, false, true)
+        .expect("--force should discard the edit and check out the hash");
+    assert_eq!(
+        fs::read_to_string(temp.path().join("a.txt")).unwrap(),
+        "first",
+        "--force did not actually check the commit out"
+    );
+}
+
 /// A checkout that would overwrite uncommitted work is refused, and the work
 /// is still there afterwards.
 ///

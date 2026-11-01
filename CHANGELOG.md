@@ -202,6 +202,79 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The `checkout` guard covered two of its four paths.** `execute_at` has
+  four routes that reach `checkout_commit` and rewrite the working tree. When
+  `refuse_if_work_would_be_lost` was added earlier in this release it was
+  wired into the branch route and `Remote::Branch`; `Remote::Tracking`
+  (`checkout origin/main`) and `Remote::None` (`checkout <hash>`) called
+  `checkout_commit` directly. Both went on silently overwriting uncommitted
+  work -- the behaviour that guard exists to prevent, with a `--force` flag
+  already plumbed through and ignored.
+
+  The release notes said otherwise. The entry describing the fix stated the
+  policy as "refuse by default, with `--force` to discard", and the
+  "still outstanding" entry about checkout was struck as answered. Both are
+  corrected rather than rewritten: a premature strike is worse than an open
+  item, because a reader who checks the list learns the wrong thing.
+
+  The gap survived because the test added with the guard drives the branch
+  route, and a branch name and a commit hash do not take the same path through
+  `execute_at`. One test per guard is not one test per path that needs it, and
+  the new test says so where the next person will read it. The guard's own doc
+  comment now states that every caller of `checkout_commit` comes through it,
+  and that `create_new` is the one legitimate exception because it does not
+  call `checkout_commit` at all.
+
+- **A fail-open default, and then something wrote.** Four more instances of
+  the shape this release keeps finding: a value that could not be read becomes
+  a default, the default is indistinguishable from a legitimate empty answer,
+  and the next thing the code does is write.
+
+  `undo redo` was the worst. It wrote `heads/<current branch>` to a stored
+  snapshot without comparing the current branch to the one the entry recorded,
+  and `get_current_branch(...).unwrap_or_else(|_| "main")` meant a detached
+  HEAD silently targeted `main`. So redo moved whatever branch happened to be
+  checked out to a hash from another branch's history, discarding every commit
+  after it. `execute_undo` has both guards, with comments explaining why
+  refusing is the only safe answer -- written once, for one of two callers.
+  They now live in `branch_for_replay`, which both call, because the next
+  replay path should get them without anyone remembering to copy them.
+
+  `stack push` erased every stack relationship in the repository when
+  `stack.json` was unreadable or unparseable: `load_stack_meta` returned an
+  empty map, `execute_push` inserted one entry and saved it. `clean` used the
+  same corrupt-to-empty map to decide what to *delete*, so a stacked branch
+  sitting on the same commit as `main` lost its base, fell through to the
+  default-branch comparison and had its ref deleted -- losing the metadata
+  made the command delete more, not less. `clean` also read its branch list
+  with `unwrap_or_default()`, so an unreadable ref store became zero branches
+  and a clean report, the identical shape to the `verify` defect above.
+  `converge` defaulted the same "main" guess into five `write_ref` calls.
+
+  A missing file still means an empty map, because that is what it means. The
+  distinction none of these could make was between "there is nothing" and "I
+  could not find out", and only the first is safe to write over.
+
+- **`tag verify` called an unsigned tag a bad signature.**
+  `Tag::verify_signature` returns `Err("Tag is not signed")` when there is no
+  signature, and the call site rendered that as "Bad signature on tag 'v1.0':
+  Tag is not signed". Those are opposite findings: a bad signature means the
+  tag may have been modified and an agent checking a release should refuse it,
+  while an unsigned tag means no signature was ever made and the answer is to
+  get one. A security event reported as interchangeable with a missing step.
+  The question is now asked before verifying rather than inferred from the
+  failure text.
+
+  The same line also put the raw `String` from `verify_signature` on the wire
+  -- authored text with serde interpolated into it, reaching stdout and an MCP
+  caller through `ironvcs_tag`. The branches it collapsed (a malformed key, a
+  malformed signature, a signature that does not verify) differ in cause but
+  not in what a caller does, so the sentence says the tag cannot be shown to
+  be intact and the cause goes to the log. The lightweight-tag arm stays an
+  error -- `verify` must not report success for something it did not verify --
+  but its sentence reached a caller as `LitError::General`'s "Operation
+  failed", so it now names the tag in `details`.
+
 - **`verify` reported integrity in text nobody had written, and in one place
   in text that said nothing.** `VerifyResult.details` is an authored channel:
   every sentence in `commands/verify.rs` was written there and reviewed --
@@ -1722,12 +1795,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Still outstanding
 
 - ~~**`checkout` overwrites the working tree with no dirty-tree check.**~~
-  **FIXED** later in this release -- see "`checkout` silently destroyed
-  uncommitted work and reported success" above. The policy call this entry
-  asked for was made the way it proposed: refuse by default, with `--force` to
-  discard. Struck rather than deleted because the entry shipped, and quietly
-  removing a published claim that a destructive behaviour exists is worse than
-  marking it answered.
+  **FIXED** later in this release, but not when this strike was first written:
+  the guard reached two of the four paths that rewrite the working tree, and
+  `checkout <hash>` and `checkout origin/main` went on overwriting modified
+  files for two more commits. See "the checkout guard covered two of its four
+  paths" above. Struck rather than deleted because the entry shipped, and
+  quietly removing a published claim that a destructive behaviour exists is
+  worse than marking it answered -- which applies with more force to a strike
+  that turned out to be premature.
 
 - ~~**The Tauri GUI flattens every error through `to_string()`.**~~ **FIXED**
   later in this release -- see "the desktop GUI showed a category phrase where

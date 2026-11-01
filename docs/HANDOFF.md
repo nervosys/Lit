@@ -1766,6 +1766,89 @@ nobody has rendered and read is where this class hides.** That is true whether
 the interpolation leaks or says nothing, and it is why five of them sat in one
 function while a search for exposure found two.
 
+### I wrote the lesson and had the defect open in my own code
+
+Earlier in this session I added a section about a guard cloned, documented at
+length, and fixed in only one of its two copies: `serve.rs::read_body` carries
+five lines of comment about chunked encoding bypassing a declared
+Content-Length, and the copy in `mcp_serve.rs` had only the declared-length
+check.
+
+Two commits before writing that, I had added
+`refuse_if_work_would_be_lost` to `checkout.rs` and wired it into two of the
+**four** paths in `execute_at` that rewrite the working tree.
+`checkout <hash>` and `checkout origin/main` went on destroying uncommitted
+work. The CHANGELOG entry said the policy was "refuse by default, with
+`--force` to discard". I also struck the "still outstanding" entry about
+checkout as answered, in this session, while it was not.
+
+The uncomfortable part is not that I missed a path. It is that I was looking
+directly at this class of defect, in the abstract, in a document, while an
+instance of it sat in code I had just written. **Writing the lesson is not the
+same as applying it, and the abstraction is the part that feels like work.**
+
+Three concrete habits come out of it, in descending order of how much they
+would have helped:
+
+1. **When adding a guard, enumerate the mutation sites first and count them.**
+   `grep -c checkout_commit` in that file answers in one call. I added the
+   guard where the bug report pointed, which was one caller, and then at one
+   more I noticed. Two of four is what "fix where it was reported" produces.
+2. **A guard's doc comment should name its callers and say that the list is
+   the contract.** `refuse_if_work_would_be_lost` now does, including why
+   `create_new` is allowed to skip it (it does not call `checkout_commit`).
+   That turns the next omission into a visible contradiction.
+3. **One test per guard is not one test per path that needs it.** The test
+   added with the guard drove `checkout feature`. A branch name and a hash
+   take different routes through `execute_at`, so it could never have caught
+   this. Covering a guard means covering each route that reaches it.
+
+And a fourth, about documentation: **do not strike an open item in the same
+session you fix it.** Marking it answered converted a true warning into a
+false reassurance, and the strike is the thing a reader checking the list
+would have trusted. Both entries are corrected in place rather than rewritten,
+because a premature strike is worse than an open item.
+
+### A shared helper is the only fix for a guard that exists twice
+
+`execute_undo` refused when the op-log entry's recorded branch differed from
+the current branch, and when HEAD had moved since the entry was written. Both
+refusals have comments explaining why they are necessary. `execute_redo`
+performed the same `write_ref` to a branch head and had neither.
+
+Adding the two checks to `execute_redo` would have fixed the bug and left the
+codebase one copy worse. They are now in `branch_for_replay`, called by both.
+The difference matters for the next replay path somebody writes: with two
+copies they have to notice the guards exist; with one function they get them
+by calling it.
+
+The same reasoning applied to `load_stack_meta`, which four call sites use.
+Changing its signature to `Result` was slightly more work than guarding the
+one caller that writes -- and it means the three that only read also stop
+treating an unparseable `stack.json` as an empty one.
+
+### Three sweeps, and the shape each one could not see
+
+Three delegated audits ran this session with deliberately different briefs,
+and the overlap is instructive:
+
+- A **leak-shaped** sweep ("where does authored text reach a caller") found
+  `tag.rs:211` putting a raw `String` on the wire. It could not see that the
+  same line called an unsigned tag a *bad signature* -- a sentence that is
+  safe and false.
+- A **false-message** sweep found that one, plus `absorb` reporting
+  "Absorbed N file(s)" from a function that writes nothing at all.
+- A **twin-guard** sweep ("which function has a check its sibling lacks")
+  found the `checkout` gap, which neither of the other two was shaped to
+  notice: nothing is leaked, nothing is falsely claimed in a message, and the
+  response is accurate. The command does exactly what it says. It just also
+  destroys data.
+
+**The brief determines the blind spot, and no single brief covers exposure,
+truthfulness and safety.** Running three narrow sweeps found strictly more
+than one broad one would have, and each one's misses were the others' hits.
+Worth repeating with these three shapes on any area that has not had them.
+
 ## 3. Known-open, with honest severity
 
 **Nothing below is a secret defect — each is a documented limit.** They are

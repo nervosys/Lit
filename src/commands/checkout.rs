@@ -78,7 +78,9 @@ pub fn execute_at(
             // rather than silently creating a local branch under a name
             // containing a slash.
             Remote::Tracking { hash } => {
-                checkout_commit(&repo_root, &ObjectHash::from_hex(hash.clone()))?;
+                let object = ObjectHash::from_hex(hash.clone());
+                refuse_if_work_would_be_lost(&repo_root, &object, force, &target)?;
+                checkout_commit(&repo_root, &object)?;
                 use crate::core::set_head_detached;
                 set_head_detached(&repo_root, &hash)?;
                 Ok(CheckoutResponse {
@@ -114,6 +116,7 @@ pub fn execute_at(
                     .into());
                 }
                 let hash = ObjectHash::from_hex(target.clone());
+                refuse_if_work_would_be_lost(&repo_root, &hash, force, &target)?;
                 checkout_commit(&repo_root, &hash)?;
                 use crate::core::set_head_detached;
                 set_head_detached(&repo_root, &target)?;
@@ -191,6 +194,20 @@ fn resolve_remote(
 }
 
 /// Refuse a checkout that would overwrite uncommitted work.
+///
+/// Called by every path in `execute_at` that reaches `checkout_commit`. There
+/// are four, and when this guard was introduced it was wired into two: the
+/// branch path and `Remote::Branch`. `Remote::Tracking` and the raw-hash
+/// `Remote::None` path called `checkout_commit` directly, so
+/// `checkout <hash>` and `checkout origin/main` went on overwriting modified
+/// files without a word -- the behaviour this function exists to prevent, and
+/// which the release notes described as fixed.
+///
+/// The guard was not missed for want of attention; it was written, documented
+/// and tested, for one caller shape. `create_new` is the only path that
+/// legitimately skips it, and it does so by not calling `checkout_commit` at
+/// all, which is the arrangement that makes the omission visible: if a path
+/// writes the working tree, it comes through here first.
 ///
 /// `checkout` wrote every blob of the target tree over whatever was on disk
 /// and returned `{"status":"ok"}`. Driven before this guard existed: with an
