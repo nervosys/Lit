@@ -1137,7 +1137,7 @@ enum LfsCommands {
     },
     /// Migrate existing large files to LFS
     Migrate {
-        /// Size threshold in bytes (default: 10MB)
+        /// Size threshold in bytes (default: 10 MiB, 10485760)
         #[arg(long)]
         threshold: Option<u64>,
     },

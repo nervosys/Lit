@@ -50,10 +50,10 @@ pub fn execute_at(
 
     // What the branch being left tracks, captured before anything moves HEAD.
     //
-    // It lives here, above every path that switches, because two of those
-    // paths call `update_head` before `checkout_commit` and one does not. Read
-    // inside `checkout_commit` this was simply wrong for the majority; read
-    // here it is unambiguous.
+    // It lives here, above every path that switches, because it must be read
+    // before HEAD moves and there are four such paths. Read inside
+    // `checkout_commit` it was wrong for whichever callers moved HEAD first;
+    // read here it is unambiguous for all of them.
     //
     // A failure is not fatal, for the same reason as in `reset`: the
     // consequence is that files absent from the target are left on disk, which
@@ -64,8 +64,9 @@ pub fn execute_at(
     if let Ok(commit_hash) = read_ref(&repo_root, &format!("heads/{}", target)) {
         let hash = ObjectHash::from_hex(commit_hash);
         refuse_if_work_would_be_lost(&repo_root, &hash, force, &target)?;
-        update_head(&repo_root, &target)?;
+        // HEAD last. See the note on `checkout_commit`.
         checkout_commit(&repo_root, &hash, &previously_tracked)?;
+        update_head(&repo_root, &target)?;
         Ok(CheckoutResponse {
             target,
             is_new_branch: false,
@@ -85,8 +86,12 @@ pub fn execute_at(
                 let object = ObjectHash::from_hex(hash.clone());
                 refuse_if_work_would_be_lost(&repo_root, &object, force, &target)?;
                 write_ref(&repo_root, &format!("heads/{}", target), &hash)?;
-                update_head(&repo_root, &target)?;
+                // HEAD last. See the note on `checkout_commit`. Creating the
+                // branch ref first is fine and deliberate: a ref nothing points
+                // at is inert, where a HEAD pointing at a half-written tree is
+                // not.
                 checkout_commit(&repo_root, &object, &previously_tracked)?;
+                update_head(&repo_root, &target)?;
                 Ok(CheckoutResponse {
                     target,
                     is_new_branch: true,
@@ -458,6 +463,29 @@ fn tracked_by_head(repo_root: &Path) -> std::collections::BTreeMap<String, Objec
 /// What the warnings in `tracked_by_head` all say happens as a result.
 const LEFTOVER: &str = "files the target commit does not have are left on disk";
 
+/// Make the working tree and the index match `commit_hash`.
+///
+/// **Call this before moving HEAD, never after.** `execute_at` has four
+/// switching paths. Two used to move HEAD first and two moved it after;
+/// nothing marked the difference and nothing enforced either. All four now
+/// move it after.
+///
+/// The order matters for one case, and it is the case that actually happens: a
+/// working-tree write that fails partway. With HEAD already moved, HEAD names
+/// the target while the files on disk are still partly the branch being left,
+/// so `status` reports the difference as the caller's *own uncommitted
+/// modifications* -- it reads as local work, and a caller who believes it can
+/// commit a half-switched tree. With HEAD moved last, a failure leaves HEAD
+/// where it was and `status` describes the damage against the commit the
+/// repository is still on, which is both true and recoverable by re-running
+/// the checkout.
+///
+/// This function deliberately reads no HEAD -- that is why
+/// `previously_tracked` is a parameter rather than something it looks up. An
+/// earlier version did read HEAD, with a comment asserting that the caller
+/// moves HEAD afterwards. That was true of two of its four callers and
+/// silently false for the other two. Keeping it HEAD-independent is what makes
+/// the ordering above a free choice rather than a constraint.
 fn checkout_commit(
     repo_root: &Path,
     commit_hash: &ObjectHash,

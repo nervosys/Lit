@@ -238,7 +238,7 @@ pub fn execute_migrate(
     threshold: Option<u64>,
 ) -> Result<LfsMigrateResponse, crate::errors::LitError> {
     let repo_root = find_repo_root()?;
-    let threshold = threshold.unwrap_or(10 * 1024 * 1024); // 10MB default
+    let threshold = threshold.unwrap_or(10 * 1024 * 1024); // 10 MiB default
 
     let patterns = load_track_patterns(&repo_root)?;
     let mut files_migrated = 0u64;

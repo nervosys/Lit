@@ -1761,6 +1761,70 @@ not produce the *same* error for a valid provider, and the valid-provider run
 in the same batch had also failed. Two runs failing identically for different
 configurations is a fixture problem, not a behaviour problem.
 
+### An explanatory comment is code with no test, and mine rotted in an hour
+
+This release's comment style is unusual: long notes that name call sites, count
+them, and explain what used to be wrong. They have been worth it -- several
+defects were found by reading them against the code. They also create a failure
+mode the terse style does not have, and a sweep for it caught me twice in the
+same session.
+
+Two comments in `checkout.rs` said "three callers" and "one of the three
+paths". There are four. I wrote both, earlier in this same session, and then
+wrote a third saying "one of its three callers" in the fix for the very
+ordering problem the miscount was describing. The count was right when the
+first comment was written and a later change added a path; nothing connects the
+two, because a comment that counts things has no compiler.
+
+The lesson is not to stop writing them. It is that **a comment making a
+checkable claim is code with no test**, and the claims most likely to rot are
+exactly the ones that make the comment useful: counts of call sites, names of
+callers, assertions about what runs before what. Three mitigations, in order of
+how much they cost:
+
+- Prefer a claim the compiler keeps honest. `ObjectHash::HEX_LEN` interpolated
+  into a message cannot drift; "192 hex characters" written out can, and did.
+- Prefer "every caller" to "two of the three callers". The quantifier survives
+  a new call site; the count does not.
+- When a count really is the point, make the sentence say why, so a reader who
+  finds it wrong knows what the right repair is. "Two of four move HEAD first"
+  is a fact about today; "HEAD must move after this, and here is what breaks
+  otherwise" is a rule, and a rule can be checked against any number of paths.
+
+The third is what the fixed comment now does, and it is also why the fix was
+worth making uniform rather than documenting the split: after the change all
+four paths move HEAD last, so the comment has no count in it to go stale.
+
+### A unit in a help string is a claim about bytes
+
+`--threshold` was documented as "Size threshold in bytes (default: 10MB)" for a
+default of `10 * 1024 * 1024`. That is 10 MiB, which is 10,485,760 bytes, not
+10,000,000. A caller sizing a file against the documented figure is off by
+485,760 bytes -- enough to put a file on the wrong side of the threshold and
+have the tool disagree with its own documentation about why.
+
+Small, cheap to fix, and recorded because the class is not small: this is the
+same shape as the `ObjectHash` comment that said 128 characters for a 192
+character hash, and in both cases the prose was the thing a reader would build
+against. **In a help string, write the number the code uses, not a rounded name
+for it.** The fix is `10 MiB, 10485760` -- the unit for humans and the integer
+for anything that has to match.
+
+### I edited source while a gate was running
+
+Mid-way through gating the `checkout` reordering I applied two text edits -- a
+help string and a comment -- to files the running suite had already compiled.
+Nothing broke, because both were comment-level, but the gate that completed
+does not cover the tree I was about to commit, and `cli.rs` has a test module
+that asserts on documented command surface, so "comment-level" was not as safe
+as it felt.
+
+The rule I had been following all session and broke here: **the tree that gets
+committed is the tree a gate ran on, start to finish.** An edit during a gate
+silently converts a green result into a green result for something else. The
+cost of getting it right is one more gate; the cost of getting it wrong is a
+commit whose evidence does not apply to it.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

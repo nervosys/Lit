@@ -202,6 +202,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`checkout` moved HEAD before writing the working tree on two of its four
+  paths.** The local-branch switch and the create-from-remote path called
+  `update_head` first; the two detached paths called `set_head_detached` after.
+  Nothing marked the difference and nothing enforced either.
+
+  The order matters for one case, and it is the case that happens: a
+  working-tree write that fails partway. With HEAD already moved, HEAD names
+  the target while the files are still partly the branch being left, so
+  `status` reports the difference as the caller's *own uncommitted
+  modifications*. It reads as local work, and a caller who believes it can
+  commit a half-switched tree. With HEAD moved last, a failure leaves HEAD
+  where it was and `status` describes the damage against the commit the
+  repository is still on -- true, and recoverable by re-running the checkout.
+
+  All four paths now move HEAD last. In the create-from-remote path the branch
+  ref is still written first, deliberately: a ref nothing points at is inert,
+  where a HEAD pointing at a half-written tree is not.
+
+  This was a two-line change only because of an earlier fix in this same
+  release: `checkout_commit` was changed to take the tracked set as a parameter
+  instead of reading HEAD itself, so it is HEAD-independent and the ordering is
+  a free choice. Driven afterwards on all four paths -- local switch, bare name
+  matching one remote branch, `<remote>/<branch>`, and a raw hash -- each
+  landing on the right branch or detached state with a clean `status` and the
+  expected files present.
+
+- **The LFS threshold help text said `10MB` for a default of 10 MiB.** A caller
+  sizing a file against the documented number is off by 485,760 bytes. Now
+  `10 MiB, 10485760`.
+
 - **A misspelled AI provider sent the API key and the repository diff to the
   wrong vendor.** `call_ai_api` chose three things from `config.provider` --
   the endpoint, the request body shape and the authentication header -- and all
