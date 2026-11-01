@@ -33,7 +33,17 @@ impl CommandResponse for CleanResponse {
 pub fn execute(dry_run: bool) -> Result<CleanResponse, LitError> {
     let repo_root = find_repo_root()?;
     let current = get_current_branch(&repo_root)?;
-    let refs = list_refs(&repo_root, "heads").unwrap_or_default();
+    // Not `unwrap_or_default()`. An unreadable ref store became zero branches,
+    // zero branches have nothing to clean, and `clean` then reported a clean
+    // result for a repository whose branches it had not managed to read. The
+    // same shape as the `verify` defect fixed earlier in this release.
+    let refs = list_refs(&repo_root, "heads").map_err(|e| {
+        LitError::general(format!(
+            "the branch list could not be read, so there is no way to tell which branches \
+             are empty: {}",
+            e
+        ))
+    })?;
 
     // Load stack metadata to understand branch relationships
     let stack_meta_path = crate::core::layout::metadata_dir(&repo_root).join("stack.json");
@@ -42,12 +52,29 @@ pub fn execute(dry_run: bool) -> Result<CleanResponse, LitError> {
         struct SM {
             bases: std::collections::HashMap<String, String>,
         }
-        match std::fs::read_to_string(&stack_meta_path) {
-            Ok(data) => serde_json::from_str::<SM>(&data)
-                .map(|s| s.bases)
-                .unwrap_or_default(),
-            Err(_) => std::collections::HashMap::new(),
-        }
+        // These two were `unwrap_or_default()` and an empty map. Losing the
+        // stack bases does not make this command do less -- it makes it
+        // delete more. A branch WITH a recorded base is compared against
+        // that base; without one it falls through to the default-branch
+        // comparison below, so a stacked branch sitting on the same commit
+        // as `main` becomes "empty" and gets its ref deleted. The data this
+        // command needs in order to refuse is the data it was discarding.
+        let data = std::fs::read_to_string(&stack_meta_path).map_err(|e| {
+            LitError::io(format!(
+                "stack.json exists but could not be read, so which branches are stacked \
+                 is unknown and deleting any of them is unsafe: {}",
+                e
+            ))
+        })?;
+        serde_json::from_str::<SM>(&data)
+            .map(|s| s.bases)
+            .map_err(|e| {
+                LitError::general(format!(
+                    "stack.json is not valid JSON, so which branches are stacked is unknown \
+                 and deleting any of them is unsafe. Repair or remove it: {}",
+                    e
+                ))
+            })?
     } else {
         std::collections::HashMap::new()
     };

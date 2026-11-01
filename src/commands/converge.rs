@@ -109,8 +109,20 @@ pub fn execute(
     // Resolve current HEAD
     let head_hash_str = read_head(&repo_root)?;
     let head_hash = ObjectHash::from_hex(head_hash_str);
-    let current_branch = target_branch
-        .unwrap_or_else(|| get_current_branch(&repo_root).unwrap_or_else(|_| "main".to_string()));
+    // `unwrap_or_else(|_| "main")` here fed five `write_ref` calls below.
+    // `get_current_branch` fails when HEAD is detached, so a converge run from
+    // a detached HEAD fast-forwarded or merged `main` -- a branch the caller
+    // was not on and had not named. Answering "main" to "which branch am I on"
+    // is a guess, and this one got written to a ref.
+    let current_branch = match target_branch {
+        Some(b) => b,
+        None => get_current_branch(&repo_root).map_err(|_| {
+            LitError::general(
+                "HEAD is detached, so there is no current branch to converge into. Check \
+                 out a branch, or name one explicitly.",
+            )
+        })?,
+    };
 
     // The intent's last commit is the "tip" we converge
     let tip_hash_str = intent_data.commits.last().unwrap().clone();

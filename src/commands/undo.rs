@@ -237,41 +237,9 @@ pub fn execute_undo(target_id: Option<u64>) -> Result<OpLogResponse, LitError> {
         ));
     }
 
-    let branch = crate::core::get_current_branch(&repo_root).unwrap_or_else(|_| "main".to_string());
-
-    // An entry belongs to the branch it moved. Checking the commit hash alone
-    // is not enough, because a fast-forward puts two branches on the same
-    // commit and the entry would then match a branch it knows nothing about.
-    if recorded_branch.is_empty() {
-        return Err(LitError::general(format!(
-            "that entry does not record which branch it moved, so it cannot be replayed \
-             safely against '{}'",
-            branch
-        )));
-    }
-    if recorded_branch != branch {
-        return Err(LitError::general(format!(
-            "that operation was on branch '{}', and the current branch is '{}'. Undoing it \
-             here would move a branch it never touched",
-            recorded_branch, branch
-        )));
-    }
-
-    // Not every operation that moves a branch records an entry here. If HEAD is
-    // not where this entry left it, something unrecorded has moved it since,
-    // and replaying this entry would discard that work silently. Refusing is
-    // the only safe answer: the log is allowed to be incomplete, but it is not
-    // allowed to be wrong about the state it is undoing.
-    let head_now = crate::core::read_head(&repo_root)
-        .map_err(|e| LitError::general(format!("Failed to read HEAD: {}", e)))?;
-    if head_now != after {
-        return Err(LitError::general(format!(
-            "HEAD has moved since that operation, so undoing it would discard whatever moved \
-             it. The operation left HEAD at {}, and HEAD is now at {}",
-            &after[..16.min(after.len())],
-            &head_now[..16.min(head_now.len())]
-        )));
-    }
+    // Undoing moves the branch back to `before`, so HEAD must be standing at
+    // `after`: where the operation being undone left it.
+    let branch = branch_for_replay(&repo_root, &recorded_branch, &after, "undoing")?;
 
     target.undone = true;
     let undone_entry = target.clone();
@@ -293,6 +261,87 @@ pub fn execute_undo(target_id: Option<u64>) -> Result<OpLogResponse, LitError> {
     })
 }
 
+/// The branch an op-log entry may be replayed against, or a refusal.
+///
+/// Both `execute_undo` and `execute_redo` move a branch head to a hash taken
+/// from an entry, and both need the same three questions answered first. Only
+/// `execute_undo` asked them. `execute_redo` wrote
+/// `heads/{get_current_branch().unwrap_or("main")}` and nothing else -- so on
+/// a detached HEAD it moved `main`, a branch the caller was not even on, and
+/// on any other branch it moved whatever branch happened to be checked out to
+/// a snapshot from a different branch's history. `write_ref` to an unrelated
+/// hash discards every commit after it.
+///
+/// The guards were not missing because nobody thought of them; they are in
+/// `execute_undo` with comments explaining each one. They were written once
+/// for one of two callers. Putting them here is the only arrangement in which
+/// the next person to add a third replay path gets them too.
+///
+/// `expected_head` is where the entry says HEAD should be standing now: the
+/// `after` snapshot when undoing (the operation left it there), and the
+/// `before` snapshot when redoing (the undo put it back).
+fn branch_for_replay(
+    repo_root: &std::path::Path,
+    recorded_branch: &str,
+    expected_head: &str,
+    verb: &str,
+) -> Result<String, LitError> {
+    // Not `unwrap_or_else(|_| "main")`, which is what both of these used.
+    // `get_current_branch` fails when HEAD is detached, and answering "main"
+    // to "which branch am I on" is a guess that gets written to disk.
+    let branch = crate::core::get_current_branch(repo_root).map_err(|_| {
+        LitError::general(format!(
+            "HEAD is detached, so there is no current branch for {} to move. Check out the \
+             branch the operation was recorded on first.",
+            verb
+        ))
+        .with_details(crate::errors::ErrorDetails::names([
+            recorded_branch.to_string()
+        ]))
+    })?;
+
+    // An entry belongs to the branch it moved. Checking the commit hash alone
+    // is not enough, because a fast-forward puts two branches on the same
+    // commit and the entry would then match a branch it knows nothing about.
+    if recorded_branch.is_empty() {
+        return Err(LitError::general(format!(
+            "that entry does not record which branch it moved, so it cannot be replayed \
+             safely against '{}'",
+            branch
+        )));
+    }
+    if recorded_branch != branch {
+        return Err(LitError::general(format!(
+            "that operation was on branch '{}', and the current branch is '{}'. {} it \
+             here would move a branch it never touched",
+            recorded_branch, branch, verb
+        ))
+        .with_details(crate::errors::ErrorDetails::names([
+            recorded_branch.to_string(),
+            branch.clone(),
+        ])));
+    }
+
+    // Not every operation that moves a branch records an entry here. If HEAD
+    // is not where this entry left it, something unrecorded has moved it
+    // since, and replaying this entry would discard that work silently.
+    // Refusing is the only safe answer: the log is allowed to be incomplete,
+    // but it is not allowed to be wrong about the state it is replaying.
+    let head_now = crate::core::read_head(repo_root)
+        .map_err(|e| LitError::general(format!("Failed to read HEAD: {}", e)))?;
+    if head_now != expected_head {
+        return Err(LitError::general(format!(
+            "HEAD has moved since that operation, so {} it would discard whatever moved it. \
+             It left HEAD at {}, and HEAD is now at {}",
+            verb,
+            &expected_head[..16.min(expected_head.len())],
+            &head_now[..16.min(head_now.len())]
+        )));
+    }
+
+    Ok(branch)
+}
+
 /// Redo a previously undone operation
 pub fn execute_redo(target_id: Option<u64>) -> Result<OpLogResponse, LitError> {
     let repo_root = find_repo_root()?;
@@ -311,15 +360,33 @@ pub fn execute_redo(target_id: Option<u64>) -> Result<OpLogResponse, LitError> {
             .ok_or_else(|| LitError::general("No undone operations to redo"))?
     };
 
+    let before = target.before_snapshot.clone();
     let after = target.after_snapshot.clone();
     let description = target.description.clone();
+    let recorded_branch = target.branch.clone();
+
+    // Asked before `target.undone` is cleared, so a refusal leaves the log
+    // exactly as it was. The old order set `undone = false` first and would
+    // have marked an entry replayed even on a path that then declined to
+    // move anything.
+    //
+    // Redoing moves the branch forward to `after`, so HEAD must be standing
+    // at `before`: where the undo left it.
+    let branch = branch_for_replay(&repo_root, &recorded_branch, &before, "redoing")?;
+
+    // `after` empty would mean redoing to nothing. The old code skipped the
+    // write and still reported "Redone", so the entry was marked replayed and
+    // the branch never moved.
+    if after.is_empty() {
+        return Err(LitError::general(
+            "that entry records no state to return to, so there is nothing to redo",
+        ));
+    }
+
     target.undone = false;
     let redone_entry = target.clone();
 
-    let branch = crate::core::get_current_branch(&repo_root).unwrap_or_else(|_| "main".to_string());
-    if !after.is_empty() {
-        crate::core::write_ref(&repo_root, &format!("heads/{}", branch), &after)?;
-    }
+    crate::core::write_ref(&repo_root, &format!("heads/{}", branch), &after)?;
 
     save_oplog(&repo_root, &entries)?;
 

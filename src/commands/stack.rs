@@ -108,16 +108,41 @@ struct StackMeta {
     bases: std::collections::HashMap<String, String>,
 }
 
-fn load_stack_meta(repo_root: &std::path::Path) -> StackMeta {
+/// The recorded stack relationships, or a refusal.
+///
+/// This returned `StackMeta` and could not fail. A `stack.json` that was
+/// present but unreadable, or present and not valid JSON, became
+/// `StackMeta::default()` -- an empty map, indistinguishable from a repository
+/// that has no stacks at all.
+///
+/// Which would be survivable if nothing wrote the value back. `execute_push`
+/// inserts one entry into whatever this returns and saves it, so one corrupt
+/// byte in `stack.json` meant the next `stack push` rewrote the file with a
+/// single base and silently destroyed every other stack relationship in the
+/// repository.
+///
+/// A missing file is still an empty map, because that is what it means. The
+/// distinction the old code could not make is between "there are no stacks"
+/// and "I could not find out", and only the first one is safe to write over.
+fn load_stack_meta(repo_root: &std::path::Path) -> Result<StackMeta, LitError> {
     let path = stack_meta_path(repo_root);
-    if path.exists() {
-        match std::fs::read_to_string(&path) {
-            Ok(data) => serde_json::from_str(&data).unwrap_or_default(),
-            Err(_) => StackMeta::default(),
-        }
-    } else {
-        StackMeta::default()
+    if !path.exists() {
+        return Ok(StackMeta::default());
     }
+    let data = std::fs::read_to_string(&path).map_err(|e| {
+        LitError::io(format!(
+            "stack.json exists but could not be read, so the stack relationships are \
+             unknown and must not be overwritten: {}",
+            e
+        ))
+    })?;
+    serde_json::from_str(&data).map_err(|e| {
+        LitError::general(format!(
+            "stack.json is not valid JSON, so the stack relationships are unknown and \
+             must not be overwritten. Repair or remove it: {}",
+            e
+        ))
+    })
 }
 
 fn save_stack_meta(repo_root: &std::path::Path, meta: &StackMeta) -> Result<(), LitError> {
@@ -132,7 +157,7 @@ fn save_stack_meta(repo_root: &std::path::Path, meta: &StackMeta) -> Result<(), 
 /// List all stacks
 pub fn execute_list() -> Result<StackResponse, LitError> {
     let repo_root = find_repo_root()?;
-    let meta = load_stack_meta(&repo_root);
+    let meta = load_stack_meta(&repo_root)?;
     let current = get_current_branch(&repo_root).ok();
     let refs = list_refs(&repo_root, "heads").unwrap_or_default();
 
@@ -195,7 +220,7 @@ pub fn execute_push(name: String) -> Result<StackResponse, LitError> {
     write_ref(&repo_root, &format!("heads/{}", name), &head_hash)?;
 
     // Record stack relationship
-    let mut meta = load_stack_meta(&repo_root);
+    let mut meta = load_stack_meta(&repo_root)?;
     meta.bases.insert(name.clone(), current.clone());
     save_stack_meta(&repo_root, &meta)?;
 
@@ -229,7 +254,7 @@ pub fn execute_push(name: String) -> Result<StackResponse, LitError> {
 /// and handles it by doing nothing is worse than its absence.
 pub fn execute_restack() -> Result<StackResponse, LitError> {
     let repo_root = find_repo_root()?;
-    let meta = load_stack_meta(&repo_root);
+    let meta = load_stack_meta(&repo_root)?;
 
     let mut stacked: Vec<String> = meta.bases.keys().cloned().collect();
     stacked.sort();
@@ -256,7 +281,7 @@ pub fn execute_restack() -> Result<StackResponse, LitError> {
 pub fn execute_show() -> Result<StackResponse, LitError> {
     let repo_root = find_repo_root()?;
     let current = get_current_branch(&repo_root)?;
-    let meta = load_stack_meta(&repo_root);
+    let meta = load_stack_meta(&repo_root)?;
     let refs = list_refs(&repo_root, "heads").unwrap_or_default();
 
     // Walk up to find root
