@@ -192,8 +192,32 @@ fn verify_tag(
 
     match obj {
         Object::Tag(tag) => {
-            let result = tag.verify_signature();
-            match result {
+            // Asked before verifying, rather than inferred from the text of
+            // the failure.
+            //
+            // `verify_signature` returns `Err("Tag is not signed")` when
+            // there is no signature at all, and this call site rendered that
+            // as "Bad signature on tag 'v1.0': Tag is not signed". Those are
+            // opposite findings with opposite responses: a bad signature means
+            // the tag may have been modified and an agent checking a release
+            // should refuse it, while an unsigned tag means no signature was
+            // ever made and the answer is to ask whoever cut it to sign. The
+            // first is a security event; the second is a missing step.
+            if tag.pq_signature.is_none() {
+                return Ok(TagResponse::Verify {
+                    name: tag_name.to_string(),
+                    valid: false,
+                    algorithm: String::new(),
+                    message: format!(
+                        "Tag '{}' is annotated but carries no signature, so there is \
+                         nothing to verify. This is not a failed check: nothing about \
+                         the tag has been shown to be wrong.",
+                        tag_name
+                    ),
+                });
+            }
+
+            match tag.verify_signature() {
                 Ok(()) => Ok(TagResponse::Verify {
                     name: tag_name.to_string(),
                     valid: true,
@@ -204,14 +228,45 @@ fn verify_tag(
                         .unwrap_or_default(),
                     message: format!("Good signature on tag '{}' (PQ)", tag_name),
                 }),
-                Err(e) => Ok(TagResponse::Verify {
-                    name: tag_name.to_string(),
-                    valid: false,
-                    algorithm: String::new(),
-                    message: format!("Bad signature on tag '{}': {}", tag_name, e),
-                }),
+                Err(e) => {
+                    // `e` is a `String` from `Tag::verify_signature`, authored
+                    // at the point of failure, and one of its branches
+                    // interpolates serde text. Every other caller-facing path
+                    // in this crate sends a fixed phrase, and this one went to
+                    // stdout and to an MCP caller through `ironvcs_tag`.
+                    //
+                    // The branches it collapses -- a malformed key, a
+                    // malformed signature field, a signature that does not
+                    // verify -- differ in cause and not in what a caller does
+                    // about it: the tag cannot be shown to be intact, so do
+                    // not rely on it. The cause goes to the log.
+                    eprintln!("tag: signature check failed on '{}': {}", tag_name, e);
+                    Ok(TagResponse::Verify {
+                        name: tag_name.to_string(),
+                        valid: false,
+                        algorithm: String::new(),
+                        message: format!(
+                            "The signature on tag '{}' did not verify, so the tag cannot \
+                             be shown to be intact. Do not rely on it; the reason is in \
+                             the server log.",
+                            tag_name
+                        ),
+                    })
+                }
             }
         }
-        _ => Err(format!("Tag '{}' is a lightweight tag (not signed)", tag_name).into()),
+        // A lightweight tag is a ref, not an object, so there is no signature
+        // to check and no annotation either. This stays an error -- `verify`
+        // must not report success for something it did not verify -- but the
+        // sentence went into `LitError::General`, whose `user_message` is
+        // "Operation failed", so a caller asking whether a tag was signed got
+        // three words that do not answer the question. Naming the tag in
+        // `details` is the channel that survives sanitization.
+        _ => Err(crate::errors::LitError::general(format!(
+            "Tag '{}' is a lightweight tag: it is a ref pointing straight at a commit, \
+             with no annotation and no signature, so there is nothing to verify.",
+            tag_name
+        ))
+        .with_details(crate::errors::ErrorDetails::names([tag_name.to_string()]))),
     }
 }
