@@ -1278,6 +1278,17 @@ impl LitError {
                     "Nothing was recorded, so there is no remote to remove",
                 ]
             }
+            // An explicitly named metadata path handed to `add`.
+            LitError::InvalidInput(msg) | LitError::General(msg)
+                if msg.contains("is inside a repository metadata directory") =>
+            {
+                vec![
+                    "`.ironvcs/` and `.lit/` hold the repository's own objects, refs and index; they are not content and committing them would put a repository inside a repository",
+                    "Nothing was staged, and the rest of the same `add` was not run",
+                    "A walk such as `add .` skips these paths without refusing: this refusal is for a path named outright, where a silent skip reported as success is the thing worth avoiding",
+                    "The check reads the path relative to the repository, so a repository that merely lives under a directory of that name stages normally",
+                ]
+            }
             // The strict query-parameter refusals. `InvalidInput` has no
             // arm of its own anywhere in this match, so without this one the
             // authored text is replaced by the generic input message and the

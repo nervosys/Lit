@@ -202,6 +202,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`merge` never wrote the working tree, and the next commit dropped the
+  merged branch from history.** Both writing paths moved the ref and returned
+  `merged: true` without touching the working tree or the index. A
+  fast-forward merge called `advance_current_ref` and nothing else; the
+  merge-commit path wrote the merged tree into the object store, named it from
+  a commit, and then put it nowhere a caller could see.
+
+  Every surface reported success. `merge` answered
+  `{"merged":true,"fast_forward":true}`. `status` answered `"clean":true` --
+  because it compares the working tree against the index and both still held
+  the pre-merge content. The divergence was between HEAD and the index, and
+  nothing compares those two.
+
+  The loss arrived one step later. `commit` builds its tree from the index, so
+  the first commit after a merge wrote a tree with no trace of the merged
+  branch. Driven end to end: on `main` with `base.txt`, a `feature` branch
+  adding `feat.txt`, `merge feature` reported a fast-forward to the feature
+  commit, `feat.txt` was absent from disk, `status` said clean, and the next
+  commit's tree held `base.txt` alone. The control matters -- the same
+  `checkout` command does produce `feat.txt` from the feature commit, so the
+  absence is the tree's content and not a checkout failure.
+
+  Both paths now call `core::worktree::restore_to_tree`, which `cherry-pick`
+  and `revert` were migrated onto earlier in this release for the same defect.
+  `merge` was not on the list of commands still to migrate, because nobody had
+  noticed it never wrote files at all. The conflict path is unchanged and is
+  honest: it writes `conflicts.json` and `MERGE_HEAD` and returns
+  `merged: false`.
+
+  This also makes `file_results` true for the first time. Every entry in it was
+  computed by `merge_trees` and reported per path -- "merged", "ours",
+  "theirs" -- describing writes that had never happened.
+
+  Three tests were added, because the existing `test_merge_fast_forward`
+  asserted `resp.merged`, `resp.fast_forward` and `!resp.has_conflicts`, and
+  all three of those are literals in `merge.rs`. It asserted that `true` is
+  `true`, and it passed for the entire life of the defect.
+
+- **`add` counted files it had skipped, and could not stage anything at all
+  from some locations.** `add_file` returned `Result<(), _>` and skipped
+  metadata-directory paths with a bare `Ok(())`. Both callers read that as
+  "staged" and incremented, so `add .ironvcs/config` answered
+  `{"files_added":1}` having staged nothing. Driven: `files_added: 1`, and
+  `status` listing only the file added before it.
+
+  The same guard had a second defect behind it. It judged the components of
+  the *absolute* path, so a repository that merely lived somewhere below a
+  directory named `.lit` or `.ironvcs` matched on every file: `add` staged
+  nothing, reported success for each file, and `status` went on calling them
+  untracked. The tool's own user-level directory is `~/.lit`, so a repository
+  kept under it was unusable for reasons no output mentioned. Driven at
+  `E:/.lit/innerrepo`: `add real.txt` answered `files_added: 1`, `status`
+  answered `untracked: ["real.txt"]`.
+
+  `add_file` now returns whether it staged, both callers count only when it
+  did, and the check reads the repository-relative path. A path named outright
+  is refused rather than skipped: a walk such as `add .` skipping a file is a
+  different situation from a caller naming that exact file, and for the latter
+  a count of zero is true but easy to miss.
+
+  The test that covered this contained `assert!(result.is_ok() ||
+  result.is_err())`, which holds for every `Result` ever returned. It is now an
+  assertion about the count, which is what was wrong.
+
 - **`checkout` moved HEAD before writing the working tree on two of its four
   paths.** The local-branch switch and the create-from-remote path called
   `update_head` first; the two detached paths called `set_head_detached` after.
@@ -2501,6 +2565,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own uncommitted changes. HEAD-last is the safer order and two paths already
   use it; `checkout_commit` reads no HEAD, so this is a reordering rather than a
   redesign.
+
+- **`status` never compares HEAD against the index, so a divergence between
+  them is invisible.** It compares the working tree against the index and the
+  index against nothing. This is why the `merge` defect fixed above was silent
+  rather than merely wrong: HEAD named a commit whose tree held a file that
+  neither the index nor the working tree had, and `status` answered
+  `"clean":true`. Any future command that moves a ref without writing the tree
+  will be equally invisible, which makes this the structural half of that
+  defect. Fixing it means deciding what the third comparison is called in the
+  response -- git calls it nothing, because git's index cannot drift from HEAD
+  this way.
+
+- **Four more counts are reported for work that can be skipped.** From the same
+  sweep that found the `add` and `merge` defects, verified in source but not
+  driven:
+
+  `resolve` pushes a path onto `resolved_files` at `resolve.rs:115` while the
+  working-tree write at `:111` sits inside `if let Ok(Object::Blob(blob)) =
+  store.read(hash)` at `:106`. An unreadable or non-blob object means the file
+  is not written, the path is still counted, and the command returns `Ok`. The
+  index entry at `:103` is inserted either way, so this is the `merge` shape in
+  miniature.
+
+  `stash` pop and apply both count the entry while `apply_stash_entry` skips
+  non-blob tree entries with `_ => continue` at `stash.rs:324` and still
+  returns `Ok`.
+
+  `push` reports `objects_transferred` from the remote's own self-report:
+  `total += resp.get("written")...unwrap_or(0)` in all three transports. A
+  remote that omits the field yields 0 with no error, so a successful push can
+  report having sent nothing.
+
+  `clone` leaves `head_branch` and `head_commit` as `None` when the remote's
+  HEAD branch is not among the branches it listed (`clone.rs:153-155`), with no
+  error and no mention in the message.
+
+- **`batch` reports `total` as the number of operations planned, not run.**
+  With `atomic`, the first failure marks the rest "skipped" and breaks
+  (`batch.rs:178-198`), while `total` still counts them. The per-operation
+  statuses are accurate, so this is a summary field disagreeing with the detail
+  beside it rather than a hidden skip.
+
+- **`add .` silently omits every dot-prefixed path.** `is_hidden` filters any
+  entry whose name starts with `.` at depth greater than zero, so `.gitignore`,
+  `.github/`, `.cargo/config.toml` and the like are never staged by `add .`,
+  and the reported count is correct for what it did. Naming such a file
+  explicitly works. The filter predates the metadata-directory check that now
+  does the job it was standing in for, and narrowing it to the metadata names
+  plus `.git` is the obvious change -- left for a round that can drive what a
+  repository with real dotfiles does across `add`, `status` and `commit`.
 
 - **`stash` does not remove files absent from the stashed tree.** `checkout`
   and `reset --hard` were both fixed in this release; `stash` was not.

@@ -204,13 +204,18 @@ fn test_add_skips_lit_directory() {
         "Normal file should be added"
     );
 
-    // Verify that adding each metadata directory explicitly would skip files inside it
+    // Naming a metadata *directory* walks it and stages nothing from it.
+    //
+    // This assertion used to be `result.is_ok() || result.is_err()`, which is
+    // true of every `Result` ever returned. It therefore held while `add`
+    // reported `files_added: 1` for a file it had skipped -- the count was the
+    // defect and the test could not see a count.
     for dir in [".ironvcs", ".lit"] {
-        let result = ironvcs::commands::add::execute(vec![dir.to_string()]);
-        // This should either fail or skip the directory
-        assert!(
-            result.is_ok() || result.is_err(),
-            "Adding {dir} should be handled"
+        let resp = ironvcs::commands::add::execute(vec![dir.to_string()])
+            .unwrap_or_else(|e| panic!("walking {dir} should succeed: {e:?}"));
+        assert_eq!(
+            resp.files_added, 0,
+            "nothing in {dir} is content, so nothing was staged and the count must say so"
         );
     }
 
@@ -222,6 +227,59 @@ fn test_add_skips_lit_directory() {
     assert!(
         !index_after.entries.contains_key(".lit/internal.txt"),
         ".lit files should not be added"
+    );
+}
+
+#[test]
+fn a_file_named_inside_the_metadata_directory_is_refused() {
+    let temp = init_test_repo();
+    create_file(&temp.path().join(".ironvcs"), "internal.txt", "Internal");
+
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    let err = ironvcs::commands::add::execute(vec![".ironvcs/internal.txt".to_string()])
+        .expect_err("a path inside the metadata directory must be refused");
+    assert!(
+        err.internal_message()
+            .contains("is inside a repository metadata directory"),
+        "the refusal should say why, got {:?}",
+        err.internal_message()
+    );
+    assert!(
+        !err.suggestions().is_empty(),
+        "InvalidInput is sanitized without a suggestions() arm, so the arm has to exist"
+    );
+
+    // The old code returned `Ok(())` here and the caller counted it, so this
+    // answered `files_added: 1` having staged nothing at all.
+    let index = ironvcs::storage::Index::load(temp.path()).unwrap();
+    assert!(index.entries.is_empty(), "nothing should have been staged");
+}
+
+#[test]
+fn a_repository_living_under_a_metadata_named_directory_still_stages() {
+    // The metadata check reads the path relative to the repository. Judged
+    // against the absolute path, as it was, every file in a repository
+    // anywhere below a directory called `.lit` or `.ironvcs` matched: `add`
+    // staged nothing, reported success, and `status` went on calling the files
+    // untracked. The tool's own user-level directory is `~/.lit`, so a
+    // repository kept under it could not be used at all.
+    let temp = TempDir::new().unwrap();
+    let repo = temp.path().join(".lit").join("innerrepo");
+    fs::create_dir_all(&repo).unwrap();
+    ironvcs::commands::init::execute(false, Some(repo.to_str().unwrap().to_string())).unwrap();
+
+    create_file(&repo, "real.txt", "ordinary content");
+
+    let _cwd = super::test_helpers::CwdGuard::new(&repo);
+
+    let resp = ironvcs::commands::add::execute(vec!["real.txt".to_string()]).unwrap();
+    assert_eq!(resp.files_added, 1, "the file is ordinary content");
+
+    let index = ironvcs::storage::Index::load(&repo).unwrap();
+    assert!(
+        index.entries.contains_key("real.txt"),
+        "the file must actually be staged, not merely counted"
     );
 }
 

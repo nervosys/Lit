@@ -1825,6 +1825,80 @@ silently converts a green result into a green result for something else. The
 cost of getting it right is one more gate; the cost of getting it wrong is a
 commit whose evidence does not apply to it.
 
+### A test that asserts a literal passes forever
+
+`test_merge_fast_forward` checked three things: `resp.merged`,
+`resp.fast_forward` and `!resp.has_conflicts`. All three are written as
+literals in `merge.rs` -- `merged: true`, `fast_forward: true`,
+`has_conflicts: false`, on the line that builds the response. The test asserted
+that `true` is `true`, and it passed for the entire life of a defect in which a
+fast-forward merge changed no files whatsoever.
+
+This is the finding of the vacuous-test sweep, and it is sharper than the
+headline count. The sweep reported 107 tests in `tests/commands/` whose only
+assertions are `is_ok`, `is_err` or a liveness check. Treating that as a work
+queue would be wrong -- `is_err` on a refusal is often exactly the contract,
+and a command that returns `Ok` has, at minimum, not panicked. **What makes a
+test vacuous is not the shape of the assertion, it is the assertion's
+relationship to the code: a field read from a source literal cannot fail, so
+asserting it tests the compiler.** By that rule the three merge assertions were
+worth nothing, and `assert!(result.is_err())` on a refusal is worth something.
+
+The two sweeps of this round intersect at exactly one point and the pair is the
+lesson. One sweep traced every count and boolean in a response back to the
+write that was supposed to justify it, and found that merge's did not exist.
+The other asked which tests could not fail, and found the test for that same
+command. **One sweep found the defect; the other explained why 726 passing
+tests did not.** Neither question would have found it alone.
+
+The practical rule for this codebase, since so many responses are built from
+literals: a test for a command that writes something must assert on the thing
+written -- bytes on disk, an index entry, a path in a commit's tree -- and not
+on the response's description of it. The response is the claim under test.
+
+### A guard that declines must not return what a guard that passed returns
+
+`add_file` skipped metadata-directory paths with `return Ok(());`. Its
+signature was `Result<(), LitError>`, so "I declined" and "I staged it" were
+the same value, and both callers incremented a counter on it. `add
+.ironvcs/config` answered `files_added: 1` having staged nothing.
+
+The fix is a type change, not a logic change: `Result<bool, LitError>`, and the
+callers count when it is true. Worth recording because the broken version reads
+perfectly well -- a guard clause with an early `Ok(())` is an idiom, and the
+caller incrementing after a `?` is an idiom, and the defect is only in the
+space between them. **When a function can decline, the decline has to be
+visible in its return type**, or every caller is free to invent what silence
+meant.
+
+This is the sixth kind of false claim this release has fixed and the cheapest
+to prevent: the count was not computed wrongly, it was computed from a value
+that could not carry the answer.
+
+### A predicate on an absolute path judges the machine, not the repository
+
+The same guard checked `file_path.components()` for a metadata directory name,
+where `file_path` is absolute. So a repository at `E:/.lit/innerrepo` matched
+on every file it contained: `add` staged nothing, reported `files_added: 1` for
+each file, and `status` went on listing them as untracked. Nothing in any
+output mentioned the path.
+
+The location is not contrived. This tool's own user-level directory is `~/.lit`
+or `~/.ironvcs`, so a repository kept anywhere under it was bricked by its own
+address. A vendored checkout or a test fixture inside such a tree does the
+same.
+
+**A path predicate has to name the root it is relative to.** The relative path
+is the one that describes the repository; the absolute path describes the
+machine, and the machine is not what the rule was about. The fixed version
+strips the repository prefix first, which also moves the only failing operation
+in the function to its top.
+
+Same shape as the `is_ssh_url` lesson earlier in this release, one level up: the
+`contains` predicate asked whether a character occurred anywhere when the
+format cared where, and this one asked whether a component occurred anywhere
+when the rule cared which root it was under. Both read correctly as English.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

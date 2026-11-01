@@ -42,9 +42,15 @@ pub fn execute_at(
 
             if full_path.is_dir() {
                 total_added += add_directory(&repo_root, &full_path, &store, &mut index)?;
-            } else {
-                add_file(&repo_root, &full_path, &store, &mut index)?;
+            } else if add_file(&repo_root, &full_path, &store, &mut index)? {
                 total_added += 1;
+            } else {
+                // Named one file, got it declined. Reporting `files_added: 0`
+                // would at least be true, but a caller who asked for this
+                // exact path has to notice a zero to learn anything; a walk of
+                // `.` skipping the same file is a different situation and
+                // still just counts what it staged.
+                return Err(refuse_metadata_path(file_pattern));
             }
         }
     }
@@ -56,12 +62,25 @@ pub fn execute_at(
     })
 }
 
+/// Stage one file, answering whether it was staged.
+///
+/// The `bool` is the point. This used to return `Result<(), _>` and skip
+/// metadata paths with a bare `Ok(())`, which both callers read as "staged"
+/// and counted -- so `add .ironvcs/config` answered `files_added: 1` having
+/// staged nothing. **A guard that declines must not return the same value as
+/// a guard that passed.**
 fn add_file(
     repo_root: &Path,
     file_path: &Path,
     store: &ObjectStore,
     index: &mut Index,
-) -> Result<(), crate::errors::LitError> {
+) -> Result<bool, crate::errors::LitError> {
+    // Get the repository-relative path first: it is what the metadata check
+    // below has to judge, and it is also the only path that can fail.
+    let rel_path = file_path
+        .strip_prefix(repo_root)
+        .map_err(|e| format!("Path error: {}", e))?;
+
     // Never stage a metadata directory's contents, under either spelling.
     //
     // This checked only `metadata_dir`, which is whichever directory this
@@ -74,11 +93,18 @@ fn add_file(
     // nested one, which `starts_with` against the repository root would miss:
     // a vendored or test fixture repository inside the working tree has its
     // own metadata directory, and that is not content either.
-    if file_path
+    //
+    // It is judged against the *relative* path. Judging the absolute one, as
+    // this did, meant a repository that merely lived somewhere under a
+    // directory named `.lit` or `.ironvcs` could stage nothing at all: every
+    // file matched, every add reported success, and `status` went on listing
+    // the files as untracked. The tool's own user-level directory is `~/.lit`,
+    // so a repository kept under it was bricked by its own location.
+    if rel_path
         .components()
         .any(|c| crate::core::layout::is_metadata_dir_name(&c.as_os_str().to_string_lossy()))
     {
-        return Ok(());
+        return Ok(false);
     }
 
     // Read file content
@@ -102,17 +128,20 @@ fn add_file(
     // Write to object store
     let hash = store.write(&object)?;
 
-    // Get relative path from repo root
-    let rel_path = file_path
-        .strip_prefix(repo_root)
-        .map_err(|e| format!("Path error: {}", e))?
-        .to_string_lossy()
-        .replace('\\', "/");
+    let rel_path = rel_path.to_string_lossy().replace('\\', "/");
 
     // Add to index
     index.add(rel_path, hash.to_string(), "100644".to_string());
 
-    Ok(())
+    Ok(true)
+}
+
+/// Refuse an explicitly named path inside a metadata directory.
+fn refuse_metadata_path(pattern: &str) -> crate::errors::LitError {
+    crate::errors::LitError::invalid_input(format!(
+        "'{}' is inside a repository metadata directory and is not content",
+        pattern
+    ))
 }
 
 fn add_directory(
@@ -128,8 +157,7 @@ fn add_directory(
     {
         let entry = entry.map_err(|e| format!("Failed to read directory: {}", e))?;
 
-        if entry.file_type().is_file() {
-            add_file(repo_root, entry.path(), store, index)?;
+        if entry.file_type().is_file() && add_file(repo_root, entry.path(), store, index)? {
             count += 1;
         }
     }

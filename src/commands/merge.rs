@@ -44,6 +44,11 @@ pub fn execute_at(
         None => MergeStrategy::Recursive,
     };
 
+    // Read before anything replaces the index, so the restores below know
+    // which files to remove. Both writing paths need it and the cheap read
+    // is done once, up here, rather than duplicated into each.
+    let prev_tracked = crate::core::worktree::tracked_paths(&repo_root, "this merge");
+
     // Resolve HEAD (ours)
     let head_hash_str = read_head(&repo_root)?;
     let head_hash = ObjectHash::from_hex(head_hash_str);
@@ -71,6 +76,22 @@ pub fn execute_at(
         // Fast-forward: move whatever HEAD is on to the target. Detached,
         // this used to fast-forward `main` instead.
         crate::core::refs::advance_current_ref(&repo_root, target_hash.as_str())?;
+
+        // Put the result on disk.
+        //
+        // This path moved the ref and returned `merged: true` without touching
+        // the working tree or the index, so a fast-forward merge changed no
+        // files. `status` then reported `clean`, because it compares the
+        // working tree against the index and both still held the pre-merge
+        // content -- the divergence was between HEAD and the index, which
+        // nothing compares. The merge looked like it had worked from every
+        // surface a caller can read.
+        //
+        // The loss came one step later: the next `commit` builds its tree from
+        // that index, so it wrote a tree without the merged branch's files and
+        // silently dropped them from history.
+        let ff_tree = get_commit_tree_hash(&store, &target_hash)?;
+        crate::core::worktree::restore_to_tree(&repo_root, &store, &ff_tree, &prev_tracked)?;
 
         return Ok(MergeResponse {
             merged: true,
@@ -172,7 +193,7 @@ pub fn execute_at(
         .unwrap_or_else(|_| "Unknown".to_string());
 
     let commit = Commit::new(
-        tree_hash,
+        tree_hash.clone(),
         vec![head_hash, target_hash],
         author,
         format!("Merge branch '{}'", branch),
@@ -183,6 +204,15 @@ pub fn execute_at(
 
     // Detached, this used to write the merge commit onto `main`.
     crate::core::refs::advance_current_ref(&repo_root, commit_hash.as_str())?;
+
+    // Put the merged content on disk. Same defect as the fast-forward path
+    // above: the merged tree was written to the object store and named by the
+    // commit, and then nothing put it anywhere a caller could see.
+    //
+    // This is also what makes `file_results` true. Every entry in it was
+    // computed by `merge_trees` and reported per path -- "merged", "ours",
+    // "theirs" -- describing writes that never happened.
+    crate::core::worktree::restore_to_tree(&repo_root, &store, &tree_hash, &prev_tracked)?;
 
     // Clean up any merge state
     let merge_dir = crate::core::layout::metadata_dir(&repo_root).join("merge");
@@ -199,6 +229,21 @@ pub fn execute_at(
         file_results,
         strategy: format!("{:?}", strategy).to_lowercase(),
     })
+}
+
+/// The tree hash a commit names, without loading the tree itself.
+///
+/// `get_commit_tree` below returns the parsed `Tree`, which is what the
+/// three-way merge needs. `restore_to_tree` takes a hash and reads the tree
+/// itself, so the fast-forward path needs the hash and nothing more.
+fn get_commit_tree_hash(
+    store: &ObjectStore,
+    commit_hash: &ObjectHash,
+) -> Result<ObjectHash, crate::errors::LitError> {
+    match store.read(commit_hash)? {
+        Object::Commit(c) => Ok(c.tree),
+        _ => Err("Not a commit".into()),
+    }
 }
 
 fn get_commit_tree(
