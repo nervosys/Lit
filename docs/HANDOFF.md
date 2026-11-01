@@ -1741,8 +1741,30 @@ It also showed the fix is not the one the report proposed. Every other
 "Points to non-commit object" -- so that field is a deliberately authored
 channel, and replacing the four error arms with `user_message()` would leave an
 integrity checker that reports a corrupt repository without saying what is
-corrupt. It is recorded as open with that reasoning rather than fixed with the
-mechanical answer.
+corrupt. Fixed instead the way that reasoning asked for: a reviewed sentence
+per condition, with the foreign text logged to stderr.
+
+Reading the function also turned up a fifth arm the audit had not reported,
+and I got that one wrong twice before the compiler settled it. `format!("Corrupt
+object: {}", e)`: I read `e` as a `LitError`, concluded `{}` would render its
+`Display`, and wrote it up as the opposite defect -- a safe sentence with no
+content. `ObjectStore::read` returns a `String`. It was a fifth leak, carrying
+flate2 and crypto text, and the only reason I did not ship that write-up is
+that `e.error_code()` does not compile on a `String`.
+
+**Two layers in this codebase return `String` where they look like they return
+`LitError`** -- `ObjectStore::read`, `Index::load`, `list_refs`, `delete_ref`,
+`verify_signature` -- and the sanitization story is completely different on
+each side. The same `format!("{}", e)` is a fixed phrase on one and raw io text
+on the other, and nothing at the call site tells you which. Check the signature
+before reasoning about what an interpolation renders to; the type is the whole
+answer and it is one grep away.
+
+The general lesson survives the correction intact, which is why it is worth
+keeping both halves here: **an authored field built by interpolating a value
+nobody has rendered and read is where this class hides.** That is true whether
+the interpolation leaks or says nothing, and it is why five of them sat in one
+function while a search for exposure found two.
 
 ## 3. Known-open, with honest severity
 

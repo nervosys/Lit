@@ -34,11 +34,7 @@ pub fn execute_at(
         }
         Err(e) => {
             all_valid = false;
-            checks.push(VerifyResult {
-                check: "object_store".to_string(),
-                status: "error".to_string(),
-                details: Some(e),
-            });
+            checks.push(unreadable("object_store", "the object directory", &e));
         }
     }
 
@@ -55,11 +51,7 @@ pub fn execute_at(
         }
         Err(e) => {
             all_valid = false;
-            checks.push(VerifyResult {
-                check: "refs".to_string(),
-                status: "error".to_string(),
-                details: Some(e),
-            });
+            checks.push(unreadable("refs", "the ref store", &e));
         }
     }
 
@@ -73,11 +65,11 @@ pub fn execute_at(
         }
         Err(e) => {
             all_valid = false;
-            checks.push(VerifyResult {
-                check: "dag_connectivity".to_string(),
-                status: "error".to_string(),
-                details: Some(e.internal_message().to_string()),
-            });
+            checks.push(unreadable(
+                "dag_connectivity",
+                "the ref store the walk starts from",
+                e.internal_message(),
+            ));
         }
     }
 
@@ -91,11 +83,7 @@ pub fn execute_at(
         }
         Err(e) => {
             all_valid = false;
-            checks.push(VerifyResult {
-                check: "index".to_string(),
-                status: "error".to_string(),
-                details: Some(e.internal_message().to_string()),
-            });
+            checks.push(unreadable("index", "the index file", e.internal_message()));
         }
     }
 
@@ -112,6 +100,43 @@ pub fn execute_at(
         refs_checked,
         message,
     })
+}
+
+/// A check that could not run, as distinct from a check that found a problem.
+///
+/// `VerifyResult.details` is an authored channel. Every other sentence in this
+/// file was written here and reviewed -- "All 1203 objects verified", "Points
+/// to non-commit object", "4 missing parent commit(s)". Four arms were the
+/// exception: they spliced in text from `std::fs` and from the ref and index
+/// layers, which nobody wrote for this field and which reaches a caller
+/// through `GET /api/v1/verify` and the `ironvcs_verify` MCP tool.
+///
+/// Reducing them to `user_message()` was the obvious fix and the wrong one. An
+/// integrity checker that reports a repository as broken without saying what
+/// is broken has failed at its only job, and this is the same trade as the MCP
+/// parse error -- a fixed phrase per code is safe and useless. So the reason
+/// is authored here, once per condition, and the foreign text goes to stderr:
+/// the server log under `serve` and `mcp-serve`, where `commit` and `reset`
+/// already send theirs.
+///
+/// The distinction the sentence has to carry is the one a caller cannot
+/// recover on its own. "This check found nothing wrong" and "this check did
+/// not run" are both an absence of findings, and only one of them means the
+/// repository is sound. `status` is `error` and `valid` is false for exactly
+/// that reason -- an earlier round found `unwrap_or_default` here turning an
+/// unreadable ref store into "All 0 refs valid".
+fn unreadable(check: &str, what: &str, internal: &str) -> VerifyResult {
+    eprintln!("verify: the {} check could not run: {}", check, internal);
+    VerifyResult {
+        check: check.to_string(),
+        status: "error".to_string(),
+        details: Some(format!(
+            "This check could not run: {} could not be read. The repository is \
+             not known to be valid and not known to be broken; the reason is in \
+             the server log.",
+            what
+        )),
+    }
 }
 
 fn verify_objects(
@@ -159,10 +184,30 @@ fn verify_objects(
                 Err(e) => {
                     corrupt += 1;
                     count += 1;
+                    // The fifth arm, and the one that looked least like
+                    // the others. `store.read` returns a `String`, not a
+                    // `LitError`, and its text is authored at the point of
+                    // failure with flate2, crypto and io messages
+                    // interpolated into it -- so "Corrupt object: {}" put
+                    // all of that on the wire too.
+                    //
+                    // The distinctions inside it (not found, failed to
+                    // decompress, could not take the encryption lock) are
+                    // real, but they do not change what a caller does: the
+                    // object enumerated from the directory cannot be read
+                    // back, so the store is damaged and the object has to be
+                    // refetched or restored. That is what the sentence says,
+                    // and the reason goes to the log like the rest.
+                    eprintln!("verify: object {} could not be read: {}", hash_str, e);
                     results.push(VerifyResult {
                         check: format!("object:{}", &hash_str[..16.min(hash_str.len())]),
                         status: "error".to_string(),
-                        details: Some(format!("Corrupt object: {}", e)),
+                        details: Some(
+                            "This object is present in the store but could not \
+                             be read back, so the store is damaged here. Refetch \
+                             or restore it; the reason is in the server log."
+                                .to_string(),
+                        ),
                     });
                 }
             }
@@ -348,5 +393,62 @@ fn verify_index(
                 missing
             )),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A check that could not run does not quote the reason it could not.
+    ///
+    /// The four arms this guards used to pass `std::fs` and index-layer text
+    /// straight into `details`, which `GET /api/v1/verify` and the
+    /// `ironvcs_verify` MCP tool return to a caller.
+    #[test]
+    fn a_check_that_could_not_run_does_not_quote_the_reason() {
+        let r = unreadable(
+            "index",
+            "the index file",
+            "Failed to read index: Access is denied. (os error 5)",
+        );
+
+        let details = r.details.unwrap();
+        assert!(
+            !details.contains("os error"),
+            "io text reached a caller: {}",
+            details
+        );
+        assert!(
+            !details.contains("Access is denied"),
+            "io text reached a caller: {}",
+            details
+        );
+        assert!(
+            details.contains("the index file"),
+            "nothing authored to say: {}",
+            details
+        );
+    }
+
+    /// A check that could not run is not reported as a check that passed.
+    ///
+    /// The distinction a caller cannot recover for itself: "found nothing
+    /// wrong" and "did not run" are both an absence of findings, and only one
+    /// means the repository is sound. An earlier round found an
+    /// `unwrap_or_default` here reporting "All 0 refs valid" for a ref store
+    /// it had failed to read, so this is a guard against the shape as much as
+    /// against the line.
+    #[test]
+    fn a_check_that_could_not_run_is_not_a_check_that_passed() {
+        let r = unreadable("refs", "the ref store", "whatever went wrong");
+
+        assert_eq!(r.status, "error");
+        let details = r.details.unwrap();
+        assert!(
+            details.contains("not known to be valid"),
+            "a caller cannot tell this from a pass: {}",
+            details
+        );
     }
 }

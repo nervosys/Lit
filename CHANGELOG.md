@@ -202,6 +202,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`verify` reported integrity in text nobody had written, and in one place
+  in text that said nothing.** `VerifyResult.details` is an authored channel:
+  every sentence in `commands/verify.rs` was written there and reviewed --
+  "All 1203 objects verified", "Points to non-commit object", "4 missing
+  parent commit(s)". Four arms were the exception. Two passed a raw `String`
+  up from `verify_objects` and `verify_refs`, two passed
+  `e.internal_message()` from `list_refs` and `Index::load`, and all four
+  reach a caller through `GET /api/v1/verify` and the `ironvcs_verify` MCP
+  tool. So a `std::fs` message and an index parse error went to the network
+  from the one command whose output an operator reads most carefully.
+
+  Sanitizing them to `user_message()` was the obvious fix and the wrong one:
+  an integrity checker that reports a repository as broken without saying what
+  is broken has failed at its only job. The reason is now authored once per
+  condition in `unreadable()`, which also logs the foreign text to stderr --
+  the server log under `serve` and `mcp-serve`, where `commit` and `reset`
+  already send theirs.
+
+  The sentence has to carry the distinction a caller cannot recover for
+  itself. "This check found nothing wrong" and "this check did not run" are
+  both an absence of findings, and only one of them means the repository is
+  sound; an earlier round in this release found an `unwrap_or_default` here
+  reporting "All 0 refs valid" for a ref store it had failed to read. So the
+  text says the repository is neither known to be valid nor known to be
+  broken, and two new tests pin both halves: that the io text does not appear
+  in `details`, and that a check which did not run cannot be read as one that
+  passed.
+
+  A fifth arm, inside `verify_objects`, was the one that looked least like
+  the others and took two tries to read correctly. A corrupt object reported
+  `format!("Corrupt object: {}", e)`. `ObjectStore::read` returns a `String`
+  rather than a `LitError`, and that string is authored at the point of
+  failure with flate2, crypto and io text interpolated into it -- "Failed to
+  decompress object: ...", "Failed to acquire encryption lock: ..." -- so all
+  of that went on the wire too.
+
+  The conditions inside it are genuinely different, but they do not change
+  what a caller does: an object enumerated from the directory cannot be read
+  back, so the store is damaged there and the object has to be refetched or
+  restored. That is what the detail now says, with the reason in the log.
+
 - **The desktop GUI showed a category phrase where the reason had already
   been computed.** All 21 `#[tauri::command]` functions rejected with
   `e.to_string()`, which is `LitError`'s `Display`: one fixed phrase per
@@ -1694,26 +1735,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not fixing it was wrong: `gui/src-tauri` builds in about forty seconds with
   its own target directory, and `cargo check --all-targets` on it passes. It
   is not that the crate could not be verified; it is that nothing had asked.
-
-- **`verify` splices foreign text into a field that is otherwise authored.**
-  All four arms of the check loop in `commands/verify.rs` put un-authored text
-  into `VerifyResult.details`: lines 40 and 61 pass a raw `String` from
-  `verify_objects` and `verify_refs`, and lines 79 and 97 pass
-  `e.internal_message()` from `list_refs` and `Index::load`. That field is
-  reached by `GET /api/v1/verify` and by the `ironvcs_verify` MCP tool, so the
-  text goes to a network caller.
-
-  Not fixed here because the obvious fix is wrong. Every other `details` in
-  that file is a curated sentence -- "All 1203 objects verified", "Points to
-  non-commit object", "4 missing parent commit(s)" -- so this is a
-  deliberately authored channel, and reducing the four error arms to a fixed
-  phrase would leave an integrity checker that reports a corrupt repository
-  without saying what is corrupt. That is the same trade as the MCP parse
-  error below, but with more at stake, and it wants per-condition authored
-  sentences rather than a sanitizer. Found by an audit this round and
-  confirmed in source; the audit reported two of the four, having split them
-  by whether the error was a `LitError` or a `String`, which is a distinction
-  the caller cannot see.
 
 - **The pre-authentication error bodies carry no code.** The rate-limit (429),
   unauthorized (401), forbidden (403), too-large (413) and locked (423)
