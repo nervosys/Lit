@@ -12,7 +12,49 @@ use std::process::{Child, Command, Stdio};
 
 /// Check whether a URL uses the SSH transport
 pub fn is_ssh_url(url: &str) -> bool {
-    url.starts_with("ssh://") || (url.contains('@') && url.contains(':') && !url.contains("://"))
+    url.starts_with("ssh://") || is_scp_form(url)
+}
+
+/// Is `url` the SCP form, `[user@]host:path`?
+///
+/// This was `url.contains('@') && url.contains(':') && !url.contains("://")`,
+/// written twice -- here and inline in [`parse_ssh_url`] -- and true of a great
+/// many filesystem paths. Every Windows absolute path carries a `:` at index 1,
+/// so any Windows path with an `@` anywhere in it was classified as SSH.
+///
+/// Driven: a real repository at `E:/ivtest-at@peer` was accepted by
+/// `remote add` and then failed `fetch` with `"message":"Operation failed"`,
+/// because the SSH transport was handed a local path. A POSIX path was caught
+/// the same way, since the `:` only had to appear *somewhere*:
+/// `/home/a@b/repo` qualified. So would anything under a scoped package
+/// directory such as `node_modules/@scope/pkg` on a Windows drive.
+///
+/// Narrowed on both ends, and deliberately keeping the `@` requirement that
+/// was already there rather than adopting git's bare `host:path` rule: this
+/// can now only classify *fewer* strings as SSH than before, so it cannot
+/// newly misclassify a remote that works today. The user part must be
+/// non-empty and hold no path separator, and the colon must come after the
+/// `@` -- which is what tells `git@host:repo` from `/home/a@b/repo`.
+fn is_scp_form(url: &str) -> bool {
+    // A string with an explicit scheme belongs to whichever transport claims
+    // that scheme, not to the SCP form.
+    if url.contains("://") || is_windows_drive_path(url) {
+        return false;
+    }
+    match url.split_once('@') {
+        Some((user, rest)) => {
+            !user.is_empty() && !user.contains('/') && !user.contains('\\') && rest.contains(':')
+        }
+        None => false,
+    }
+}
+
+/// Does `path` begin with a Windows drive prefix such as `E:/` or `C:\\`?
+///
+/// The reason [`is_scp_form`] cannot simply look for a colon.
+fn is_windows_drive_path(path: &str) -> bool {
+    let b = path.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'/' || b[2] == b'\\')
 }
 
 /// Parsed SSH URL components
@@ -61,7 +103,7 @@ pub fn parse_ssh_url(url: &str) -> Result<SshUrl, String> {
             port,
             path: format!("/{}", path),
         })
-    } else if url.contains('@') && url.contains(':') && !url.contains("://") {
+    } else if is_scp_form(url) {
         // user@host:path (SCP-style)
         let (user_host, path) = url
             .split_once(':')
@@ -480,6 +522,87 @@ fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
 fn shell_escape(s: &str) -> String {
     // Use single quotes, escaping any single quotes in the string
     format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+#[cfg(test)]
+mod ssh_url_detection_tests {
+    use super::*;
+
+    #[test]
+    fn the_scp_form_and_the_scheme_are_both_ssh() {
+        assert!(is_ssh_url("ssh://host/repo"));
+        assert!(is_ssh_url("ssh://user@host:22/repo"));
+        assert!(is_ssh_url("git@github.com:owner/repo.git"));
+        assert!(is_ssh_url("user@host:path"));
+    }
+
+    #[test]
+    fn a_path_containing_an_at_sign_is_not_ssh() {
+        // Driven before the fix: a real repository at `E:/ivtest-at@peer` was
+        // accepted by `remote add` and then failed `fetch` opaquely, because
+        // every Windows absolute path contains a `:`.
+        for path in [
+            r"E:/ivtest-at@peer",
+            r"C:\Users\someone\my@repo",
+            r"E:/proj/node_modules/@scope/pkg",
+            "/home/a@b/repo",
+            "./rel@ative/repo",
+        ] {
+            assert!(
+                !is_ssh_url(path),
+                "{} is a filesystem path, not an SSH remote",
+                path
+            );
+        }
+    }
+
+    #[test]
+    fn a_url_with_another_scheme_is_not_ssh() {
+        for url in [
+            "https://user@example.com/repo",
+            "http://user@example.com:8080/repo",
+            "ironvcs://user@192.168.1.50/repo",
+            "lit://user@192.168.1.50/repo",
+            "file:///tmp/repo",
+        ] {
+            assert!(!is_ssh_url(url), "{} belongs to another transport", url);
+        }
+    }
+
+    #[test]
+    fn windows_drive_prefixes_are_recognised() {
+        assert!(is_windows_drive_path("E:/repo"));
+        assert!(is_windows_drive_path(r"C:\repo"));
+        assert!(!is_windows_drive_path("EE:/repo"));
+        assert!(!is_windows_drive_path("E:repo"));
+        assert!(!is_windows_drive_path("/repo"));
+        assert!(!is_windows_drive_path("https://e.com/r"));
+    }
+
+    /// `is_ssh_url` and `parse_ssh_url` held separate copies of the SCP test.
+    /// They now share one, and this pins the agreement: anything the detector
+    /// calls SSH, the parser must accept, and anything it does not, the parser
+    /// must refuse.
+    #[test]
+    fn the_detector_and_the_parser_agree() {
+        for url in [
+            "ssh://host/repo",
+            "git@github.com:owner/repo.git",
+            "ssh://user@host.com:2222/path/to/repo",
+        ] {
+            assert!(is_ssh_url(url), "detector: {}", url);
+            assert!(parse_ssh_url(url).is_ok(), "parser: {}", url);
+        }
+        for url in [
+            r"E:/ivtest-at@peer",
+            "/home/a@b/repo",
+            "https://user@example.com/repo",
+            "/local/path",
+        ] {
+            assert!(!is_ssh_url(url), "detector: {}", url);
+            assert!(parse_ssh_url(url).is_err(), "parser: {}", url);
+        }
+    }
 }
 
 #[cfg(test)]

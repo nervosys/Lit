@@ -202,6 +202,85 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A misspelled AI provider sent the API key and the repository diff to the
+  wrong vendor.** `call_ai_api` chose three things from `config.provider` --
+  the endpoint, the request body shape and the authentication header -- and all
+  three had a `_ =>` arm resolving to OpenAI's. Nothing validated the value.
+
+  One transposed letter was enough. `provider: "anthropoc"` sent an Anthropic
+  API key as `Authorization: Bearer` to `api.openai.com`, in a body built from
+  the staged diff and the commit messages. The credential went to the wrong
+  vendor and the repository content went with it, and the only report was
+  whatever that endpoint answered.
+
+  `AI_PROVIDERS` is now the list, `load_ai_config` refuses anything not on it,
+  and the endpoint match has no `_` arm. Driven: `provider: "anthropoc"` is
+  refused as `CONFIG_ERROR` naming both real providers and saying nothing was
+  sent; `"anthropic"` and the no-config default both pass validation and fail
+  only on the fake key, which is the correct place to fail.
+
+  This is the same defect as the `ai.json` hardening earlier in this release,
+  one level further in: that fix made an *unreadable* config refuse rather than
+  fall back to the least private destination available. Here the file parses
+  and the value inside it was the thing nobody checked. The note on
+  `load_ai_config` already stated the principle; it was applied to the file and
+  not to its contents.
+
+- **`export-git` wrote a detached HEAD into every export, and sometimes no HEAD
+  at all.** `read_head` resolves HEAD to a hash in both cases -- it follows the
+  symbolic ref -- so it can never answer "which branch". The code tested
+  `head.contains('/') || head.len() > 50` to decide whether the answer was a
+  hash, and the answer is always a hash, so every export took the detached path.
+
+  Driven, with git as the oracle: a source repository on `main`, with
+  `refs/heads/main` exported correctly right beside it, produced an export in
+  which `git rev-parse --abbrev-ref HEAD` answers `HEAD` -- git's own spelling
+  of detached. The comment above the block read "Update HEAD to point to
+  current branch". It never did, for any repository, since the feature was
+  written.
+
+  Two more defects in the same seven lines. When the hash could not be mapped
+  the write was skipped entirely, leaving a destination with no HEAD file --
+  not a git repository -- and `"status":"ok"`. And `unwrap_or_else(|_| "main")`
+  was the *only* way the symbolic-ref branch could ever be reached, since
+  "main" is the one plausible value under fifty characters with no slash: an
+  unreadable HEAD was the sole path to the branch that wrote a ref name, and it
+  wrote a name it had invented.
+
+  Now `get_current_branch`, which answers the question and fails exactly when
+  HEAD is detached. On a branch that was exported, HEAD names it; detached,
+  HEAD is the mapped commit, which is what git itself writes; and if neither is
+  possible the export refuses rather than leaving a directory that is not a
+  repository. Driven both ways after: on a branch `git rev-parse --abbrev-ref
+  HEAD` answers `main`, and from a detached source it answers `HEAD`.
+
+  This is the twelfth site of the detached-HEAD class and the only one that
+  writes into another tool's repository format.
+
+- **A filesystem path containing `@` was treated as an SSH remote.**
+  `is_ssh_url` was `url.contains('@') && url.contains(':') && !url.contains("://")`.
+  Every Windows absolute path carries a `:` at index 1, so any Windows path
+  with an `@` anywhere in it qualified; a POSIX path did too, since the `:`
+  only had to appear somewhere.
+
+  Driven: a real repository at `E:/ivtest-at@peer` was accepted by
+  `remote add` and then failed `fetch` with `"message":"Operation failed"`,
+  because the SSH transport had been handed a local path. After the fix the
+  same remote fetches -- 3 objects transferred, 1 branch updated. A scoped
+  package directory such as `node_modules/@scope/pkg` on a Windows drive hit
+  the same path.
+
+  The predicate was also written twice -- here and inline in `parse_ssh_url` --
+  so narrowing one would have left the detector and the parser disagreeing
+  about what an SSH URL is, invisibly, since the two are never called with the
+  same input. They now share `is_scp_form`, and a test pins the agreement in
+  both directions.
+
+  Narrowed deliberately rather than rewritten: the `@` requirement that was
+  already there is kept instead of adopting git's bare `host:path` rule, so
+  this can only classify *fewer* strings as SSH than before and cannot newly
+  break a remote that works today.
+
 - **Any unrecognised URL scheme was treated as a local filesystem path.**
   `detect_transport` chose `TransportKind::Local` in its `else` arm, so a
   scheme the tool has no transport for was classified as a path:
@@ -2353,6 +2432,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     the value's type via `json_type`. The two copies have drifted, and the
     `batch` side will echo an arbitrarily large submitted value back into an
     error string.
+
+- **Forty-three loops apply side effects per iteration and can exit partway.**
+  Surveyed across `src/`: 34 in `src/commands`, 7 in `src/network`, 2 in
+  `src/core`. Recorded as a survey rather than a defect list, because most of
+  them are not defects and it is worth writing down which.
+
+  The large majority write to the object store (`store.write` inside an import,
+  a rotate, a pack unpack, a tree build, an object download). Those are
+  content-addressed and idempotent: a run that stops halfway leaves
+  unreferenced objects that `gc` collects, and re-running writes the same
+  hashes. The same goes for the per-chunk upload loops in all three transports,
+  where objects are sent before refs, so an interrupted push leaves a remote
+  holding objects nothing points at.
+
+  Already honest about themselves, and left alone: `rotate_key` writes
+  `.rotating` temp files and renames, with a comment saying plainly that past
+  the key write "there is no way back to a consistent repository by unwinding
+  -- what recovers it is finishing"; `migrate_encryption` refuses before
+  deleting any ref and says so; `clone` removes the target directory on any
+  error; `core::worktree::restore_to_tree` and `stash`'s apply both read every
+  blob before writing any and document that the write phase is still not
+  atomic.
+
+  What the survey leaves genuinely open is the ref-writing loops, where partial
+  application is not idempotent: `import_git` writes branch refs and then tag
+  refs one at a time, and `migrate_encryption` rewrites refs per prefix. A
+  failure part-way leaves some refs updated and some not, and neither reports
+  how far it got. Fixing that properly means a ref transaction, which does not
+  exist -- `transaction.rs` has a rollback replay that no command feeds, as its
+  own comments note.
+
+  Also open, and the one case where the ordering rather than the atomicity is
+  the problem: `checkout` calls `update_head` *before* `checkout_commit` on two
+  of its four paths and after it on the other two. On the first two, a
+  working-tree write that fails leaves HEAD naming the target while the files
+  are partly the old branch, so `status` reports the difference as the caller's
+  own uncommitted changes. HEAD-last is the safer order and two paths already
+  use it; `checkout_commit` reads no HEAD, so this is a reordering rather than a
+  redesign.
 
 - **`stash` does not remove files absent from the stashed tree.** `checkout`
   and `reset --hard` were both fixed in this release; `stash` was not.

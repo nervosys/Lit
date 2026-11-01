@@ -234,6 +234,41 @@ pub fn execute_pr_description(
     })
 }
 
+/// The providers this tool has a client for.
+///
+/// `call_ai_api` chose three things from `config.provider` -- the endpoint, the
+/// request body shape, and the authentication header -- and each of the three
+/// had a `_ =>` arm resolving to OpenAI's. So a provider string that was
+/// neither known value took OpenAI's endpoint, OpenAI's body shape and
+/// `Authorization: Bearer`, whatever had been configured.
+///
+/// One transposed letter was enough. `provider: "anthropoc"` sent an Anthropic
+/// API key as an OpenAI bearer token to `api.openai.com`, in a request body
+/// built from the staged diff and the commit messages. The credential went to
+/// the wrong vendor and the repository content went with it, and the only
+/// report was whatever that endpoint answered.
+///
+/// Refused rather than defaulted, for exactly the reason in the note on
+/// [`load_ai_config`] below: the fallback was to the *least private*
+/// destination available, chosen by code that had just failed to understand
+/// its own configuration. That note was written one round earlier about an
+/// unreadable `ai.json`; this is the same defect one level further in, where
+/// the file parses and the value inside it is the thing nobody checked.
+pub const AI_PROVIDERS: [&str; 2] = ["openai", "anthropic"];
+
+/// Refuse a provider with no client, naming the ones that have one.
+fn refuse_unknown_provider(provider: &str) -> LitError {
+    LitError::Config(format!(
+        "The AI provider is set to '{}', which this tool has no client for. The providers it \
+         has are '{}' and '{}'. Refusing rather than defaulting, because the default was \
+         OpenAI's endpoint, body shape and bearer-token header regardless of what was \
+         configured -- so a misspelled provider sent the API key and the repository content \
+         in the prompt to a third party. For an OpenAI-compatible service, set provider to \
+         'openai' and endpoint to its URL. Nothing was sent.",
+        provider, AI_PROVIDERS[0], AI_PROVIDERS[1]
+    ))
+}
+
 /// The configured AI provider, or a refusal.
 ///
 /// This could not fail, and the default it fell back to is the problem. An
@@ -264,25 +299,38 @@ fn load_ai_config(repo_root: &std::path::Path) -> Result<AiConfig, LitError> {
             e
         ))
     })?;
-    serde_json::from_str(&data).map_err(|e| {
+    let config: AiConfig = serde_json::from_str(&data).map_err(|e| {
         LitError::Config(format!(
             "ai.json is not valid JSON, so the configured provider and endpoint are \
              unknown. Refusing rather than sending repository content to a default \
              destination. Repair or remove it: {}",
             e
         ))
-    })
+    })?;
+    // A file that parses can still name a provider with no client. See
+    // `AI_PROVIDERS`.
+    if !AI_PROVIDERS.contains(&config.provider.as_str()) {
+        return Err(refuse_unknown_provider(&config.provider));
+    }
+    Ok(config)
 }
 
 fn call_ai_api(config: &AiConfig, api_key: &str, prompt: &str) -> Result<String, LitError> {
-    let endpoint = config
-        .endpoint
-        .as_deref()
-        .unwrap_or(match config.provider.as_str() {
+    // No `_ =>` arm. It used to resolve to OpenAI's endpoint, which is what
+    // made a typo in `provider` a credential disclosure; `load_ai_config` now
+    // refuses an unknown provider before this is reached, so this arm is the
+    // second of two checks rather than the only one. Stated plainly because a
+    // guard's reachability is part of its claim: the load-time check is the
+    // one that fires, and this one exists so that a future caller building an
+    // `AiConfig` by hand cannot reintroduce the default.
+    let endpoint = match config.endpoint.as_deref() {
+        Some(explicit) => explicit,
+        None => match config.provider.as_str() {
             "openai" => "https://api.openai.com/v1/chat/completions",
             "anthropic" => "https://api.anthropic.com/v1/messages",
-            _ => "https://api.openai.com/v1/chat/completions",
-        });
+            other => return Err(refuse_unknown_provider(other)),
+        },
+    };
 
     // Air-gap mode has to cover this, and did not.
     //
@@ -296,6 +344,7 @@ fn call_ai_api(config: &AiConfig, api_key: &str, prompt: &str) -> Result<String,
     let validator = crate::network::AirgapValidator::new()?;
     validator.validate_transport(endpoint)?;
 
+    // `_` here means "openai": every other value returned above.
     let body = match config.provider.as_str() {
         "anthropic" => serde_json::json!({
             "model": config.model,
@@ -313,6 +362,7 @@ fn call_ai_api(config: &AiConfig, api_key: &str, prompt: &str) -> Result<String,
         }),
     };
 
+    // `_` here means "openai", as above.
     let auth_header = match config.provider.as_str() {
         "anthropic" => ("x-api-key", api_key.to_string()),
         _ => ("Authorization", format!("Bearer {}", api_key)),
@@ -408,6 +458,42 @@ fn summarize_stats(diff: &crate::response::DiffResponse) -> String {
         .map(|s| format!("- `{}` (+{}, -{})", s.path, s.additions, s.deletions))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+#[cfg(test)]
+mod provider_validation_tests {
+    use super::*;
+
+    #[test]
+    fn the_known_providers_are_the_two_with_clients() {
+        // Both spellings are matched explicitly in `call_ai_api`; this pins
+        // the list the refusal is built from to the list the code handles.
+        assert!(AI_PROVIDERS.contains(&"openai"));
+        assert!(AI_PROVIDERS.contains(&"anthropic"));
+        assert_eq!(AI_PROVIDERS.len(), 2);
+    }
+
+    #[test]
+    fn an_unknown_provider_is_refused_and_the_refusal_says_what_it_prevents() {
+        // "anthropoc" is the case that motivated this: one transposed letter
+        // sent an Anthropic key to OpenAI's endpoint as a bearer token.
+        let err = refuse_unknown_provider("anthropoc");
+        let msg = err.internal_message();
+        assert!(msg.contains("anthropoc"), "names the value: {}", msg);
+        assert!(msg.contains("openai"), "names a real provider: {}", msg);
+        assert!(
+            msg.contains("Nothing was sent"),
+            "says nothing left the machine: {}",
+            msg
+        );
+    }
+
+    #[test]
+    fn the_default_config_names_a_provider_that_has_a_client() {
+        // If the default ever drifted off the list, every repository without
+        // an ai.json would refuse.
+        assert!(AI_PROVIDERS.contains(&AiConfig::default().provider.as_str()));
+    }
 }
 
 #[cfg(test)]

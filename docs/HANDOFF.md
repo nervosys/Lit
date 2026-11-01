@@ -1651,6 +1651,116 @@ recorded rather than done. **A delegated sweep that returns a number too large
 to act on has still earned its cost if the number changes what you think the
 problem is.**
 
+### A predicate built from `contains` is a guess about a format
+
+`is_ssh_url` tested `contains('@')`, `contains(':')` and `!contains("://")`.
+Read as English it is reasonable: an SCP-form remote has a user, a host and a
+colon, and no scheme. Read as a predicate over real strings it is a sieve with
+the wrong holes, because `E:/repos/my@project` satisfies every clause.
+
+The lesson is not "test more carefully". It is that **`contains` asks whether a
+character occurs anywhere, and a format cares where it occurs.** Every clause
+in that expression was positional in intent and non-positional in code. The
+replacement says the positions out loud -- the `@` before the colon, nothing
+path-like in the user part, no drive prefix -- and is longer for it, which is
+the honest cost of describing a format instead of sampling it.
+
+Two practical notes from fixing it. First, the same predicate existed twice,
+here and inline in `parse_ssh_url`, and the two are never called with the same
+input, so narrowing one and not the other would have left the detector and the
+parser disagreeing with nothing to reveal it. A test now pins both directions:
+anything the detector calls SSH, the parser accepts, and anything it refuses,
+the parser refuses. Second, the fix is a deliberate *narrowing* of the existing
+clause rather than a rewrite to git's rule, so it can only ever classify fewer
+strings as SSH. For a predicate guarding a transport choice, a change that can
+only reject more is reviewable in a way that a change which might accept more
+is not.
+
+### The survey I was right not to act on
+
+The partial-application sweep came back with forty-three loops that apply a
+side effect per iteration and can exit partway. Treating that as a work queue
+would have been a mistake, and the reason is worth keeping because the next
+sweep will look similar.
+
+Most of those loops write to the object store, and the object store is
+content-addressed. A run that stops halfway leaves unreferenced objects that
+`gc` collects; re-running writes the identical hashes. That is not a partial
+application in any sense a caller can observe -- it is a resumable one. The
+same holds for the per-chunk upload loops in all three transports, which send
+objects before refs, so an interruption leaves a remote with objects nothing
+points at: untidy, harmless, and the correct order.
+
+So the shape "side effect in a loop with an early exit" is not the thing that
+matters. **What matters is whether re-running is equivalent to never having
+run.** Content-addressed writes pass that test; ref writes do not, which is why
+the only genuinely open items in the survey are `import_git` writing refs one
+at a time and `migrate_encryption` rewriting them per prefix. Forty-three down
+to two, and the two need a ref transaction that does not exist.
+
+Three of the forty-three were already honest in their own comments --
+`rotate_key` saying that past a certain line "there is no way back to a
+consistent repository by unwinding, what recovers it is finishing", and
+`worktree`/`stash` both documenting that reading every blob first does not make
+the write phase atomic. Finding those reassuring rather than alarming was the
+useful part of reading all forty-three: a known non-atomic operation that says
+so is in a different category from one that does not.
+
+### An ordering that is right on two paths and wrong on two
+
+`checkout` has four paths to a switched tree. Two call `update_head` before
+`checkout_commit`; two call `checkout_commit` and set HEAD after. Nothing marks
+the difference and nothing enforces either.
+
+The order matters for exactly one case: a working-tree write that fails
+partway. HEAD-first leaves HEAD naming the target with files still partly the
+old branch, so `status` reports the difference as the caller's own uncommitted
+modifications -- it looks like local work, and a caller acting on that reading
+could commit a half-switched tree. HEAD-last leaves HEAD where it was and
+`status` describes the damage against the commit it is actually still on.
+
+Two things make this worth recording beyond the fix. It is in code I changed
+earlier this same session, and I did not notice: the four paths are far enough
+apart in one function that the inconsistency reads as detail rather than
+disagreement. And it is a two-line change *only because* of the earlier
+structural fix -- `checkout_commit` was made to take `previously_tracked` as an
+argument rather than read HEAD itself, so moving the HEAD write is now safe by
+construction. **A fix that removes a hidden dependence on call order pays for
+itself the next time the order turns out to be wrong**, which here was an hour
+later.
+
+### Three test modules, three wrong guesses
+
+`transport.rs`, `ssh.rs` and `ai.rs` have test modules named
+`absence_wording_tests`, `absence_wording_tests` and `local_fallback_tests`. I
+wrote `mod tests {` as the patch anchor for all three and all three failed.
+
+Trivial on its own, and worth a line because of what the habit costs: each
+failure was a patch script that applied some hunks and then stopped, leaving
+the file half-edited until I re-ran the remainder. The count-asserting patch
+helper makes that safe -- nothing is written unless the anchor matched -- but
+safe is not free when the anchor is in the middle of a sequence. There are
+thirty-odd test modules in `src/` and roughly half carry a descriptive name
+rather than `tests`. **Read the module name before writing the anchor**, or
+anchor on something that does not vary.
+
+### The test was wrong, not the fix
+
+Driving the AI-provider refusal, the first run returned `GENERAL_ERROR` with
+the generic suggestions, which looks exactly like a `suggestions()` arm that
+does not match -- the defect this release has shipped repeatedly. I had already
+started reasoning about match-arm ordering when the simpler explanation
+surfaced: my test repository had no staged changes, so `ai commit-message` was
+failing before it ever read the provider. With a staged change the refusal
+arrives as `CONFIG_ERROR` with all four suggestions.
+
+**When a verification fails, the fixture is a likelier suspect than the fix** --
+the fixture is newer, was written in one pass, and nothing has tested it. The
+tell here was available and I missed it for a minute: a provider defect should
+not produce the *same* error for a valid provider, and the valid-provider run
+in the same batch had also failed. Two runs failing identically for different
+configurations is a fixture problem, not a behaviour problem.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

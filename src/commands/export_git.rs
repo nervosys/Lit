@@ -126,20 +126,75 @@ pub fn execute(destination: String) -> Result<ExportGitResponse, crate::errors::
             .map_err(|e| format!("Failed to write packed-refs: {}", e))?;
     }
 
-    // Update HEAD to point to current branch
-    let head = read_head(&repo_root).unwrap_or_else(|_| "main".to_string());
-    if head.contains('/') || head.len() > 50 {
-        // Detached HEAD — try to map hash
-        if let Some(git_hash) = hash_map.get(&head) {
-            fs::write(dest_path.join("HEAD"), format!("{}\n", git_hash))
-                .map_err(|e| format!("Failed to write HEAD: {}", e))?;
+    // HEAD, which has to say what the source repository's HEAD said.
+    //
+    // This block was three defects wrapped around a comment that described
+    // none of them.
+    //
+    // `read_head` resolves HEAD to a hash in both cases -- it follows the
+    // symbolic ref -- so it can never answer "which branch". The test here was
+    // `head.contains('/') || head.len() > 50`, meant to ask "is this a hash",
+    // and the answer is *always* a hash, so every export took the detached
+    // path and wrote a bare commit. Driven: a source repository on `main`,
+    // with `refs/heads/main` exported correctly right beside it, produced an
+    // export in which `git rev-parse --abbrev-ref HEAD` answers `HEAD` --
+    // git's own spelling of detached. The comment used to read "Update HEAD to
+    // point to current branch". It never did, for any repository.
+    //
+    // Second, when the hash could not be mapped the write was simply skipped,
+    // so the destination was a directory with no HEAD file at all. That is not
+    // a git repository, and the response still said `"status":"ok"`.
+    //
+    // Third, `unwrap_or_else(|_| "main")` was the only way the `else` branch
+    // could ever be reached, since "main" is the one plausible value under 50
+    // characters with no slash -- so an unreadable HEAD was the sole path to
+    // the one branch that wrote a symbolic ref, and it wrote a branch name it
+    // had invented.
+    //
+    // `get_current_branch` is the function that answers the question, and it
+    // fails exactly when HEAD is detached, which is precisely the distinction
+    // wanted. Same function, same reasoning as the detached-HEAD class fixed
+    // earlier in this release; this is its twelfth site and the only one that
+    // writes into another tool's repository format.
+    match crate::core::get_current_branch(&repo_root) {
+        Ok(branch) if branches.iter().any(|b| b.name == branch) => {
+            fs::write(
+                dest_path.join("HEAD"),
+                format!("ref: refs/heads/{}\n", branch),
+            )
+            .map_err(|e| format!("Failed to write HEAD: {}", e))?;
         }
-    } else {
-        fs::write(
-            dest_path.join("HEAD"),
-            format!("ref: refs/heads/{}\n", head),
-        )
-        .map_err(|e| format!("Failed to write HEAD: {}", e))?;
+        Ok(branch) => {
+            return Err(format!(
+                "the current branch '{}' is not among the {} branch(es) that were exported, \
+                 so there is no ref for the exported HEAD to name. Refusing rather than \
+                 leaving a destination with no HEAD, which is not a git repository.",
+                branch,
+                branches.len()
+            )
+            .into());
+        }
+        Err(_) => {
+            // Detached in the source, so detached in the export: a bare hash
+            // is both correct and what git itself writes.
+            let head = read_head(&repo_root)?;
+            match hash_map.get(&head) {
+                Some(git_hash) => {
+                    fs::write(dest_path.join("HEAD"), format!("{}\n", git_hash))
+                        .map_err(|e| format!("Failed to write HEAD: {}", e))?;
+                }
+                None => {
+                    return Err(format!(
+                        "HEAD is detached on {}, which is not among the exported objects, so \
+                         there is nothing for the exported HEAD to point at. Refusing rather \
+                         than leaving a destination with no HEAD, which is not a git \
+                         repository.",
+                        head
+                    )
+                    .into());
+                }
+            }
+        }
     }
 
     // Copy the ignore file across as .gitignore, under whichever name it has.

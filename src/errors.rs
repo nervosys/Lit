@@ -1245,6 +1245,28 @@ impl LitError {
                      top and `undo` that instead",
                 ]
             }
+            // A git export that cannot name a HEAD.
+            LitError::General(msg) | LitError::Repository(msg)
+                if msg.contains("which is not a git repository") =>
+            {
+                vec![
+                    "A git repository needs a HEAD naming either a branch ref or a commit, and the export could not produce one",
+                    "This used to be skipped silently, leaving a destination with no HEAD at all and a response saying the export succeeded",
+                    "Export from a branch that is itself being exported, or check that the commit HEAD is on reached the destination",
+                ]
+            }
+            // An AI provider with no client. `Config` is sanitized to
+            // "Configuration error" without an arm here.
+            LitError::Config(msg) | LitError::General(msg)
+                if msg.contains("which this tool has no client for") =>
+            {
+                vec![
+                    "The configured AI provider is not one this tool can talk to; the message names the ones it can",
+                    "It is refused rather than defaulted: the default was OpenAI's endpoint and bearer-token header whatever the provider said, so a typo sent the API key and the prompt to a third party",
+                    "For an OpenAI-compatible service, set `provider` to openai and `endpoint` to its URL",
+                    "Nothing was sent by the refusal",
+                ]
+            }
             // A remote URL whose scheme has no transport.
             LitError::General(msg) | LitError::Network(msg)
                 if msg.contains("which this tool has no transport for") =>
