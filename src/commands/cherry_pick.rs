@@ -119,22 +119,17 @@ pub fn execute(target: String) -> Result<CherryPickResponse, crate::errors::LitE
     })
 }
 
+/// The blobs of a tree, keyed by full path.
+///
+/// This was a non-recursive walk keyed on `entry.name`, so every file in a
+/// subdirectory was missing from the map and therefore from the tree this
+/// command wrote. It now delegates to the single recursion in
+/// `core::diff::collect_tree_blobs`; see the note there.
 fn load_tree_files(
     store: &ObjectStore,
     tree_hash: &ObjectHash,
 ) -> Result<std::collections::HashMap<String, (String, String)>, String> {
-    let tree = match store.read(tree_hash)? {
-        Object::Tree(t) => t,
-        _ => return Err("Not a tree".into()),
-    };
-    let mut files = std::collections::HashMap::new();
-    for entry in &tree.entries {
-        files.insert(
-            entry.name.clone(),
-            (entry.hash.to_string(), entry.mode.clone()),
-        );
-    }
-    Ok(files)
+    crate::core::diff::tree_files_by_path(store, tree_hash)
 }
 
 fn resolve_rev(

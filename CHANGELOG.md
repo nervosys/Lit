@@ -202,6 +202,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`rebase`, `cherry-pick` and `revert` dropped every subdirectory from the
+  commits they wrote.** `rebase main` reported "Successfully rebased 2
+  commit(s)" and the rebased commits no longer contained `sub/deep.txt`. Driven
+  against the binary: afterwards `diff --staged` reported that path as *added*,
+  which is to say HEAD's tree had lost it. The file stayed on disk and
+  untouched, so nothing looked wrong until the branch was checked out
+  elsewhere -- history loss with no symptom at the time it happened.
+
+  One function written three times. `cherry_pick.rs`, `revert.rs` and
+  `rebase.rs` each held a byte-identical private `load_tree_files` that walked
+  `tree.entries` once and keyed a map on `entry.name`. A tree entry's name is a
+  single path component, and a `"tree"` entry names a subtree object that must
+  be read to reach the blobs beneath it, so the map held `sub` with a subtree's
+  hash where a blob's belonged, and never held `sub/deep.txt`. All three then
+  build their output tree by iterating that map, so a file the map never
+  mentioned was absent from the tree, from the object written, and from the
+  commit -- while the response counted it in `files_changed`.
+
+  `core::diff::collect_tree_files` has recursed correctly the whole time, is
+  public, and is already used by `diff`, `status`, `resolve` and `merge`. These
+  three did not call it. So the fix is one walk rather than three corrections:
+  `collect_tree_blobs` is now the only recursion over a tree in the crate,
+  `collect_tree_files` is a projection of it, and `tree_files_by_path` is the
+  keyed-by-path view these commands wanted.
+
+  Checked before choosing the fix, because it decided whether the tree format
+  had to change: `a/b/deep.txt` survives commit and checkout today, because
+  entry names in this format already carry slashes -- `commit.rs` writes a
+  subtree entry literally named `a/b`. A recursive read was therefore enough,
+  and nothing about how trees are written needed touching.
+
+  Four more sites of the same shape were found in the same survey, in `reset`
+  and `stash`; they are listed below and fixed separately. Checked and **not**
+  defects: `transport::walk_commit_graph` and `export_git::dependencies_of`
+  push every entry hash onto a worklist, so they do reach subtrees;
+  `export_git::serialize_git_tree` is correct because a git tree is also one
+  level deep; `clone::checkout_tree_recursive` recurses. `blame` compares a
+  bare `entry.name`, but blaming a nested file works when driven, so it
+  resolves the path by another route.
+
 - **A default chose where repository content was sent.**
   `ai.rs::load_ai_config` could not fail: an `ai.json` present but unreadable,
   or present and not valid JSON, became `AiConfig::default()` --
@@ -1914,6 +1954,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not fixing it was wrong: `gui/src-tauri` builds in about forty seconds with
   its own target directory, and `cargo check --all-targets` on it passes. It
   is not that the crate could not be verified; it is that nothing had asked.
+
+- **`reset` corrupts the index in any repository with a subdirectory, and the
+  default mode does it.** Verified by driving the binary: `ironvcs reset HEAD~1`
+  with no flags reports `"status":"ok"` and `"HEAD is now at ..."`, and
+  afterwards `ironvcs status` fails outright with `GENERAL_ERROR` and does not
+  recover. `reset_index_to_tree` rebuilds the index from the root tree's
+  entries keyed by `entry.name`, so a subdirectory is recorded as though it
+  were a file -- `sub` carrying the subtree's hash -- and no blob beneath it
+  gets an entry at all. `status` then calls `fs::read` on a directory.
+
+  This is verbatim the bug `checkout_commit`'s own comment describes as having
+  been fixed in `checkout`: the comment is still there, naming the symptom and
+  the cause, next to a sibling command that was never changed. `--hard` adds a
+  second instance in `reset_working_tree`, which restores only top-level files,
+  so `reset --hard` leaves every nested file at its modified content while
+  reporting that HEAD is now at the target. Not fixed in this commit only
+  because the fix is the next one; it is recorded here because the recovery
+  command leaving `status` permanently broken is the most severe item in this
+  list.
+
+- **`reset --hard` does not remove files the target commit does not have**, and
+  neither does `checkout`, and neither does `stash`. There is no
+  `fs::remove_file` in any working-tree restore path in `src/`. `reset --hard`
+  to a commit that predates a file leaves that file on disk and in the index.
+
+- **`stash push` does not clear nested changes from the working tree.**
+  `restore_to_commit` is the fourth non-recursive walk, so `stash push` leaves
+  a modified file inside a subdirectory exactly as it was, while reporting
+  "Saved working directory and index state". `apply_stash_entry` is the fifth
+  and cannot restore one either.
+
+  This is why `a_nested_file_is_stashed_and_restored` passes: the nested file
+  looks correctly restored after a pop because the push never reverted it. Two
+  defects cancelling inside one test, which is a worse failure of a test than
+  not having one -- the suite reported the nested case as covered and working.
 
 - **`stash apply` and `stash pop` overwrite uncommitted work with no check
   and no `--force`.** Both reach `fs::write` over the working tree without

@@ -24,6 +24,7 @@ mod lit_transport;
 mod log;
 mod mcp_serve;
 mod merge;
+mod nested_paths;
 mod pull;
 mod push;
 mod rebase;

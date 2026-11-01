@@ -1208,6 +1208,107 @@ tool schema.
 Ask for ordering, call sites, signatures, line numbers; derive the verdict here,
 where the contract is known.
 
+### Six copies of a walk, and the correct one was public the whole time
+
+The worst defect in this release: `rebase main` reported "Successfully rebased
+2 commit(s)" and the rebased commits had lost every file in a subdirectory.
+`cherry-pick` and `revert` did the same to the commits they write. Nothing was
+visible at the time -- the files stay on disk, untouched -- so the loss only
+surfaces when the branch is checked out somewhere else.
+
+The cause was one function written three times. `cherry_pick.rs`, `revert.rs`
+and `rebase.rs` each held a byte-identical private `load_tree_files` keyed on
+`entry.name`, which is a single path component, so the map held `sub` with a
+subtree's hash where a blob's belonged and never held `sub/deep.txt`. All three
+build their output tree by iterating that map. A survey found four more sites of
+the same shape in `reset` and `stash`, for six in total.
+
+**`core::diff::collect_tree_files` recursed correctly the whole time. It is
+public. It was already being used by `diff`, `status`, `resolve` and `merge`.**
+That is the part worth keeping. This is the "one contract derived twice" shape
+again, but it is not the usual version of it -- there was no ambiguity about
+what correct meant, no second interpretation to reconcile, and no missing
+helper. A correct, public, widely-used implementation sat in the tree while six
+callers wrote their own broken one next to it. Having the right abstraction
+available does not make anyone call it, and the existence of a correct copy is
+not evidence that the other copies are correct. The copies are found by grepping
+for the *shape* -- iteration over `.entries`, `object_type == "blob"`,
+`entry.name` as a key -- never by reading the good one.
+
+So the fix was a shared walk rather than three corrections: `collect_tree_blobs`
+is now the only recursion over a tree in the crate, with `collect_tree_files`
+and `tree_files_by_path` as views of it. Each `load_tree_files` survives as a
+one-line delegation, deliberately, so that the comment recording what it used to
+do stays where the next reader of that command will be.
+
+### The brief that asked for ordering, and the three verdicts it saved
+
+The survey was delegated with an explicit instruction to report facts only --
+file, line, enclosing signature, whether a `"tree"` branch exists, whether
+anything recurses, how the path is built, what the body does, and every caller
+-- and *not* to say whether any of it was a bug. It came back with fourteen
+sites in that form. I supplied the verdicts, and three of the fourteen would
+have been wrong had the agent supplied them:
+
+- `transport::walk_commit_graph` and `export_git::dependencies_of` push every
+  entry hash onto a worklist, so they reach subtrees without recursing. The
+  "no tree branch, no recursion" facts are true and mean nothing here.
+- `export_git::serialize_git_tree` has no tree branch and is correct, because a
+  git tree object is also one level deep. The shape is the whole point.
+- `blame::get_file_at_commit` compares a bare `entry.name` against a full path,
+  which looks fatal. **Blaming `sub/deep.txt` works when driven.** It resolves
+  the path some other way. I would have "fixed" a working command.
+
+That last one is the argument for driving rather than reading, in its cleanest
+form: the code says the feature cannot work, and the feature works. See also
+§"Driving a fix is a better bug-finder than auditing for one" -- this is the
+same claim from the other direction, that driving also stops you fixing what is
+not broken.
+
+### Two defects cancelling inside one test
+
+`a_nested_file_is_stashed_and_restored` passes. It has passed throughout. Both
+halves of what it exercises are broken: `stash push` does not revert a nested
+file (its walk is non-recursive), and `stash pop` cannot restore one (same).
+The test writes a nested file, pushes, pops, and finds the right content --
+because the push never changed it. The second bug is invisible precisely
+because the first one happened.
+
+This is worse than having no test. The suite reported the nested case as
+covered and working, which is an active claim, and it is the reason the `stash`
+walks were not found when the `stash push` tree-building bug was fixed earlier
+in this release. §"A test can hold the defect in place" was about a test that
+asserts the wrong behaviour; this is a test that asserts the *right* behaviour
+and passes for the wrong reason, which is harder to see, because there is
+nothing wrong with the assertion.
+
+**A test that exercises a round trip proves the round trip, not either half.**
+When the two halves share an implementation -- and here they share a defect --
+it can prove neither. Where that matters, assert against the stored artifact
+in the middle: these new tests check the committed tree rather than the working
+tree, because the working tree is exactly where the defect was invisible.
+
+### `reset` had the fix next door, with a comment describing the bug
+
+`checkout_commit` carries a long comment explaining that the index used to be
+rebuilt from the root tree's entries keyed by name, that a subdirectory was
+therefore recorded as though it were a file, that the blobs beneath it got no
+entry, and that `status` then called `fs::read` on a directory and failed
+outright. All of that is still true of `reset`, in `reset_index_to_tree`,
+unchanged, one file away from the comment describing it.
+
+Driven: `ironvcs reset HEAD~1` -- **the default mode, no flags** -- reports
+`"status":"ok"` and leaves `ironvcs status` failing with `GENERAL_ERROR`
+permanently. The recovery command bricks the most basic query, and says it
+succeeded.
+
+Which sharpens the earlier lesson, §"when a class of bug is fixed, grep for the
+pattern rather than fixing the instance". That is already in this document, and
+whoever wrote that comment did the hard part -- they diagnosed the mechanism
+precisely and wrote it down. They then fixed the instance. **Writing the
+diagnosis down is not the same as searching for it**, and a comment this good is
+a grep pattern someone chose not to run.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

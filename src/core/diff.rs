@@ -390,6 +390,37 @@ pub fn collect_tree_files(
     store: &crate::storage::ObjectStore,
     prefix: &str,
 ) -> Result<Vec<(String, crate::core::ObjectHash)>, String> {
+    Ok(collect_tree_blobs(tree, store, prefix)?
+        .into_iter()
+        .map(|(path, hash, _mode)| (path, hash))
+        .collect())
+}
+
+/// Every blob reachable from `tree`, as `(full path, hash, mode)`.
+///
+/// This is the one recursion over a tree in the crate, and it is recursive
+/// because a `"tree"` entry names a subtree object that has to be read to
+/// reach the blobs under it. `entry.name` is a single path component, so a walk
+/// that uses it as a key sees `sub` and never `sub/deep.txt`.
+///
+/// Six commands wrote their own non-recursive version of this instead of
+/// calling the one that was already here and already public. Each of them was
+/// wrong in the same way and wrong in private: `cherry-pick`, `revert` and
+/// `rebase` held three byte-identical copies of a `load_tree_files` that keyed
+/// a map on `entry.name`, so every file in a subdirectory was absent from the
+/// map, absent from the tree they then wrote, and absent from the commit --
+/// while the response reported the commit as a success. `reset` had two more,
+/// one for the index and one for the working tree. `stash` had two.
+///
+/// The lesson is in `docs/HANDOFF.md`: a correct, public helper does not stop
+/// the next caller writing its own, and the copies are found by looking for the
+/// shape, not by reading the correct one. Everything that needs the blobs under
+/// a tree calls this.
+pub fn collect_tree_blobs(
+    tree: &crate::core::Tree,
+    store: &crate::storage::ObjectStore,
+    prefix: &str,
+) -> Result<Vec<(String, crate::core::ObjectHash, String)>, String> {
     let mut files = Vec::new();
 
     for entry in &tree.entries {
@@ -401,20 +432,40 @@ pub fn collect_tree_files(
 
         match entry.object_type.as_str() {
             "blob" => {
-                files.push((path, entry.hash.clone()));
+                files.push((path, entry.hash.clone(), entry.mode.clone()));
             }
             "tree" => {
                 let subtree = match store.read(&entry.hash)? {
                     crate::core::Object::Tree(t) => t,
                     _ => return Err(format!("Expected tree at {}", path)),
                 };
-                files.extend(collect_tree_files(&subtree, store, &path)?);
+                files.extend(collect_tree_blobs(&subtree, store, &path)?);
             }
             _ => {}
         }
     }
 
     Ok(files)
+}
+
+/// The blobs of the tree named by `tree_hash`, keyed by full path, each with
+/// its hash string and mode.
+///
+/// The shape `cherry-pick`, `revert` and `rebase` compare trees with. Reading
+/// the tree object is part of the job here, because each of those three read it
+/// itself and then walked it one level deep.
+pub fn tree_files_by_path(
+    store: &crate::storage::ObjectStore,
+    tree_hash: &crate::core::ObjectHash,
+) -> Result<std::collections::HashMap<String, (String, String)>, String> {
+    let tree = match store.read(tree_hash)? {
+        crate::core::Object::Tree(t) => t,
+        _ => return Err("Not a tree".to_string()),
+    };
+    Ok(collect_tree_blobs(&tree, store, "")?
+        .into_iter()
+        .map(|(path, hash, mode)| (path, (hash.to_string(), mode)))
+        .collect())
 }
 
 /// Diff two trees by their commit hashes, returning per-file diffs
