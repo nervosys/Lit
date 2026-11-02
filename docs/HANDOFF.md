@@ -2143,6 +2143,74 @@ make impossible should say so rather than count it -- the same lesson as
 `status` answering `clean: true` over a repository whose index had been left
 behind. Listed under loose ends.
 
+### A Result is a claim about the body, and the caller cannot check it
+
+The write-ahead log's base64 decoder returned `Result` and had no `Err` in it.
+The two call sites that used it had already been written with correct error
+arms, reporting "Failed to decode WAL for ..." -- arms that could never
+execute. Nobody had been careless: the recovery path was written against the
+signature, and the signature was a lie.
+
+That is the general shape and it is worth stating on its own. A type signature
+is the one piece of a function a caller is entitled to trust without reading
+the body, which is exactly why a signature that overstates is more dangerous
+than a missing check. The missing check leaves the caller suspicious. The
+overstated signature makes the caller confident and then hands it garbage.
+
+The mechanical sweep that found it asked a question with a yes/no answer --
+"which functions return `Result` and contain no `Err`, `?`, or `map_err`?" --
+over 606 candidates, of which 40 survived the filter and were read by hand.
+That is the kind of question worth delegating: the answer cannot be an
+opinion, and the filter does the work that reading 606 bodies would.
+
+### Five copies agreed; the sixth was the one that mattered
+
+The same sweep's context made the severity legible. Five copies of
+`base64_encode`, four byte-identical. Five of `base64_decode`, four of which
+validated. The divergent copy was the one on the recovery path -- the single
+place where accepting bad input destroys data rather than merely producing a
+wrong answer.
+
+No mechanism put the bad copy there deliberately. It is simply that
+duplication converts one author's single mistake into a lottery, and this
+lottery was drawn on the file-restoring path.
+
+Worth recording what the unification nearly got wrong. The four validating
+copies skip all ASCII whitespace; the WAL copy skips only CR and LF. Taking
+the "stricter" filter would have looked like tightening a decoder and would in
+fact have rejected wrapped base64 that the network callers accept today.
+**When collapsing N copies into one, the union of accepted inputs is a fact to
+establish, not a detail to tidy.** I also nearly wrote into the new module's
+documentation that the four good copies rejected their own encoder's padded
+output -- they do not. A diff had hidden the `b'='` arm because it was
+identical, and I had read the absence of a line from a tool that only prints
+differences.
+
+### stderr is not a disclosure channel
+
+Earlier in this release I found several commands that could not do part of
+what they were asked and said so only on stderr, and I fixed them by adding
+careful, well-worded `eprintln!` warnings. The comments explaining why are in
+my own voice.
+
+That was half a fix, and the wrong half. This tool's stated purpose is to be
+driven by agents, which read the JSON response and never see stderr. So those
+warnings were written, reviewed, and delivered to nobody -- including the one
+saying that a commit the user believes is signed carries no signature.
+
+The lesson generalises past this codebase: **a disclosure is only a disclosure
+on a channel the recipient reads.** Deciding what to say is the easy half; the
+channel is the half that determines whether saying it accomplished anything.
+When the audience changed from a human at a terminal to a program parsing a
+response, every stderr warning in the codebase silently became a no-op, and
+nothing in the type system or the tests noticed.
+
+The remedy was cheaper than the diagnosis: all 59 response types converge on
+one envelope and one render function, so the field goes there and every
+command gets it at once. Note the symmetric trap, which I nearly walked into
+while fixing it -- rendering the warnings into the JSON path only, and leaving
+the human path blind.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

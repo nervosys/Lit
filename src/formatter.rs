@@ -59,12 +59,30 @@ pub fn format_response<R: CommandResponse + Serialize>(response: &R, format: For
     match format {
         Format::Json => response.to_json_output().into_bytes(),
         Format::JsonPretty => response.to_json_output_pretty().into_bytes(),
-        Format::Human => response.human_readable().into_bytes(),
+        Format::Human => {
+            // The human form gets them too. The whole point of the field is
+            // that this information used to reach only the terminal; it must
+            // not now reach only the JSON.
+            let mut out = response.human_readable();
+            let warnings = response.warnings();
+            if !warnings.is_empty() {
+                if !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                for w in &warnings {
+                    out.push_str("warning: ");
+                    out.push_str(w);
+                    out.push('\n');
+                }
+            }
+            out.into_bytes()
+        }
         Format::MsgPack => {
             let data = serde_json::to_value(response).unwrap_or(serde_json::Value::Null);
             let envelope = MsgPackEnvelope {
                 status: "ok",
                 command: response.command_name(),
+                warnings: response.warnings(),
                 data,
             };
             rmp_serde::to_vec(&envelope).unwrap_or_default()
@@ -93,5 +111,10 @@ pub fn format_error(error: &LitError, command: &str, format: Format) -> Vec<u8> 
 struct MsgPackEnvelope<'a> {
     status: &'a str,
     command: &'a str,
+    /// See `CommandOutput::warnings`. A second envelope is a second place for
+    /// the contract to drift, which is why this field is added in the same
+    /// commit rather than when someone notices msgpack is missing it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    warnings: Vec<String>,
     data: serde_json::Value,
 }

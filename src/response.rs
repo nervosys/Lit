@@ -47,6 +47,23 @@ impl OutputFormat {
 pub struct CommandOutput {
     pub status: &'static str,
     pub command: &'static str,
+    /// Conditions the caller has to know about that are not failures.
+    ///
+    /// Before this field, a command that could not do part of what it was
+    /// asked wrote the fact to **stderr** and returned a successful response.
+    /// The callers of this tool are agents reading JSON, so those warnings
+    /// went to nobody: `merge` left files on disk and said nothing; `commit`
+    /// reported success with `agent.auto_sign` set and no signature on the
+    /// commit; the server's audit recorder printed "the event above is not in
+    /// the log" and carried on.
+    ///
+    /// Empty is the overwhelmingly common case and `skip_serializing_if`
+    /// keeps it out of the JSON entirely, so a quiet command's output is
+    /// byte-identical to what it was. `default` is the other half of that
+    /// round trip -- without it the type would be writable and not readable,
+    /// which is the `conflicts.json` defect fixed earlier in this release.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     #[serde(flatten)]
     pub data: serde_json::Value,
 }
@@ -59,6 +76,16 @@ pub trait CommandResponse: Serialize {
     /// Render as human-readable text
     fn human_readable(&self) -> String;
 
+    /// Conditions the caller has to know about that are not failures.
+    ///
+    /// Defaults to empty, so a response that has nothing to report says
+    /// nothing. A response that does should override this and return what it
+    /// would otherwise have written to stderr -- see `CommandOutput::warnings`
+    /// for why stderr was the wrong channel.
+    fn warnings(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Render as JSON (default implementation via serde).
     ///
     /// Output is compact (single line, no extra whitespace) by default — this
@@ -70,6 +97,7 @@ pub trait CommandResponse: Serialize {
         let output = CommandOutput {
             status: "ok",
             command: self.command_name(),
+            warnings: self.warnings(),
             data,
         };
         serde_json::to_string(&output).unwrap_or_default()
@@ -81,6 +109,7 @@ pub trait CommandResponse: Serialize {
         let output = CommandOutput {
             status: "ok",
             command: self.command_name(),
+            warnings: self.warnings(),
             data,
         };
         serde_json::to_string_pretty(&output).unwrap_or_default()

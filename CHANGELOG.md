@@ -202,6 +202,100 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The write-ahead log's base64 decoder could not refuse anything, so
+  `tx rollback` wrote corrupted bytes over the file it was restoring and
+  counted it restored.** There were five copies of `base64_encode` and five of
+  `base64_decode` in the crate. The five encoders were behaviourally identical
+  (four byte-identical). Four of the decoders validated. The fifth, in
+  `transaction.rs`, did not:
+
+  ```
+  _ => 0,                           // every unrecognized byte becomes zero
+  if chunk.len() < 4 { break; }      // a truncated tail is silently dropped
+  ```
+
+  and its only return was `Ok(result)` -- a `Result` signature with no `Err`
+  anywhere in the body. Reproducing that body exactly, on the WAL payload for
+  `b"foobar"` (`Zm9vYmFy`):
+
+  ```
+  one corrupted character, Zm9v!mFy  ->  Ok(b"foo\x02ar")
+  truncated by one, Zm9vYmF          ->  Ok(b"foo")
+  ```
+
+  Both would have been written over the user's file by `rollback` and counted
+  in `restored`. A truncated payload is not an exotic input here: a crash
+  part-way through a write is the event a write-ahead log exists to recover
+  from.
+
+  The sharpest part is at the call sites. `transaction.rs:186` and `:212` each
+  already had the right error arm -- `Err(e) => rollback_errors.push("Failed
+  to decode WAL for ...")` -- which could never run. The recovery path was
+  written as though the decoder validated, because the signature said it did.
+  **A `Result` is a claim about the body, and a caller cannot check it.** That
+  is what makes this worse than an ordinary missing check: the correct handling
+  was already there, waiting for an error that never came.
+
+  There is now one `crate::base64` with one `encode` and one `decode`, and all
+  eleven call sites use it; 10,302 characters of duplicated codec are gone.
+  The shared `decode` keeps the *permissive* whitespace filter from the four
+  validating copies rather than the narrower CR/LF-only one from the fifth,
+  because unifying onto the stricter rule would have rejected input the network
+  callers accept today -- a regression wearing a cleanup's clothes. There were
+  also no tests for base64 anywhere in the crate; there are now six, covering
+  every length 0-32, all 256 byte values, the known vectors, and the two cases
+  the WAL copy got wrong.
+
+  This defect was **not reachable**: `record_wal` has no callers, so the loop
+  that decodes WAL entries runs zero times. It is recorded as a fix rather
+  than a hazard because the decoder was reachable from the other four call
+  sites the moment anyone reused it, and because the unification removes the
+  possibility rather than the instance.
+
+- **`stash push` left a file HEAD does not have sitting in the working tree,
+  while reporting that it had saved the working directory.** `stash.rs` had a
+  private `restore_to_commit` beside the shared `core::worktree` one. The
+  private copy wrote the target tree's files and rebuilt the index, and never
+  removed a path the target tree lacks -- so a newly added file was recorded
+  in the stash and also left on disk.
+
+  Driven against the old code, with a control: after `add sub/new.txt` and
+  `stash push`, the response said "Saved working directory and index state"
+  and `status` said `clean: false, untracked: ["sub/new.txt"]` -- the
+  command's own report contradicted by the next command. After the fix the
+  file is gone, `status` is clean, and `stash pop` brings it back with its
+  contents intact.
+
+  Now uses the shared helper, which is a strict behavioural superset: the same
+  write loop and index rebuild, plus the deletion of previously tracked paths
+  absent from the target and the pruning of the directories that empties.
+  Ninth instance in this release of a private copy sitting beside a correct
+  shared one.
+
+- **Every command can now report a warning in its response, because stderr
+  was never a disclosure channel for an agent.** A command that could not do
+  part of what it was asked wrote the fact to stderr and returned a successful
+  response: `merge` left files on disk and said nothing in its JSON; `commit`
+  reported success with `agent.auto_sign` set and no signature on the commit;
+  the server's audit recorder printed "the event above is not in the log" and
+  carried on. The callers of this tool are agents reading JSON, so all of that
+  went to nobody.
+
+  `CommandOutput` and the msgpack envelope now carry `warnings: Vec<String>`,
+  supplied by a defaulted `CommandResponse::warnings` and rendered in the one
+  `format_response` function -- so the field is uniform across all 59 response
+  types, the six response *enums* included, without touching any of the 289
+  struct literals that construct them. Empty is skipped in serialization, so a
+  quiet command's output is byte-identical to before, and `#[serde(default)]`
+  is present because a `skip_serializing_if` without it is half a round trip.
+
+  The human form prints them too. Rendering them only into the JSON would
+  have inverted the very defect being fixed.
+
+  This commit adds the channel. The producers -- `tracked_paths` and its seven
+  callers, `reset --hard`, `checkout`, the two oplog sites, `auto_sign`, the
+  import and export skip counts, and the audit failure -- follow.
+
 - **Two agents could each hold the exclusive lease on the same file, and both
   were told so.** `swarm.rs` and `intent.rs` each had a private
   `lease_file_name`. When `swarm`'s was fixed earlier in this release to hash
