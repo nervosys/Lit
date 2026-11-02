@@ -197,3 +197,47 @@ fn test_stash_drop() {
         result.err()
     );
 }
+
+/// `stash push` says "Saved working directory and index state". It has to be
+/// true of a file that HEAD does not have.
+///
+/// `stash.rs` had a private `restore_to_commit` that only ever *wrote* files,
+/// so a newly added path stayed on disk after being stashed. Driven against
+/// the old code: `sub/new.txt` was still present and `status` reported
+/// `clean: false, untracked: ["sub/new.txt"]` immediately after a push that
+/// claimed to have saved the working directory. The shared
+/// `core::worktree::restore_to_commit` takes the previously tracked paths and
+/// removes the ones the target tree lacks, which is the half that was missing.
+#[test]
+fn a_stash_push_removes_a_file_head_does_not_have() {
+    let temp = init_test_repo();
+    create_commit(temp.path(), "base.txt", "base", "c1");
+
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    fs::create_dir_all(temp.path().join("sub")).unwrap();
+    fs::write(temp.path().join("sub").join("new.txt"), "fresh").unwrap();
+    ironvcs::commands::add::execute(vec!["sub/new.txt".to_string()]).unwrap();
+
+    ironvcs::commands::stash::execute(Some(ironvcs::StashCommands::Push { message: None }))
+        .unwrap();
+
+    assert!(
+        !temp.path().join("sub").join("new.txt").exists(),
+        "a path HEAD does not have must not survive the stash that saved it"
+    );
+    let status = ironvcs::commands::status::execute().unwrap();
+    assert!(
+        status.clean,
+        "the working tree is not clean after a push that said it saved it: {:?}",
+        status
+    );
+
+    // The other half: it has to come back.
+    ironvcs::commands::stash::execute(Some(ironvcs::StashCommands::Pop)).unwrap();
+    assert_eq!(
+        fs::read_to_string(temp.path().join("sub").join("new.txt")).unwrap(),
+        "fresh",
+        "the stashed file must be restored by pop"
+    );
+}

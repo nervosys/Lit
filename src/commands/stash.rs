@@ -173,8 +173,26 @@ fn stash_push(
     stash_list.entries.push(entry);
     stash_list.save(repo_root)?;
 
-    // Restore working tree to HEAD state
-    restore_to_commit(repo_root, &head_commit)?;
+    // Restore working tree to HEAD state.
+    //
+    // Through `core::worktree::restore_to_commit`, which takes the set of
+    // paths that *were* tracked and removes the ones HEAD does not have. The
+    // private copy that used to live at the bottom of this file only ever
+    // wrote files, so `stash push` left behind every path in the working tree
+    // that HEAD lacked -- a newly added file stayed on disk after being
+    // stashed, while the response said "Saved working directory and index
+    // state". The index was rebuilt from HEAD, so `status` then called the
+    // file untracked, and a second `stash push` would stash it again.
+    //
+    // `previously_tracked` has to be read before the restore, because the
+    // restore is what replaces the index.
+    let prev_tracked = crate::core::worktree::tracked_paths(repo_root, "this stash");
+    crate::core::worktree::restore_to_commit(
+        repo_root,
+        &store,
+        &ObjectHash::from_hex(head_commit.clone()),
+        &prev_tracked,
+    )?;
 
     let index = stash_list.entries.len() - 1;
     Ok(StashResponse::Push {
@@ -347,60 +365,6 @@ fn apply_stash_entry(
     // its own walk, not the `blobs` from earlier in this function.
     let mut index = Index::new();
     for (path, hash, mode) in crate::core::diff::collect_tree_blobs(&index_tree, &store, "")? {
-        index.add(path, hash.to_string(), mode);
-    }
-    index.save(repo_root)?;
-
-    Ok(())
-}
-
-fn restore_to_commit(
-    repo_root: &std::path::Path,
-    commit_hash: &str,
-) -> Result<(), crate::errors::LitError> {
-    let store = ObjectStore::new(repo_root);
-    let hash = ObjectHash::from_hex(commit_hash.to_string());
-
-    let commit = match store.read(&hash)? {
-        Object::Commit(c) => c,
-        _ => return Err("Not a commit".into()),
-    };
-
-    let tree = match store.read(&commit.tree)? {
-        Object::Tree(t) => t,
-        _ => return Err("Not a tree".into()),
-    };
-
-    // Put the working tree back to this commit.
-    //
-    // This walked one level deep, so `stash push` left a modified file inside a
-    // subdirectory exactly as it was while reporting "Saved working directory
-    // and index state". It is the half of the round trip that made
-    // `a_nested_file_is_stashed_and_restored` pass: the file looked correctly
-    // restored after a pop because the push had never reverted it. Two defects
-    // cancelling, and the test asserted the right thing throughout -- see
-    // `docs/HANDOFF.md`.
-    let blobs = crate::core::diff::collect_tree_blobs(&tree, &store, "")?;
-
-    let mut to_write: Vec<(std::path::PathBuf, Vec<u8>)> = Vec::new();
-    for (path, hash, _mode) in &blobs {
-        let blob = match store.read(hash)? {
-            Object::Blob(b) => b,
-            _ => continue,
-        };
-        to_write.push((repo_root.join(path), blob.content));
-    }
-
-    for (full_path, content) in &to_write {
-        if let Some(parent) = full_path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("Failed to create directory: {}", e))?;
-        }
-        fs::write(full_path, content).map_err(|e| format!("Failed to write file: {}", e))?;
-    }
-
-    // Reset index, keyed by full path.
-    let mut index = Index::new();
-    for (path, hash, mode) in blobs {
         index.add(path, hash.to_string(), mode);
     }
     index.save(repo_root)?;
