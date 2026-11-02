@@ -2043,6 +2043,75 @@ without failing the gate, is a claim about the tree that nobody verified -- the
 same defect class this release has spent nine commits removing from the tool.
 Subsequent gates exit non-zero on a dirty format.
 
+### A refusal that names a remedy is a claim about that remedy
+
+`tx begin` refused with "Another transaction is in progress. Use `tx rollback`
+to abort it." The message was well-phrased, pointed at a real command, and was
+wrong: `rollback` read the transaction state with `?` before reaching the code
+that clears the lock, so on a missing or corrupt state file it failed exactly
+like `commit` did, and nothing could clear the lock at all.
+
+This release has added a great many `suggestions()` arms on the principle that
+a refusal should tell a caller what to do next. The defect here is the other
+side of that principle and it is easy to miss while adding them: **naming a
+remedy asserts that the remedy works from the state the caller is actually
+in.** The suggestion was true of a healthy transaction and false of every
+transaction that needed it, which is the only time anyone reads it.
+
+So the check that matters is not "does this advice name a real command" but
+"does this advice work from *here*". That is a driving question, not a reading
+question. Three commands, run in the order a stuck caller would try them,
+answered it in under a minute; no amount of reading the message would have.
+
+A related rule the fix follows: **a command whose contract is "abort" must not
+fail on the state it is aborting.** Rollback now reads the log best-effort and
+clears the lock regardless, and says the log was unknown rather than claiming
+it was empty -- an unreadable log is not an absence of one. `commit` still
+refuses, because committing asserts the work is accounted for and an unreadable
+state is not evidence of that. Refusing is fine when something else can get you
+out; the defect was that nothing could.
+
+### A comparison in one direction, and a premise that stopped anyone looking
+
+`status` built its staged list by iterating the index and asking whether HEAD
+disagreed. That finds additions and modifications and cannot find a path that
+HEAD has and the index does not, because no such path is ever visited.
+
+The omission was documented, with a reason: nothing removes a path from the
+index, there is no `rm`, so a staged deletion cannot arise. The reasoning was
+sound about `rm` and false in general -- the case arises when something moves
+HEAD *forward* and leaves the index behind. Which is what `merge`, `rebase` and
+`resolve --finish` all did, and what `reset --hard <old>` followed by
+`reset --soft <new>` still does with two ordinary commands.
+
+The comment is the interesting part. An undocumented gap invites someone to
+check; **a documented gap with a plausible justification actively discourages
+it**, because the reader's question has already been answered. I read that
+comment earlier in this release while fixing the staged-versus-tracked defect
+two lines above it, accepted the reasoning, and moved on. It took finding three
+separate data-loss defects downstream to come back.
+
+What would have caught it: the justification was a claim about *every way the
+index can diverge from HEAD*, derived from one way it cannot. A premise that
+broad deserves the same scepticism as a count of call sites -- and the same
+remedy, which is to state the rule rather than the survey. "Nothing removes a
+path from the index" is a survey of today's commands. "The index and HEAD can
+disagree in both directions, and both are reportable" is a rule.
+
+### The sweep whose value was a clean negative
+
+The serde round-trip sweep looked for `skip_serializing_if` without `default`
+across all of `src/` and found exactly one instance: the one already fixed. No
+`serde(skip)`, no `deny_unknown_fields`, no `untagged`. Nothing to do.
+
+Worth recording because the temptation after a cheap, productive sweep is to
+read a null result as a wasted one. It is the opposite: the `conflicts.json`
+defect was severe enough that "are there others" was the first question worth
+asking, and the answer closes the class. **A negative result from a mechanical
+sweep is a bound on a risk**, and bounds are what let the next round stop
+worrying about something. The ones that are wasted are the sweeps whose
+question an opinion could have answered.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

@@ -1278,6 +1278,16 @@ impl LitError {
                     "Nothing was recorded, so there is no remote to remove",
                 ]
             }
+            // Commit refusing an unreadable transaction state.
+            LitError::General(msg) | LitError::InvalidInput(msg)
+                if msg.contains("the transaction state file is missing or cannot be parsed") =>
+            {
+                vec![
+                    "`tx rollback` clears the transaction lock even when this file cannot be read, so it is the way out",
+                    "Nothing was committed by this call; every command writes straight to the repository, so work already done is already durable",
+                    "A commit is refused rather than assumed because committing asserts the transaction's work is accounted for, and an unreadable state file is not evidence of that",
+                ]
+            }
             // The two rebase history refusals.
             LitError::General(msg) | LitError::InvalidInput(msg)
                 if msg.contains("is not an ancestor of") =>

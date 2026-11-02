@@ -29,6 +29,56 @@ fn create_commit(repo_path: &std::path::Path, filename: &str, content: &str, mes
 }
 
 #[test]
+fn status_reports_a_path_head_has_that_the_index_does_not() {
+    let temp = init_test_repo();
+
+    create_commit(temp.path(), "a.txt", "a", "c1");
+    let c1 = ironvcs::core::read_head(temp.path()).unwrap();
+    create_commit(temp.path(), "b.txt", "b", "c2");
+    let c2 = ironvcs::core::read_head(temp.path()).unwrap();
+
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    // Land on c1 with a matching index and tree, then move HEAD forward
+    // without the index following. Both are ordinary commands.
+    ironvcs::commands::reset::execute(c1.clone(), false, true).unwrap();
+    ironvcs::commands::reset::execute(c2.clone(), true, false).unwrap();
+
+    // HEAD now names a commit holding b.txt, and b.txt is in neither the
+    // index nor the working tree. `status` used to answer `clean: true` here,
+    // because the index-versus-HEAD comparison only walked the index side, and
+    // the next commit would then drop b.txt from history.
+    let resp = ironvcs::commands::status::execute().unwrap();
+    assert_eq!(
+        resp.staged_deletions,
+        vec!["b.txt".to_string()],
+        "a path HEAD has and the index lacks must be reported"
+    );
+    assert!(
+        !resp.clean,
+        "a repository whose HEAD and index disagree is not clean"
+    );
+}
+
+#[test]
+fn status_is_clean_when_head_and_the_index_agree() {
+    let temp = init_test_repo();
+    create_commit(temp.path(), "a.txt", "a", "c1");
+
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    // The guard against the obvious way to get the above wrong: reporting a
+    // deletion for every path in HEAD.
+    let resp = ironvcs::commands::status::execute().unwrap();
+    assert!(
+        resp.staged_deletions.is_empty(),
+        "nothing is missing from the index, got {:?}",
+        resp.staged_deletions
+    );
+    assert!(resp.clean, "a freshly committed repository is clean");
+}
+
+#[test]
 fn test_status_clean_working_tree() {
     let temp = init_test_repo();
 

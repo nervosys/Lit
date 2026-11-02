@@ -137,6 +137,74 @@ fn test_transaction_double_begin_fails() {
     cleanup_transaction(temp.path());
 }
 
+/// Begin a transaction and then destroy its state file, which is the state a
+/// crash between `begin`'s two writes leaves behind.
+fn wedge_transaction(temp: &std::path::Path) {
+    ironvcs::commands::transaction::execute_begin().unwrap();
+    let state = ironvcs::core::layout::metadata_dir(temp).join("transaction.json");
+    fs::remove_file(&state).unwrap();
+    assert!(
+        ironvcs::core::layout::metadata_dir(temp)
+            .join("transaction.lock")
+            .exists(),
+        "the lock should still be held"
+    );
+}
+
+#[test]
+fn a_rollback_can_abort_a_transaction_whose_state_is_unreadable() {
+    let temp = init_test_repo();
+    create_commit(temp.path(), "a.txt", "a", "c1");
+
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+    wedge_transaction(temp.path());
+
+    // Rollback is the escape `begin`'s refusal names, and it used to fail here
+    // on the same `?` as commit, which left a lock no command could clear.
+    let resp = ironvcs::commands::transaction::execute_rollback().unwrap();
+    assert_eq!(
+        resp.restored,
+        Some(0),
+        "an unknown write-ahead log restores nothing, and must say so"
+    );
+    assert!(
+        !ironvcs::core::layout::metadata_dir(temp.path())
+            .join("transaction.lock")
+            .exists(),
+        "the lock must be gone, or there is no way out"
+    );
+
+    // The point of clearing it.
+    ironvcs::commands::transaction::execute_begin()
+        .expect("a new transaction must be possible after the abort");
+}
+
+#[test]
+fn a_commit_refuses_an_unreadable_transaction_state() {
+    let temp = init_test_repo();
+    create_commit(temp.path(), "a.txt", "a", "c1");
+
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+    wedge_transaction(temp.path());
+
+    // Committing asserts the transaction's work is accounted for, so an
+    // unreadable state is refused rather than assumed. What matters is that
+    // the refusal is reachable advice, not a dead end.
+    let err = ironvcs::commands::transaction::execute_commit_tx()
+        .expect_err("an unreadable state cannot be committed");
+    assert!(
+        err.internal_message()
+            .contains("the transaction state file is missing or cannot be parsed"),
+        "got {:?}",
+        err.internal_message()
+    );
+    assert!(
+        err.suggestions().iter().any(|s| s.contains("tx rollback")),
+        "the refusal has to name the way out, got {:?}",
+        err.suggestions()
+    );
+}
+
 #[test]
 fn test_transaction_commit_without_begin_fails() {
     let temp = init_test_repo();

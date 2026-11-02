@@ -155,11 +155,17 @@ fn clone_into(
         .find(|(name, _)| name == &default_branch)
     {
         crate::core::refs::write_ref(target, &format!("heads/{}", default_branch), hash)?;
-        fs::write(
-            crate::core::layout::metadata_dir(target).join("HEAD"),
-            format!("ref: refs/heads/{}\n", default_branch),
-        )
-        .map_err(|e| format!("Failed to write HEAD: {}", e))?;
+
+        // `update_head`, not a hand-rolled `fs::write`.
+        //
+        // The raw write that was here produced the right bytes and put them in
+        // the right place, and bypassed `write_ref_file`, which is what
+        // applies the repository's encryption. In an encrypted repository this
+        // left HEAD -- and so the checked-out branch name -- in plaintext.
+        // Nothing failed, because `read_ref_file` deliberately reads an
+        // unencrypted ref as it stands so that a repository predating
+        // encryption still works, which is exactly what made this silent.
+        crate::core::refs::update_head(target, &default_branch)?;
 
         checkout_tree(target, &ObjectHash::from_hex(hash.clone()), &local_store)?;
         head_branch = Some(default_branch.clone());

@@ -174,6 +174,22 @@ pub struct StatusResponse {
     pub branch: Option<String>,
     pub head: Option<String>,
     pub staged: Vec<String>,
+    /// Paths HEAD has that the index does not, so the next commit would
+    /// remove them.
+    ///
+    /// There is no `rm`, so nothing a caller does takes a path out of the
+    /// index. A non-empty list here therefore means something moved HEAD
+    /// *forward* without updating the index -- and until this field existed,
+    /// that state reported `clean: true` while the repository sat on a commit
+    /// whose files were on neither the disk nor the index. The next commit
+    /// then dropped them from history.
+    ///
+    /// Reachable with ordinary commands: `reset --hard <old>` followed by
+    /// `reset --soft <new>`. It was also the state left by `merge`, `rebase`
+    /// and `resolve --finish` before those were fixed, and the reason all
+    /// three were silent rather than merely wrong.
+    #[serde(default)]
+    pub staged_deletions: Vec<String>,
     pub modified: Vec<String>,
     pub untracked: Vec<String>,
     pub clean: bool,
@@ -207,6 +223,12 @@ impl CommandResponse for StatusResponse {
             out.push_str(&format!("\n{BOLD}Changes to be committed:{RESET}\n"));
             for f in &self.staged {
                 out.push_str(&format!("{GREEN}  new file:   {f}{RESET}\n"));
+            }
+        }
+        if !self.staged_deletions.is_empty() {
+            out.push_str(&format!("\n{BOLD}Changes to be committed:{RESET}\n"));
+            for f in &self.staged_deletions {
+                out.push_str(&format!("{GREEN}  deleted:    {f}{RESET}\n"));
             }
         }
         if !self.modified.is_empty() {

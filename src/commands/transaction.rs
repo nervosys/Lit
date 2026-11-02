@@ -84,10 +84,24 @@ pub fn execute_commit_tx() -> Result<TransactionResponse, crate::errors::LitErro
         return Err("No transaction in progress".into());
     }
 
-    let data = fs::read_to_string(&state_path)
-        .map_err(|e| format!("Failed to read transaction state: {}", e))?;
-    let state: TransactionState =
-        serde_json::from_str(&data).map_err(|e| format!("Corrupt transaction state: {}", e))?;
+    // Commit keeps refusing an unreadable state, and should: committing
+    // asserts that the transaction's work is accounted for, and a state file
+    // that cannot be read is not evidence of that. What changed is that the
+    // escape it names is now real -- `tx rollback` clears the lock even when
+    // this file is unreadable, where before both commands failed here and
+    // nothing could remove it.
+    let state: TransactionState = match fs::read_to_string(&state_path)
+        .ok()
+        .and_then(|data| serde_json::from_str::<TransactionState>(&data).ok())
+    {
+        Some(state) => state,
+        None => {
+            return Err(crate::errors::LitError::general(concat!(
+                "the transaction state file is missing or cannot be parsed, ",
+                "so this transaction cannot be committed"
+            )))
+        }
+    };
 
     // Commit is a no-op by construction: every command writes straight to the
     // repository, so by the time this runs the work is already durable. All
@@ -114,10 +128,46 @@ pub fn execute_rollback() -> Result<TransactionResponse, crate::errors::LitError
         return Err("No transaction in progress".into());
     }
 
-    let data = fs::read_to_string(&state_path)
-        .map_err(|e| format!("Failed to read transaction state: {}", e))?;
-    let state: TransactionState =
-        serde_json::from_str(&data).map_err(|e| format!("Corrupt transaction state: {}", e))?;
+    // Read the state best-effort. **Rollback must never fail on the state
+    // file**, because clearing the lock is the whole point of it.
+    //
+    // This used to be two `?`s, and the result was an unrecoverable
+    // repository. `begin` refuses while the lock exists and tells the caller
+    // to run `tx rollback`; `commit` returned early on an unreadable state and
+    // so did `rollback`; and both returned before the two `remove_file` calls
+    // at the end of this function. So a `transaction.json` that went missing
+    // or became corrupt -- a crash between `begin`'s two writes is enough --
+    // left a lock that no command could clear, with the refusal pointing at
+    // the command that could not help either. Driven before the fix: `begin`,
+    // `commit` and `rollback` all failed in turn and the lock survived all
+    // three.
+    //
+    // An unreadable state means the write-ahead log is unknown, not empty, so
+    // the message says that rather than claiming a rollback happened. The lock
+    // comes off regardless: a caller who can neither proceed nor abort has
+    // nothing left to try.
+    let state = match fs::read_to_string(&state_path)
+        .ok()
+        .and_then(|data| serde_json::from_str::<TransactionState>(&data).ok())
+    {
+        Some(state) => state,
+        None => {
+            let _ = fs::remove_file(&state_path);
+            let _ = fs::remove_file(&lock);
+            return Ok(TransactionResponse {
+                action: "rollback".to_string(),
+                tx_id: None,
+                message: concat!(
+                    "The transaction state file was missing or could not be ",
+                    "parsed, so there was no write-ahead log to replay and ",
+                    "nothing was restored. The transaction lock has been ",
+                    "cleared, so a new transaction can be started."
+                )
+                .to_string(),
+                restored: Some(0),
+            });
+        }
+    };
 
     // Replay the log in reverse to undo changes.
     //

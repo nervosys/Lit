@@ -227,10 +227,13 @@ pub fn execute_push(name: String) -> Result<StackResponse, LitError> {
     meta.bases.insert(name.clone(), current.clone());
     save_stack_meta(&repo_root, &meta)?;
 
-    // Checkout the new branch
-    let head_path = crate::core::layout::metadata_dir(&repo_root).join("HEAD");
-    std::fs::write(head_path, format!("ref: refs/heads/{}", name))
-        .map_err(|e| LitError::io(format!("Failed to write HEAD: {}", e)))?;
+    // Checkout the new branch.
+    //
+    // Second of the two hand-rolled HEAD writes this release removed; see the
+    // note in `clone.rs`. This one also wrote no trailing newline, where every
+    // other writer does -- harmless today because `read_head` trims, and
+    // exactly the kind of divergence that having one writer prevents.
+    crate::core::refs::update_head(&repo_root, &name)?;
 
     Ok(StackResponse::Push {
         branch: name,

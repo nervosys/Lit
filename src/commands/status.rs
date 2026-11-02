@@ -42,10 +42,25 @@ pub fn execute_at(
     // "what would the next commit change", which is what a caller deciding
     // whether to commit is asking.
     //
-    // Staged deletions are deliberately not reported: nothing in IronVCS
-    // removes a path from the index (there is no `rm`), so the case cannot
-    // arise, and inventing a representation for it here would be asserting a
-    // workflow that does not exist.
+    // The comparison runs in both directions, and it used to run in one.
+    //
+    // `staged` below iterates the index and asks whether HEAD disagrees, which
+    // finds additions and modifications. A path in HEAD that the index does
+    // *not* have was never examined, so it was invisible.
+    //
+    // This was justified on the grounds that nothing removes a path from the
+    // index -- there is no `rm` -- so a staged deletion could not arise. That
+    // was true of `rm` and false overall: the case arises whenever something
+    // moves HEAD *forward* without updating the index, which is exactly what
+    // `merge`, `rebase` and `resolve --finish` each did before they were
+    // fixed, and is still reachable with `reset --hard <old>` followed by
+    // `reset --soft <new>`.
+    //
+    // The cost of the omission was that those three defects reported
+    // `clean: true` while the repository sat on a commit whose files were on
+    // neither the disk nor the index, and the next commit dropped them from
+    // history. `staged_deletions` is the canary: with no `rm`, a non-empty
+    // value means a command moved HEAD and left the index behind.
     let tracked: HashSet<String> = index.entries.keys().cloned().collect();
 
     let head_files = head_tree_files(&repo_root)?;
@@ -57,6 +72,12 @@ pub fn execute_at(
             None => true,
         })
         .map(|(path, _)| path.clone())
+        .collect();
+
+    let mut staged_deletions: Vec<String> = head_files
+        .keys()
+        .filter(|path| !index.entries.contains_key(path.as_str()))
+        .cloned()
         .collect();
 
     let mut modified = Vec::new();
@@ -104,8 +125,12 @@ pub fn execute_at(
     modified.sort();
     untracked.sort();
     staged.sort();
+    staged_deletions.sort();
 
-    let clean = staged.is_empty() && modified.is_empty() && untracked.is_empty();
+    let clean = staged.is_empty()
+        && staged_deletions.is_empty()
+        && modified.is_empty()
+        && untracked.is_empty();
 
     let head = crate::core::read_head(&repo_root).ok();
 
@@ -113,6 +138,7 @@ pub fn execute_at(
         branch,
         head,
         staged,
+        staged_deletions,
         modified,
         untracked,
         clean,

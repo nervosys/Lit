@@ -202,6 +202,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A lost transaction state file left a lock nothing could clear, and the
+  refusal pointed at the command that could not help.** `tx begin` refuses
+  while `transaction.lock` exists and says to run `tx rollback`. But both
+  `commit` and `rollback` read `transaction.json` with `?` *before* the two
+  `remove_file` calls that clear the lock, so an absent or corrupt state file
+  made all three commands fail and left the lock in place. A crash between
+  `begin`'s two writes is enough to produce it.
+
+  Driven before the fix: `tx begin` then deleting `transaction.json` gave
+  `begin` -> refused, `commit` -> error, `rollback` -> error, lock still
+  present. There was no supported way out.
+
+  `rollback` now reads the state best-effort and clears the lock regardless,
+  because aborting is its entire contract. It reports `restored: 0` and says
+  the write-ahead log was unknown rather than claiming a rollback happened --
+  an unreadable log is not an empty one. `commit` still refuses, and should:
+  committing asserts the transaction's work is accounted for, and an unreadable
+  state file is not evidence of that. What changed is that the escape it names
+  is real, and its `suggestions()` arm now names it. Driven after: `commit`
+  refuses with that advice, `rollback` clears the lock, `begin` works again.
+
+- **`status` compared HEAD and the index in only one direction.** The `staged`
+  list iterates the index and asks whether HEAD disagrees, which finds
+  additions and modifications. A path present in HEAD and *absent* from the
+  index was never examined, so it was invisible.
+
+  The omission was justified in a comment: nothing removes a path from the
+  index, there is no `rm`, so a staged deletion could not arise. True of `rm`
+  and false in general -- the case arises whenever something moves HEAD forward
+  without updating the index, which is what `merge`, `rebase` and
+  `resolve --finish` each did until the preceding commits fixed them, and which
+  remains reachable with two ordinary commands: `reset --hard <old>` then
+  `reset --soft <new>`.
+
+  That is why those three defects were silent rather than merely wrong. The
+  repository sat on a commit whose files were on neither the disk nor the
+  index, `status` answered `clean: true`, and the next commit dropped them from
+  history. New `staged_deletions` field, carried into `clean` and printed as
+  `deleted:` in the human form, with `#[serde(default)]` so an older response
+  still deserializes. With no `rm`, a non-empty value means a command moved
+  HEAD and left the index behind, which makes this the canary for the whole
+  class rather than only a reporting fix.
+
+- **Two hand-rolled HEAD writes bypassed the repository's encryption.**
+  `clone` and `stack push` wrote HEAD with a raw `fs::write` instead of
+  `core::refs::update_head`, which routes through `write_ref_file` and is what
+  applies encryption. In an encrypted repository that left HEAD, and so the
+  checked-out branch name, in plaintext. Nothing failed, because
+  `read_ref_file` deliberately reads an unencrypted ref as it stands so a
+  repository predating encryption still works -- which is precisely what made
+  it silent. `stack push` also wrote no trailing newline where every other
+  writer does; harmless, since `read_head` trims, and the kind of divergence a
+  single writer prevents.
+
+  Both now call `update_head`. **Verified by source reading, not by driving an
+  encrypted repository**: `migrate-encryption` needs setup this round did not
+  get to, and it fails with a bare `GENERAL_ERROR`, which is recorded below as
+  a missing `suggestions()` arm. `stack push` was driven on an unencrypted
+  repository and switches HEAD correctly; `clone`'s HEAD path needs a running
+  server, since `clone` of a `file://` URL is deliberately unimplemented.
+
 - **A merge conflict wedged the repository: `merge` wrote a conflict list that
   `resolve` could not read.** `core::merge::FileMergeResult::conflicts`
   carried `#[serde(skip_serializing_if = "Vec::is_empty")]` and no
@@ -2669,16 +2730,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   use it; `checkout_commit` reads no HEAD, so this is a reordering rather than a
   redesign.
 
-- **`status` never compares HEAD against the index, so a divergence between
-  them is invisible.** It compares the working tree against the index and the
-  index against nothing. This is why the `merge` defect fixed above was silent
-  rather than merely wrong: HEAD named a commit whose tree held a file that
-  neither the index nor the working tree had, and `status` answered
-  `"clean":true`. Any future command that moves a ref without writing the tree
-  will be equally invisible, which makes this the structural half of that
-  defect. Fixing it means deciding what the third comparison is called in the
-  response -- git calls it nothing, because git's index cannot drift from HEAD
-  this way.
+- **`migrate-encryption` fails with a bare `GENERAL_ERROR`.** On a fresh
+  repository with `IRONVCS_PASSPHRASE` set it refuses with no specific code and
+  only the two generic suggestions, so a caller cannot tell what setup is
+  missing. It needs a `suggestions()` arm, and probably a precondition check
+  that says which one failed. This blocked driving the HEAD-encryption fix
+  above end to end.
+
+- **`swarm/leases/<name>.json` has two writers that disagree about its type.**
+  `swarm.rs:175` writes a typed `FileLease`; `intent.rs:235` writes an ad-hoc
+  `serde_json::json!` object into the same directory, under a name produced by
+  the same `lease_file_name`. The readers disagree too: `swarm.rs` parses
+  `FileLease`, `intent.rs` parses an untyped `Value`. Both paths refuse while
+  the file exists, so a shape mismatch would be a lease that one half of the
+  code can take and the other cannot release. Not yet driven; the four fields
+  look compatible on inspection, which is not the same as a shared type.
+
+- **`clone` writes the `remotes` file as an ad-hoc JSON value.**
+  `clone.rs:117` builds it with `serde_json::json!` while `remote.rs:19` reads
+  it back as a typed `Remotes`. Same shape as the HEAD writes fixed above:
+  correct today by coincidence of layout rather than by construction.
 
 - **Four more counts are reported for work that can be skipped.** From the same
   sweep that found the `add` and `merge` defects, verified in source but not
