@@ -279,7 +279,7 @@ pub fn download_objects_lit(
             .and_then(|v| v.as_str())
             .ok_or("Missing object data in lit:// response")?;
 
-        let compressed = base64_decode(b64_data)?;
+        let compressed = crate::base64::decode(b64_data)?;
 
         use std::io::Read as _;
         let mut decoder = flate2::read::ZlibDecoder::new(&compressed[..]);
@@ -316,7 +316,7 @@ pub fn upload_objects_lit(
             let compressed = encoder
                 .finish()
                 .map_err(|e| format!("Compress error: {}", e))?;
-            let b64 = base64_encode(&compressed);
+            let b64 = crate::base64::encode(&compressed);
             objects_json.push(serde_json::json!({"hash": hash.as_str(), "data": b64}));
         }
 
@@ -326,66 +326,6 @@ pub fn upload_objects_lit(
         total += resp.get("written").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
     }
     Ok(total)
-}
-
-// ── Base64 helpers ──
-
-fn base64_encode(data: &[u8]) -> String {
-    const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        out.push(CHARS[((triple >> 18) & 0x3F) as usize] as char);
-        out.push(CHARS[((triple >> 12) & 0x3F) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(CHARS[((triple >> 6) & 0x3F) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(CHARS[(triple & 0x3F) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
-}
-
-fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
-    fn val(c: u8) -> Result<u32, String> {
-        match c {
-            b'A'..=b'Z' => Ok((c - b'A') as u32),
-            b'a'..=b'z' => Ok((c - b'a' + 26) as u32),
-            b'0'..=b'9' => Ok((c - b'0' + 52) as u32),
-            b'+' => Ok(62),
-            b'/' => Ok(63),
-            b'=' => Ok(0),
-            _ => Err(format!("Invalid base64 character: {}", c as char)),
-        }
-    }
-    let bytes: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
-    for chunk in bytes.chunks(4) {
-        if chunk.len() < 4 {
-            return Err("Invalid base64 length".to_string());
-        }
-        let a = val(chunk[0])?;
-        let b = val(chunk[1])?;
-        let c = val(chunk[2])?;
-        let d = val(chunk[3])?;
-        let triple = (a << 18) | (b << 12) | (c << 6) | d;
-        out.push(((triple >> 16) & 0xFF) as u8);
-        if chunk[2] != b'=' {
-            out.push(((triple >> 8) & 0xFF) as u8);
-        }
-        if chunk[3] != b'=' {
-            out.push((triple & 0xFF) as u8);
-        }
-    }
-    Ok(out)
 }
 
 #[cfg(test)]

@@ -27,6 +27,7 @@
 
 /// VCS command implementations (init, add, commit, status, diff, merge, etc.)
 pub mod api;
+pub mod base64;
 pub mod cli;
 pub mod commands;
 /// Hierarchical configuration (repo-local → user global → env vars)

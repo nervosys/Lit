@@ -183,7 +183,7 @@ pub fn execute_rollback() -> Result<TransactionResponse, crate::errors::LitError
             "write" => {
                 // Restore original content
                 if let Some(original_b64) = &entry.original {
-                    match base64_decode(original_b64) {
+                    match crate::base64::decode(original_b64) {
                         Ok(bytes) => match fs::write(&entry.path, &bytes) {
                             Ok(()) => restored += 1,
                             Err(e) => rollback_errors
@@ -209,7 +209,7 @@ pub fn execute_rollback() -> Result<TransactionResponse, crate::errors::LitError
             "delete" => {
                 // Restore deleted file
                 if let Some(original_b64) = &entry.original {
-                    match base64_decode(original_b64) {
+                    match crate::base64::decode(original_b64) {
                         Ok(bytes) => match fs::write(&entry.path, &bytes) {
                             Ok(()) => restored += 1,
                             Err(e) => rollback_errors
@@ -269,7 +269,9 @@ pub fn record_wal(
         serde_json::from_str(&data).map_err(|e| format!("Corrupt transaction state: {}", e))?;
 
     let original = if op == "write" || op == "delete" {
-        fs::read(path).ok().map(|bytes| base64_encode(&bytes))
+        fs::read(path)
+            .ok()
+            .map(|bytes| crate::base64::encode(&bytes))
     } else {
         None
     };
@@ -286,61 +288,4 @@ pub fn record_wal(
         .map_err(|e| format!("Failed to write transaction state: {}", e))?;
 
     Ok(())
-}
-
-fn base64_encode(data: &[u8]) -> String {
-    // Simple base64 without pulling in another crate
-    const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut result = String::new();
-    for chunk in data.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        result.push(CHARS[((n >> 18) & 0x3F) as usize] as char);
-        result.push(CHARS[((n >> 12) & 0x3F) as usize] as char);
-        if chunk.len() > 1 {
-            result.push(CHARS[((n >> 6) & 0x3F) as usize] as char);
-        } else {
-            result.push('=');
-        }
-        if chunk.len() > 2 {
-            result.push(CHARS[(n & 0x3F) as usize] as char);
-        } else {
-            result.push('=');
-        }
-    }
-    result
-}
-
-fn base64_decode(s: &str) -> Result<Vec<u8>, crate::errors::LitError> {
-    let mut result = Vec::new();
-    let chars: Vec<u8> = s.bytes().filter(|b| *b != b'\n' && *b != b'\r').collect();
-    for chunk in chars.chunks(4) {
-        if chunk.len() < 4 {
-            break;
-        }
-        let vals: Vec<u32> = chunk
-            .iter()
-            .map(|&c| {
-                match c {
-                    b'A'..=b'Z' => (c - b'A') as u32,
-                    b'a'..=b'z' => (c - b'a' + 26) as u32,
-                    b'0'..=b'9' => (c - b'0' + 52) as u32,
-                    b'+' => 62,
-                    b'/' => 63,
-                    _ => 0, // padding
-                }
-            })
-            .collect();
-        let n = (vals[0] << 18) | (vals[1] << 12) | (vals[2] << 6) | vals[3];
-        result.push(((n >> 16) & 0xFF) as u8);
-        if chunk[2] != b'=' {
-            result.push(((n >> 8) & 0xFF) as u8);
-        }
-        if chunk[3] != b'=' {
-            result.push((n & 0xFF) as u8);
-        }
-    }
-    Ok(result)
 }
