@@ -1,5 +1,6 @@
 pub mod diff;
 pub mod layout;
+pub mod lease;
 pub mod merge;
 pub mod objects;
 pub mod refs;

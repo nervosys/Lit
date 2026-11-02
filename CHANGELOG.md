@@ -202,6 +202,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Two agents could each hold the exclusive lease on the same file, and both
+  were told so.** `swarm.rs` and `intent.rs` each had a private
+  `lease_file_name`. When `swarm`'s was fixed earlier in this release to hash
+  the path -- the old sanitizer mapped `/` to `_` and passed `_` through, so it
+  was not injective -- `intent`'s kept the old one. From that commit onward the
+  two halves of the lease system addressed *different files* for the same path,
+  so neither could see the other's lease.
+
+  Driven before the fix, in a fresh repository:
+
+  ```
+  intent create "work" --agent alice --scope src/main.rs
+    -> "scope clear, and a lease was acquired on every scoped path"
+  swarm lease-acquire --agent bob --path src/main.rs
+    -> "Lease acquired on 'src/main.rs' for 300 seconds"
+  swarm lease-list
+    -> 2 lease(s): alice on src/main.rs, bob on src/main.rs, neither expired
+  ```
+
+  Both orders behaved the same way. `lease-list` is the witness: it reported
+  the one thing a lease exists to prevent as ordinary output, because it reads
+  the directory and both files were in it.
+
+  `intent` also still carried the collision the `swarm` fix removed:
+  `intent create --scope src_main.rs` while another agent held `src/main.rs`
+  was refused with "already leased by another agent", naming the holder of a
+  lease nobody held.
+
+  There is now one `core::lease` module with one `FileLease`, one
+  `lease_file_name` and one `leases_dir`, and both callers use them. `intent`
+  also parses the file as `FileLease` rather than as an untyped `Value`; read
+  untyped, a lease missing `expires_at` came back through `unwrap_or(0)`,
+  which reads as expired, which reads as free.
+
+  The shape is the one this release has hit repeatedly: **a second copy of a
+  rule is created by the visibility of the first.** Both copies were correct
+  when written. The divergence arrived later, from fixing one of them -- which
+  means the fix is what broke the pair, and no amount of care at either
+  original call site would have prevented it.
+
 - **A lost transaction state file left a lock nothing could clear, and the
   refusal pointed at the command that could not help.** `tx begin` refuses
   while `transaction.lock` exists and says to run `tx rollback`. But both
@@ -2737,14 +2777,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that says which one failed. This blocked driving the HEAD-encryption fix
   above end to end.
 
-- **`swarm/leases/<name>.json` has two writers that disagree about its type.**
-  `swarm.rs:175` writes a typed `FileLease`; `intent.rs:235` writes an ad-hoc
-  `serde_json::json!` object into the same directory, under a name produced by
-  the same `lease_file_name`. The readers disagree too: `swarm.rs` parses
-  `FileLease`, `intent.rs` parses an untyped `Value`. Both paths refuse while
-  the file exists, so a shape mismatch would be a lease that one half of the
-  code can take and the other cannot release. Not yet driven; the four fields
-  look compatible on inspection, which is not the same as a shared type.
+- **`swarm lease-list` can report a state the lease system forbids.** It
+  counted two unexpired leases on one path, held by different agents, as
+  `2 lease(s)` -- the condition that produced the divergence fixed above. The
+  cause is gone, but the reporter still has no notion of an impossible state,
+  so the next way to produce one will be just as quiet. Same shape as `status`
+  answering `clean: true`: the canary has to be able to say "this cannot be".
+
+- **The transport HEAD endpoint reads HEAD without decrypting it.**
+  `serve.rs:697` reads `<metadata>/HEAD` with a raw `read_to_string`. The raw
+  symbolic form is the right *contract* here -- `clone.rs:141` parses the
+  `ref: refs/heads/` prefix, so `core::refs::read_head`, which resolves to a
+  hash, would be wrong -- but the read bypasses `read_ref_file`, so an
+  encrypted repository serves ciphertext. `transport.rs:300`
+  (`read_remote_head`, the `file://` path) has the same read. Not yet driven;
+  driving it needs an encrypted repository, which `migrate-encryption` still
+  blocks (below).
+
+- **`clone` silently substitutes `main` for a remote HEAD it cannot read.**
+  `clone.rs:141-147`: anything not starting with `ref: refs/heads/` falls to
+  `"main"`. That is a default colliding with a real value -- the ciphertext
+  case above lands here, and so does a detached remote HEAD. If the remote
+  happens to have a `main`, `clone` checks it out and reports it as the
+  remote's default branch; if it does not, `head_branch` stays `None`, which
+  is the separately listed count-truthfulness item.
 
 - **`clone` writes the `remotes` file as an ad-hoc JSON value.**
   `clone.rs:117` builds it with `serde_json::json!` while `remote.rs:19` reads

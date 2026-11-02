@@ -6,6 +6,7 @@
 //! because they declare non-overlapping scopes.
 
 use crate::core::find_repo_root;
+use crate::core::lease::FileLease;
 use crate::errors::LitError;
 use crate::response::IntentResponse;
 use serde::{Deserialize, Serialize};
@@ -144,21 +145,6 @@ fn scopes_overlap(a: &[String], b: &[String]) -> Vec<String> {
     overlaps
 }
 
-/// The lease file name for a scope path.
-fn lease_file_name(path: &str) -> String {
-    let sanitized: String = path
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' || c == '.' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    format!("{}.json", sanitized)
-}
-
 /// Auto-acquire swarm leases for intent scope paths.
 ///
 /// Returns the paths it could **not** lease, each with the reason. The caller
@@ -174,9 +160,7 @@ fn lease_file_name(path: &str) -> String {
 /// `let _ = fs::write(...)`, so a lease that was never written was
 /// indistinguishable from one that was.
 fn auto_acquire_leases(repo_root: &Path, agent: &str, scope: &[String]) -> Vec<String> {
-    let leases_dir = crate::core::layout::metadata_dir(repo_root)
-        .join("swarm")
-        .join("leases");
+    let leases_dir = crate::core::lease::leases_dir(repo_root);
     let mut unleased = Vec::new();
     if let Err(e) = fs::create_dir_all(&leases_dir) {
         return scope
@@ -187,13 +171,19 @@ fn auto_acquire_leases(repo_root: &Path, agent: &str, scope: &[String]) -> Vec<S
     let now = chrono::Utc::now().timestamp();
     let duration = 3600i64; // 1 hour default
     for path in scope {
-        let lease_file = leases_dir.join(lease_file_name(path));
+        let lease_file = leases_dir.join(crate::core::lease::lease_file_name(path));
         if lease_file.exists() {
             // A lease file that cannot be read or parsed must not be read as
             // absent: whether another agent holds the path is unknown, and
             // granting on unknown is how two agents end up on one file.
+            //
+            // Parsed as `FileLease`, not as an untyped `Value`. Reading it
+            // untyped meant this half of the code never had to agree with
+            // `swarm.rs` about the shape, and a `Value` that happens to lack
+            // `expires_at` read as `unwrap_or(0)`, i.e. as an expired lease,
+            // i.e. as free.
             let existing = match fs::read_to_string(&lease_file) {
-                Ok(data) => match serde_json::from_str::<serde_json::Value>(&data) {
+                Ok(data) => match serde_json::from_str::<FileLease>(&data) {
                     Ok(v) => Some(v),
                     Err(e) => {
                         unleased.push(format!(
@@ -214,24 +204,21 @@ fn auto_acquire_leases(repo_root: &Path, agent: &str, scope: &[String]) -> Vec<S
                 }
             };
             if let Some(existing) = existing {
-                if existing.get("agent_id").and_then(|v| v.as_str()) != Some(agent)
-                    && existing
-                        .get("expires_at")
-                        .and_then(|v| v.as_i64())
-                        .unwrap_or(0)
-                        > now
-                {
+                if existing.blocks(path, agent, now) {
                     unleased.push(format!("{} (already leased by another agent)", path));
                     continue;
                 }
             }
         }
-        let lease = serde_json::json!({
-            "agent_id": agent,
-            "path": path,
-            "acquired_at": now,
-            "expires_at": now + duration,
-        });
+        // The same type `swarm.rs` writes. This was an ad-hoc `json!` object
+        // whose four fields matched `FileLease` by inspection -- which is not
+        // the same as being the same type, and is not what kept them matching.
+        let lease = FileLease {
+            agent_id: agent.to_string(),
+            path: path.clone(),
+            acquired_at: now,
+            expires_at: now + duration,
+        };
         let body = match serde_json::to_string_pretty(&lease) {
             Ok(b) => b,
             Err(e) => {
@@ -259,15 +246,13 @@ fn auto_acquire_leases(repo_root: &Path, agent: &str, scope: &[String]) -> Vec<S
 /// behind blocks another agent for as long as it has to run, so "leases
 /// released" must not be said unless they were.
 fn auto_release_leases(repo_root: &Path, agent: &str, scope: &[String]) -> Vec<String> {
-    let leases_dir = crate::core::layout::metadata_dir(repo_root)
-        .join("swarm")
-        .join("leases");
+    let leases_dir = crate::core::lease::leases_dir(repo_root);
     let mut unreleased = Vec::new();
     if !leases_dir.exists() {
         return unreleased;
     }
     for path in scope {
-        let lease_file = leases_dir.join(lease_file_name(path));
+        let lease_file = leases_dir.join(crate::core::lease::lease_file_name(path));
         if !lease_file.exists() {
             continue;
         }
@@ -278,14 +263,14 @@ fn auto_release_leases(repo_root: &Path, agent: &str, scope: &[String]) -> Vec<S
                 continue;
             }
         };
-        let existing = match serde_json::from_str::<serde_json::Value>(&data) {
+        let existing = match serde_json::from_str::<FileLease>(&data) {
             Ok(v) => v,
             Err(e) => {
                 unreleased.push(format!("{} (its lease file cannot be parsed: {})", path, e));
                 continue;
             }
         };
-        if existing.get("agent_id").and_then(|v| v.as_str()) != Some(agent) {
+        if existing.agent_id != agent {
             // Another agent's lease is not ours to remove, and that is not a
             // failure to report as one.
             continue;

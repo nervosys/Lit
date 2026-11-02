@@ -2112,6 +2112,37 @@ sweep is a bound on a risk**, and bounds are what let the next round stop
 worrying about something. The ones that are wasted are the sweeps whose
 question an opinion could have answered.
 
+### A fix is how a duplicated rule turns into a bug
+
+The `swarm`/`intent` lease divergence is the cleanest example this release has
+produced of why duplication matters, because the duplication was harmless
+until someone did the right thing.
+
+Two files each had a private `lease_file_name`. Identical, both correct. Then
+one was found to be non-injective and was fixed to hash the path. That commit
+was good: it closed three wrong answers. It also silently severed the lease
+system in half, because the other copy was not in the diff and nothing
+connected them. From then on `intent` and `swarm` leased the same path into
+different files and each reported success.
+
+So the risk of a duplicated rule is not that both copies are wrong. It is that
+**a correct change to one copy is indistinguishable from a bug in the pair**,
+and the author of that change has no way to see it: the fix was local, tested,
+and complete by every measure available at the call site.
+
+What would have caught it: nothing at the time of either write. The only
+remedy is structural, and it is the rule already recorded for the `restore`
+helpers -- make a helper shared at its *first* caller, not its second. That
+goes double for a rule governing a file on disk: the file is the contract, and
+a contract with two authors has no author.
+
+The witness is worth noting separately. `swarm lease-list` printed two
+unexpired leases on one path, held by different agents, and called it
+`2 lease(s)`. A reporter that can display a state the system is supposed to
+make impossible should say so rather than count it -- the same lesson as
+`status` answering `clean: true` over a repository whose index had been left
+behind. Listed under loose ends.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind
