@@ -1278,6 +1278,26 @@ impl LitError {
                     "Nothing was recorded, so there is no remote to remove",
                 ]
             }
+            // The two rebase history refusals.
+            LitError::General(msg) | LitError::InvalidInput(msg)
+                if msg.contains("is not an ancestor of") =>
+            {
+                vec![
+                    "The commits to replay could not be determined, so nothing was replayed and the branch has not moved",
+                    "This is refused rather than guessed: replaying from the wrong point duplicates every shared commit under a new hash, and the duplicate history looks like real history",
+                    "`log` on both the branch and its upstream shows where they actually diverge",
+                ]
+            }
+            LitError::General(msg) | LitError::InvalidInput(msg)
+                if msg.contains("share no common commit") =>
+            {
+                vec![
+                    "A rebase replays the commits unique to this branch onto another, which needs a point where the two histories meet",
+                    "These two have none, so one of them is probably an unrelated repository that was fetched or imported into this one",
+                    "Nothing was replayed and the branch has not moved",
+                    "`merge` is also refused between unrelated histories; there is no `--allow-unrelated` equivalent",
+                ]
+            }
             // An explicitly named metadata path handed to `add`.
             LitError::InvalidInput(msg) | LitError::General(msg)
                 if msg.contains("is inside a repository metadata directory") =>

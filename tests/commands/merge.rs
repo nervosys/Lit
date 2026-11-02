@@ -56,38 +56,6 @@ fn test_merge_fast_forward() {
     assert!(!resp.has_conflicts, "Should have no conflicts");
 }
 
-/// The paths a commit's tree actually holds.
-///
-/// The three tests below exist because the response fields were the only thing
-/// the old `test_merge_fast_forward` checked, and all three of them --
-/// `merged`, `fast_forward`, `has_conflicts` -- are literals in `merge.rs`. A
-/// test that reads only those asserts that `true` is `true`, and it passed
-/// throughout the entire period in which a fast-forward merge changed no files
-/// at all.
-fn paths_in_commit(repo_root: &std::path::Path, commit_hash: &str) -> Vec<String> {
-    use ironvcs::core::{Object, ObjectHash};
-
-    let store = ironvcs::storage::ObjectStore::new(repo_root);
-    let commit = match store
-        .read(&ObjectHash::from_hex(commit_hash.to_string()))
-        .unwrap()
-    {
-        Object::Commit(c) => c,
-        _ => panic!("{} is not a commit", commit_hash),
-    };
-    let tree = match store.read(&commit.tree).unwrap() {
-        Object::Tree(t) => t,
-        _ => panic!("commit {} does not name a tree", commit_hash),
-    };
-    let mut paths: Vec<String> = ironvcs::core::diff::collect_tree_blobs(&tree, &store, "")
-        .unwrap()
-        .into_iter()
-        .map(|(path, _hash, _mode)| path)
-        .collect();
-    paths.sort();
-    paths
-}
-
 #[test]
 fn a_fast_forward_merge_puts_the_merged_file_on_disk() {
     let temp = init_test_repo();
@@ -143,7 +111,7 @@ fn a_commit_after_a_fast_forward_merge_keeps_the_merged_file() {
     create_commit(temp.path(), "test.txt", "changed", "Work after the merge");
 
     let head = ironvcs::core::read_head(temp.path()).unwrap();
-    let paths = paths_in_commit(temp.path(), &head);
+    let paths = super::test_helpers::paths_in_commit(temp.path(), &head);
     assert!(
         paths.contains(&"feature.txt".to_string()),
         "the commit after a merge must still contain the merged file, got {:?}",
@@ -183,7 +151,7 @@ fn a_true_merge_puts_both_sides_on_disk() {
 
     let head = ironvcs::core::read_head(temp.path()).unwrap();
     assert_eq!(
-        paths_in_commit(temp.path(), &head),
+        super::test_helpers::paths_in_commit(temp.path(), &head),
         vec![
             "base.txt".to_string(),
             "ours.txt".to_string(),

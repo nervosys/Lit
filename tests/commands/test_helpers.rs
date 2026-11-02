@@ -62,3 +62,36 @@ impl Drop for CwdGuard {
         }
     }
 }
+
+/// The paths a commit's tree actually holds.
+///
+/// Written for the `merge` regression tests and moved here the moment `rebase`
+/// needed the same thing, which is the rule this release keeps relearning: the
+/// second copy gets written because the first one was private.
+///
+/// It exists because response fields are the wrong thing to assert on. A test
+/// that reads `resp.merged` is reading a literal from the source; a test that
+/// reads this is reading what the command actually recorded.
+pub fn paths_in_commit(repo_root: &Path, commit_hash: &str) -> Vec<String> {
+    use ironvcs::core::{Object, ObjectHash};
+
+    let store = ironvcs::storage::ObjectStore::new(repo_root);
+    let commit = match store
+        .read(&ObjectHash::from_hex(commit_hash.to_string()))
+        .unwrap()
+    {
+        Object::Commit(c) => c,
+        _ => panic!("{} is not a commit", commit_hash),
+    };
+    let tree = match store.read(&commit.tree).unwrap() {
+        Object::Tree(t) => t,
+        _ => panic!("commit {} does not name a tree", commit_hash),
+    };
+    let mut paths: Vec<String> = ironvcs::core::diff::collect_tree_blobs(&tree, &store, "")
+        .unwrap()
+        .into_iter()
+        .map(|(path, _hash, _mode)| path)
+        .collect();
+    paths.sort();
+    paths
+}

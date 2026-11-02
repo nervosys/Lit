@@ -90,8 +90,7 @@ pub fn execute_at(
         // The loss came one step later: the next `commit` builds its tree from
         // that index, so it wrote a tree without the merged branch's files and
         // silently dropped them from history.
-        let ff_tree = get_commit_tree_hash(&store, &target_hash)?;
-        crate::core::worktree::restore_to_tree(&repo_root, &store, &ff_tree, &prev_tracked)?;
+        crate::core::worktree::restore_to_commit(&repo_root, &store, &target_hash, &prev_tracked)?;
 
         return Ok(MergeResponse {
             merged: true,
@@ -229,21 +228,6 @@ pub fn execute_at(
         file_results,
         strategy: format!("{:?}", strategy).to_lowercase(),
     })
-}
-
-/// The tree hash a commit names, without loading the tree itself.
-///
-/// `get_commit_tree` below returns the parsed `Tree`, which is what the
-/// three-way merge needs. `restore_to_tree` takes a hash and reads the tree
-/// itself, so the fast-forward path needs the hash and nothing more.
-fn get_commit_tree_hash(
-    store: &ObjectStore,
-    commit_hash: &ObjectHash,
-) -> Result<ObjectHash, crate::errors::LitError> {
-    match store.read(commit_hash)? {
-        Object::Commit(c) => Ok(c.tree),
-        _ => Err("Not a commit".into()),
-    }
 }
 
 fn get_commit_tree(

@@ -61,8 +61,11 @@ fn rebase_noninteractive(
         None => base_hash.clone(),
     };
 
-    // Collect commits to replay: HEAD back to (but not including) base
-    let commits_to_replay = collect_commits_since(&store, &head_hash, &base_hash)?;
+    // Replay only what is unique to this branch. Walking back to the
+    // upstream tip instead duplicated the entire shared history; see
+    // `collect_commits_since`.
+    let stop = fork_point(&store, &head_hash, &base_hash)?;
+    let commits_to_replay = collect_commits_since(&store, &head_hash, &stop)?;
 
     if commits_to_replay.is_empty() {
         return Ok(RebaseResponse {
@@ -99,12 +102,27 @@ fn rebase_noninteractive(
         replayed += 1;
     }
 
+    // Read before the ref moves, so the restore knows what to remove.
+    let prev_tracked = crate::core::worktree::tracked_paths(repo_root, "this rebase");
+
     // Update branch ref
     write_ref(
         repo_root,
         &format!("heads/{}", current_branch),
         &current_parent,
     )?;
+
+    // Put the rebased content on disk.
+    //
+    // This moved the branch ref and reported `rebased_commits: N` without
+    // touching the working tree or the index, so the files stayed as they were
+    // before the rebase while the branch pointed at the replayed commits.
+    // `status` then reported clean, because it compares the working tree
+    // against the index and both were stale together. The next commit built
+    // its tree from that index and discarded everything the rebase had pulled
+    // in -- the same chain as the `merge` defect fixed alongside this one.
+    let final_commit = ObjectHash::from_hex(current_parent.clone());
+    crate::core::worktree::restore_to_commit(repo_root, &store, &final_commit, &prev_tracked)?;
 
     // Clean up rebase state
     cleanup_rebase_state(repo_root)?;
@@ -132,7 +150,8 @@ fn rebase_interactive(
     let head_hash = read_head(repo_root)?;
     let current_branch = get_current_branch(repo_root)?;
 
-    let commits = collect_commits_since(&store, &head_hash, &base_hash)?;
+    let stop = fork_point(&store, &head_hash, &base_hash)?;
+    let commits = collect_commits_since(&store, &head_hash, &stop)?;
 
     if commits.is_empty() {
         return Ok(RebaseResponse {
@@ -261,7 +280,13 @@ fn rebase_continue(repo_root: &std::path::Path) -> Result<RebaseResponse, crate:
         }
     }
 
+    let prev_tracked = crate::core::worktree::tracked_paths(repo_root, "this rebase");
+
     write_ref(repo_root, &format!("heads/{}", branch), &current_parent)?;
+
+    // Same omission as the non-interactive path above.
+    let final_commit = ObjectHash::from_hex(current_parent.clone());
+    crate::core::worktree::restore_to_commit(repo_root, &store, &final_commit, &prev_tracked)?;
 
     cleanup_rebase_state(repo_root)?;
 
@@ -290,8 +315,19 @@ fn rebase_abort(repo_root: &std::path::Path) -> Result<RebaseResponse, crate::er
         .trim()
         .to_string();
 
+    let prev_tracked = crate::core::worktree::tracked_paths(repo_root, "this rebase abort");
+
     // Restore original HEAD
     write_ref(repo_root, &format!("heads/{}", branch), &orig_head)?;
+
+    // And the working tree with it. The message below says "HEAD restored to
+    // original position", which was true of the ref and of nothing else: an
+    // abort left whatever files the abandoned rebase had produced, so the one
+    // command whose entire purpose is to undo left the damage in place and
+    // reported success.
+    let store = ObjectStore::new(repo_root);
+    let orig = ObjectHash::from_hex(orig_head.clone());
+    crate::core::worktree::restore_to_commit(repo_root, &store, &orig, &prev_tracked)?;
 
     cleanup_rebase_state(repo_root)?;
 
@@ -304,17 +340,32 @@ fn rebase_abort(repo_root: &std::path::Path) -> Result<RebaseResponse, crate::er
     })
 }
 
+/// The commits unique to `head`, walking back to but not including `stop`.
+///
+/// `stop` must be an ancestor of `head` -- in practice the merge base, which
+/// [`fork_point`] computes. Passing the upstream *tip* instead is what this
+/// used to get, and it is only an ancestor of `head` when the branch has not
+/// diverged, which is exactly the case where a rebase has nothing to do. For
+/// any genuinely divergent branch the walk never matched, ran to the root, and
+/// returned the whole history, which was then replayed on top of the upstream.
+/// A three-commit shared history came back with every one of those commits
+/// duplicated under a new hash, and `rebased_commits` reported the duplication
+/// as the work done.
+///
+/// Reaching the root without finding `stop` is now an error. It cannot happen
+/// when `stop` is a merge base, and that is the point: the condition that used
+/// to produce a silently wrong answer produces a refusal instead.
 fn collect_commits_since(
     store: &ObjectStore,
     head: &str,
-    base: &str,
+    stop: &str,
 ) -> Result<Vec<(String, Commit)>, String> {
     let mut commits = Vec::new();
     let mut current = head.to_string();
 
     loop {
-        if current == base {
-            break;
+        if current == stop {
+            return Ok(commits);
         }
 
         let hash = ObjectHash::from_hex(current.clone());
@@ -328,11 +379,39 @@ fn collect_commits_since(
 
         match parent {
             Some(p) => current = p,
-            None => break,
+            None => {
+                return Err(format!(
+                    "The rebase stop commit {} is not an ancestor of {}, so the commits to \
+                     replay cannot be determined. Refusing rather than replaying the whole \
+                     history, which would duplicate every shared commit.",
+                    &stop[..16.min(stop.len())],
+                    &head[..16.min(head.len())]
+                ))
+            }
         }
     }
+}
 
-    Ok(commits)
+/// Where `head` and `upstream` diverged.
+///
+/// This is the commit a rebase must replay from. Unrelated histories have no
+/// fork point and are refused: replaying onto an unrelated root would graft
+/// one project's history onto another's and report success.
+fn fork_point(
+    store: &ObjectStore,
+    head: &str,
+    upstream: &str,
+) -> Result<String, crate::errors::LitError> {
+    let head_hash = ObjectHash::from_hex(head.to_string());
+    let upstream_hash = ObjectHash::from_hex(upstream.to_string());
+    match crate::core::merge::find_merge_base(store, &head_hash, &upstream_hash)? {
+        Some(base) => Ok(base.to_string()),
+        None => Err(crate::errors::LitError::general(format!(
+            "{} and {} share no common commit, so there is no point to rebase from",
+            &head[..16.min(head.len())],
+            &upstream[..16.min(upstream.len())]
+        ))),
+    }
 }
 
 /// The refusal for a path three commits disagree about.

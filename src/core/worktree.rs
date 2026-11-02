@@ -89,6 +89,37 @@ pub fn restore_to_tree(
     Ok(())
 }
 
+/// The tree hash a commit names, without loading the tree itself.
+///
+/// Three commands wanted this and `merge` had grown a private copy
+/// (`get_commit_tree_hash`) within a day of the first one needing it. Putting
+/// it here is the cheap half of the recurring lesson in this release: the
+/// duplicate is written beside the original because the original is private,
+/// not because anyone decided two were needed.
+pub fn commit_tree_hash(
+    store: &ObjectStore,
+    commit_hash: &ObjectHash,
+) -> Result<ObjectHash, LitError> {
+    match store.read(commit_hash)? {
+        Object::Commit(c) => Ok(c.tree),
+        _ => Err(format!("Expected a commit object for {}", commit_hash).into()),
+    }
+}
+
+/// Make the working tree and the index match the tree a *commit* names.
+///
+/// The common case: every caller that moves HEAD onto a commit has to put that
+/// commit's content on disk, and each one was writing the same two lines.
+pub fn restore_to_commit(
+    repo_root: &Path,
+    store: &ObjectStore,
+    commit_hash: &ObjectHash,
+    previously_tracked: &[String],
+) -> Result<(), LitError> {
+    let tree_hash = commit_tree_hash(store, commit_hash)?;
+    restore_to_tree(repo_root, store, &tree_hash, previously_tracked)
+}
+
 /// Delete directories left empty by a removal, up to but never including
 /// `repo_root`.
 ///

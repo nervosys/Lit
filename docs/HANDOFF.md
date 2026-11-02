@@ -1899,6 +1899,81 @@ Same shape as the `is_ssh_url` lesson earlier in this release, one level up: the
 format cared where, and this one asked whether a component occurred anywhere
 when the rule cared which root it was under. Both read correctly as English.
 
+### A stop condition that is right exactly when the work is a no-op
+
+`rebase` walked back from HEAD until it reached the stop commit by identity,
+and was handed the upstream *tip* as that stop. Read as English this is
+reasonable: replay everything since the upstream. The tip is an ancestor of
+HEAD only when the branch has not diverged -- and a branch that has not
+diverged is a branch with nothing to rebase. So the stop condition was correct
+in precisely the cases where the loop had no work, and wrong in every case
+where it did.
+
+That is a shape worth naming, because it defeats the ordinary defence. A
+smoke test passes: rebase a branch that is simply ahead of its upstream and the
+answer is right. The defect appears only on divergence, which is the entire
+reason the command exists. **When a guard is correct on the degenerate input,
+testing the degenerate input tells you nothing.**
+
+The failure mode was also the worst available. Not an error, not a refusal: the
+walk ran to the root and returned the whole history, which was replayed on top
+of the upstream and committed. Three shared commits came back as six, each
+duplicate a real commit with a real hash and a plausible message. There is no
+later check that would notice, because duplicated history is well-formed
+history.
+
+Two things in the fix are deliberate. The stop is now the merge base, so it is
+an ancestor by construction rather than by luck. And `collect_commits_since`
+refuses when it reaches the root without finding the stop -- a condition that
+can no longer occur, which is the point of adding it: **the input that used to
+yield a silently wrong answer now yields a refusal**, so if the invariant is
+ever broken again it surfaces as an error instead of as corrupt history.
+
+### `--abort` was the one command that had to restore, and restored a pointer
+
+`rebase --abort` wrote the branch ref back to its original commit and reported
+"HEAD restored to original position". The ref was restored. The working tree
+and index were not, so the files the abandoned rebase had produced stayed
+exactly where they were.
+
+Worth recording separately from the other three tree-write omissions in this
+release because of the asymmetry in cost. A missing restore in `merge` or
+`rebase` leaves a caller in a state they did not ask for. A missing restore in
+`abort` leaves them there *after they asked to be returned*, and the message
+told them they had been. An undo that reports success and undoes a pointer is
+worse than no undo, because no undo is honest about what the caller still has
+to clean up.
+
+The general form: **a command whose contract is "put things back" has to be
+tested against the thing, not the bookkeeping.** The ref was the bookkeeping.
+
+### The duplicate gets written because the original is private
+
+Three times in two days, in this release: `core::diff::collect_tree_files` had
+a hand-rolled twin; `merge` grew a private `get_commit_tree_hash` and `rebase`
+needed the same function one commit later; the test helper `paths_in_commit`
+was written for `merge`'s regression tests and wanted by `rebase`'s within the
+hour.
+
+None of these was a failure of discipline. In each case the author needed a
+four-line function, looked for one, did not find one in a public place, and
+wrote it -- which is the correct local decision every single time. The second
+copy is created by the *visibility* of the first, not by the care of the person
+writing it.
+
+So the cheap intervention is not "search harder before writing a helper". It is
+**to put a helper somewhere public the first time, even when there is exactly
+one caller.** A private four-line function in a command module is a near-certain
+future duplicate; the same function in `core::worktree` costs one `pub` and a
+doc comment. The two added this round, `commit_tree_hash` and
+`restore_to_commit`, were both extracted on their second caller, which is one
+caller later than it should have been.
+
+The expensive version of this lesson is already recorded above: the
+`collect_tree_files` twin and the `reset::move_head` copies drifted apart
+before anyone noticed they were copies, and drift is what turns a duplicate
+from redundancy into a defect.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

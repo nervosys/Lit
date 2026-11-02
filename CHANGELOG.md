@@ -202,6 +202,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`rebase` replayed the entire shared history, duplicating every commit the
+  two branches had in common.** `collect_commits_since` walked back from HEAD
+  until it hit the stop commit *by identity*, and the stop commit it was given
+  was the upstream **tip**. A tip is only an ancestor of HEAD when the branch
+  has not diverged -- which is precisely the case where a rebase has nothing to
+  do. For any genuinely divergent branch the walk never matched, ran to the
+  root, and returned the whole history to be replayed on top of the upstream.
+
+  Driven: three shared commits plus one commit unique to `feature`, rebased
+  onto `main`. Reported `rebased_commits: 4` where 1 is correct, and produced
+  an eight-commit history in which `shared1`, `shared2` and `shared3` each
+  appeared twice under different hashes. A branch that was merely *behind* its
+  upstream, with no commits of its own, had its shared commit duplicated too
+  and was reported as a successful rebase of one commit.
+
+  The stop is now the merge base, via a new `fork_point` that refuses when two
+  histories share no commit at all. `collect_commits_since` also refuses when
+  it reaches the root without finding the stop commit: that cannot happen with
+  a merge base, which is the point -- the condition that used to produce a
+  silently wrong answer now produces a refusal. Both refusals have
+  `suggestions()` arms. The unrelated-histories one is defensive: `resolve_rev`
+  rejects an unknown revision before `fork_point` is reached, so no caller
+  observed it in testing.
+
+  After the fix the same scenario reports `rebased_commits: 1` and a linear
+  five-commit history. The two non-divergent cases were checked for regression:
+  a branch ahead of its upstream still replays its own commits and nothing
+  else, and a branch behind it reports "nothing to rebase".
+
+- **`rebase` moved the branch ref without writing the working tree or the
+  index, on all three of its paths.** Same defect and same consequence as
+  `merge` above: the files stayed as they were while the branch pointed at the
+  replayed commits, `status` reported clean because it compares the working
+  tree against the index and both were stale together, and the next commit
+  built its tree from that index and discarded everything the rebase had
+  brought in. Driven: after rebasing onto `main`, `main.txt` was absent from
+  disk and from the commit that followed.
+
+  `rebase --abort` was the sharpest case. Its message reads "HEAD restored to
+  original position", which was true of the ref and of nothing else -- the one
+  command whose entire purpose is to undo left the abandoned rebase's files in
+  place and reported success. All three paths now restore through
+  `core::worktree::restore_to_commit`. The abort restore is a guarantee rather
+  than a fix for an observed symptom: `rebase` refuses a conflict before moving
+  any ref, so the reachable case is an interactive rebase that has already
+  advanced the branch.
+
+- **Two shared helpers, replacing copies written within a day of each other.**
+  `core::worktree::commit_tree_hash` and `restore_to_commit`. `merge` had
+  grown a private `get_commit_tree_hash` in the previous commit of this
+  release, and `rebase` needed the same thing in this one; the test helper
+  `paths_in_commit` went the same way and now lives in
+  `tests/commands/test_helpers.rs`. Both copies existed because the original
+  was private, not because anyone decided two were wanted.
+
 - **`merge` never wrote the working tree, and the next commit dropped the
   merged branch from history.** Both writing paths moved the ref and returned
   `merged: true` without touching the working tree or the index. A
@@ -2565,6 +2620,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own uncommitted changes. HEAD-last is the safer order and two paths already
   use it; `checkout_commit` reads no HEAD, so this is a reordering rather than a
   redesign.
+
+- **The whole conflict-resolution workflow is unusable, and finishing a merge
+  discards every file unique to the merged branch.** Two defects found together
+  while driving `merge` into conflict; both proven, neither fixed yet.
+
+  `core::merge::FileMergeResult::conflicts` carries
+  `#[serde(skip_serializing_if = "Vec::is_empty")]` and **no
+  `#[serde(default)]`**. So `merge` writes a `conflicts.json` whose clean and
+  added entries omit the field, and `resolve` -- which deserializes that file
+  at the top of `execute`, before dispatching any subcommand -- cannot read it
+  back. Any merge with at least one non-conflicting file therefore produces a
+  conflict state that no `resolve` subcommand can open. Proven minimally: with
+  `"conflicts": []` added to each entry by hand and nothing else changed, the
+  same `resolve` invocation parses and runs.
+
+  The repository is wedged while that state exists, because a second `merge` is
+  refused on sight of `conflicts.json` -- correctly, and it is the guard that
+  makes this a dead end rather than a nuisance. The refusal's own suggestions
+  name the manual escape, which is deleting the merge state directory.
+
+  With the field hand-added, the workflow runs to completion and exposes the
+  second defect: `resolve --finish` built a merge commit containing
+  `conflicted.txt` and `shared.txt` but **not** `theirs_only.txt`, a file
+  present only on the merged branch and listed in merge's own `conflicts.json`
+  as `{"path":"theirs_only.txt","status":"added"}`. `finalize_merge` builds its
+  tree from the index, and nothing ever put the non-conflicting incoming files
+  into the index or the working tree: `merge`'s conflict path writes only
+  `conflicts.json` and `MERGE_HEAD`.
+
+  `merge_trees` already computes the full merged entry set, including those
+  added files, and then throws the tree away whenever there are unresolved
+  conflicts under the recursive strategy (`tree: None`). All four consumers
+  check `has_conflicts` and never read `tree` on that path, so building it and
+  staging it is available. `finalize_merge` also moves the ref without writing
+  the working tree, which is the same omission as `merge` and `rebase`.
 
 - **`status` never compares HEAD against the index, so a divergence between
   them is invisible.** It compares the working tree against the index and the
