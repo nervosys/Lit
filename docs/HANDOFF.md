@@ -1974,6 +1974,75 @@ The expensive version of this lesson is already recorded above: the
 before anyone noticed they were copies, and drift is what turns a duplicate
 from redundancy into a defect.
 
+### `skip_serializing_if` is half of a round trip
+
+`FileMergeResult::conflicts` had `#[serde(skip_serializing_if =
+"Vec::is_empty")]` and no `#[serde(default)]`. That is a type which can be
+written and cannot be read: the writer omits the field, the reader requires it.
+`merge` wrote `conflicts.json` and `resolve` could not open it, so a merge
+conflict made the repository unusable -- and because a second `merge` is
+refused while that state exists, correctly, the broken command became a dead
+end rather than a nuisance.
+
+The attribute is not wrong. Omitting an empty list is a reasonable thing to
+want. What is wrong is adding half of a symmetric pair, and the asymmetry is
+easy to miss because **each attribute reads as a complete thought on its own.**
+`skip_serializing_if` says "leave it out when empty" and that sentence is
+finished; nothing in it suggests a second attribute is outstanding. The rule
+worth keeping is mechanical: `skip_serializing_if` and `default` go in
+together, and a `skip_serializing_if` with no `default` is a defect on sight,
+without needing to know who reads the file.
+
+Two things about how it was found. It did not show up in any sweep of counts or
+claims, because nothing lies here -- the refusal `resolve` produced was
+accurate and its suggestions were good. It showed up by *driving the workflow
+to its end* instead of to its first success, which is also how the merge and
+rebase tree-write defects surfaced. And the minimal proof was the cheap part:
+adding `"conflicts": []` to each entry by hand, changing nothing else, and
+watching the same invocation start working. **A one-field edit to the data is a
+stronger diagnosis than any amount of reading the deserializer.**
+
+### Thrown-away work is a data-loss bug waiting for a caller
+
+`merge_trees` computed a complete merged entry set -- non-conflicting paths
+merged, additions from both sides included, conflicted paths holding ours as a
+placeholder -- and then discarded the tree whenever conflicts remained, on the
+reading that an unfinished merge has no tree.
+
+That reading is defensible and the consequence was not: `merge`'s conflict path
+had nothing to stage, so the index never learned about the incoming files, and
+`resolve --finish` built its commit from that index and dropped every file that
+existed only on the merged branch. The tool had enumerated those files in
+`conflicts.json` as `added` moments before losing them.
+
+The general shape: **a function that computes the right answer and then
+returns `None` is indistinguishable, at the call site, from one that could not
+compute it at all.** The caller has no way to tell "there is no tree" from
+"there is a tree and I
+decided you did not want it", so it writes the code for the first reading. If
+the work is already done, hand it over and let a separate flag say what state
+it is in -- which is what `has_conflicts` was already doing, and why every
+consumer kept working unchanged when the tree became unconditional.
+
+### My own gate was the weak link twice
+
+Two false signals from the gate script in two rounds, both of them the
+release's own theme turned back on my tooling.
+
+First, the summary line printed `passed=0` beside `test_rc=0`, because the awk
+field index pointed at the word "passed" instead of the number before it. The
+suite was green; the count was a fabrication. Second, a `FMT_DIRTY` run
+continued into clippy and tests and exited 0, so the overall result read as a
+pass unless the first line was read.
+
+Neither corrupted anything, because in both cases I summed the log directly
+before believing the summary. That is the only reason to record them: **the
+check that guards a commit needs to fail louder than the thing it checks.** A
+summary that can disagree with its own log, or a gate stage that can fail
+without failing the gate, is a claim about the tree that nobody verified -- the
+same defect class this release has spent nine commits removing from the tool.
+Subsequent gates exit non-zero on a dirty format.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

@@ -202,6 +202,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A merge conflict wedged the repository: `merge` wrote a conflict list that
+  `resolve` could not read.** `core::merge::FileMergeResult::conflicts`
+  carried `#[serde(skip_serializing_if = "Vec::is_empty")]` and no
+  `#[serde(default)]`. `merge` serializes that list to
+  `<metadata>/merge/conflicts.json`, where every clean, added or deleted entry
+  omits the field; `resolve` deserializes the same file at the top of
+  `execute`, before dispatching any subcommand, and serde requires a field that
+  has no default.
+
+  So any merge with at least one non-conflicting file produced a conflict state
+  that no `resolve` subcommand could open, and there was no way forward: a
+  second `merge` is refused on sight of `conflicts.json`, correctly, which is
+  what turned a broken command into a dead end. The only escape was deleting
+  the merge state by hand, which the refusal's own suggestions named.
+
+  Proven minimally before fixing: with `"conflicts": []` added to each entry by
+  hand and nothing else changed, the same `resolve` invocation parsed and ran.
+  `#[serde(default)]` is now on the field. **A `skip_serializing_if` is half of
+  a round trip** -- the other half is the `default`, and the two have to be
+  added together.
+
+- **Finishing a conflicted merge discarded every file that existed only on the
+  merged branch.** `merge`'s conflict path wrote `conflicts.json` and
+  `MERGE_HEAD` and nothing else, so the index still held only our side.
+  `resolve --finish` builds its tree from that index, which meant a file
+  present only on the incoming branch was dropped from the merge commit --
+  having been listed in `conflicts.json` as `"status":"added"` moments earlier.
+
+  `merge_trees` had already computed the complete merged entry set, including
+  those additions, and then threw the tree away whenever conflicts remained
+  under the recursive strategy. It now always builds it: `has_conflicts`
+  remains the signal that a merge is unfinished, and all four consumers already
+  branch on that before reading `tree`. `merge`'s conflict path stages the
+  result, so the index describes the whole merge while the conflicts are
+  settled, and `resolve --finish` additionally writes the tree it commits --
+  the same omission fixed in `merge` and `rebase`.
+
+  Conflicted paths are staged holding our content, which is what they already
+  had on disk; the conflict list, not the file content, records that a decision
+  is outstanding. Verified that `resolve --finish` is still refused while any
+  entry remains a conflict, and that both `--strategy=ours` and
+  `--strategy=theirs` produce the chosen side.
+
+  Driven end to end with no hand-editing: a conflicted merge now stages
+  `theirs_only.txt`, `resolve --all --strategy=ours` settles the one conflict,
+  `resolve --finish` reports `merge_complete: true`, and both the merge commit
+  and the commit after it contain all three paths.
+
 - **`rebase` replayed the entire shared history, duplicating every commit the
   two branches had in common.** `collect_commits_since` walked back from HEAD
   until it hit the stop commit *by identity*, and the stop commit it was given
@@ -2620,41 +2668,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own uncommitted changes. HEAD-last is the safer order and two paths already
   use it; `checkout_commit` reads no HEAD, so this is a reordering rather than a
   redesign.
-
-- **The whole conflict-resolution workflow is unusable, and finishing a merge
-  discards every file unique to the merged branch.** Two defects found together
-  while driving `merge` into conflict; both proven, neither fixed yet.
-
-  `core::merge::FileMergeResult::conflicts` carries
-  `#[serde(skip_serializing_if = "Vec::is_empty")]` and **no
-  `#[serde(default)]`**. So `merge` writes a `conflicts.json` whose clean and
-  added entries omit the field, and `resolve` -- which deserializes that file
-  at the top of `execute`, before dispatching any subcommand -- cannot read it
-  back. Any merge with at least one non-conflicting file therefore produces a
-  conflict state that no `resolve` subcommand can open. Proven minimally: with
-  `"conflicts": []` added to each entry by hand and nothing else changed, the
-  same `resolve` invocation parses and runs.
-
-  The repository is wedged while that state exists, because a second `merge` is
-  refused on sight of `conflicts.json` -- correctly, and it is the guard that
-  makes this a dead end rather than a nuisance. The refusal's own suggestions
-  name the manual escape, which is deleting the merge state directory.
-
-  With the field hand-added, the workflow runs to completion and exposes the
-  second defect: `resolve --finish` built a merge commit containing
-  `conflicted.txt` and `shared.txt` but **not** `theirs_only.txt`, a file
-  present only on the merged branch and listed in merge's own `conflicts.json`
-  as `{"path":"theirs_only.txt","status":"added"}`. `finalize_merge` builds its
-  tree from the index, and nothing ever put the non-conflicting incoming files
-  into the index or the working tree: `merge`'s conflict path writes only
-  `conflicts.json` and `MERGE_HEAD`.
-
-  `merge_trees` already computes the full merged entry set, including those
-  added files, and then throws the tree away whenever there are unresolved
-  conflicts under the recursive strategy (`tree: None`). All four consumers
-  check `has_conflicts` and never read `tree` on that path, so building it and
-  staging it is available. `finalize_merge` also moves the ref without writing
-  the working tree, which is the same omission as `merge` and `rebase`.
 
 - **`status` never compares HEAD against the index, so a divergence between
   them is invisible.** It compares the working tree against the index and the

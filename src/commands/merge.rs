@@ -168,6 +168,24 @@ pub fn execute_at(
             .filter(|r| r.status == crate::core::merge::FileMergeStatus::Conflict)
             .count();
 
+        // Stage the merge so far, so finishing it commits the whole merge.
+        //
+        // Nothing used to be written here: the conflict path recorded
+        // `conflicts.json` and `MERGE_HEAD` and returned. The index therefore
+        // still held only our side, and `resolve --finish` builds its tree
+        // from the index -- so a file present only on the merged branch was
+        // dropped from the merge commit, silently, having been listed in
+        // `conflicts.json` as `added` a moment earlier.
+        //
+        // Conflicted paths are staged with our content as a placeholder, which
+        // is what they already had on disk; `resolve <file> --strategy=...`
+        // replaces them. The conflict list, not the file content, is what
+        // records that a decision is outstanding, and `resolve --finish`
+        // refuses while any entry in it is still a conflict.
+        if let Some(staged_tree) = &merge_result.tree {
+            crate::core::worktree::restore_to_tree(&repo_root, &store, staged_tree, &prev_tracked)?;
+        }
+
         return Ok(MergeResponse {
             merged: false,
             fast_forward: false,

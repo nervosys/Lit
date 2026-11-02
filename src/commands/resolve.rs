@@ -225,7 +225,7 @@ fn finalize_merge(
         .unwrap_or_else(|_| "Unknown".to_string());
 
     let commit = Commit::new(
-        tree_hash,
+        tree_hash.clone(),
         vec![head_hash, merge_head],
         author,
         "Merge commit (conflicts resolved)".to_string(),
@@ -234,8 +234,16 @@ fn finalize_merge(
     let commit_obj = Object::Commit(commit);
     let commit_hash = store.write(&commit_obj)?;
 
+    // Read before the ref moves, so the restore knows what to remove.
+    let prev_tracked = crate::core::worktree::tracked_paths(repo_root, "finishing this merge");
+
     // Move whatever HEAD is on. Detached, this used to write onto `main`.
     crate::core::refs::advance_current_ref(repo_root, commit_hash.as_str())?;
+
+    // And put the committed tree on disk. Same omission as `merge` and
+    // `rebase`: the ref moved to a commit whose content was never written, so
+    // the next commit would have been built from a stale index.
+    crate::core::worktree::restore_to_tree(repo_root, store, &tree_hash, &prev_tracked)?;
 
     // Clean up merge state
     let _ = fs::remove_dir_all(&merge_dir);

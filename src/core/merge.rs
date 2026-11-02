@@ -52,8 +52,21 @@ pub struct MergeResult {
 pub struct FileMergeResult {
     pub path: String,
     pub status: FileMergeStatus,
-    /// Conflict regions (only present if status == Conflict)
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    /// Conflict regions, empty unless `status` is `Conflict`.
+    ///
+    /// `skip_serializing_if` without `default` makes a type that can be
+    /// written and not read. `merge` serializes this list into
+    /// `<metadata>/merge/conflicts.json`, where every clean, added or deleted
+    /// entry omits the field; `resolve` deserializes the same file at the top
+    /// of `execute`, before dispatching any subcommand, and serde requires a
+    /// field with no default. So any merge with at least one non-conflicting
+    /// file produced a conflict state that no `resolve` subcommand could open,
+    /// and the repository was stuck: a second `merge` is refused while that
+    /// file exists.
+    ///
+    /// **A `skip_serializing_if` is half of a round trip.** The other half is
+    /// this `default`, and the pair has to be added together.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conflicts: Vec<ConflictRegion>,
 }
 
@@ -274,12 +287,21 @@ pub fn merge_trees(
         file_results.push(result);
     }
 
-    // Build merged tree
-    let tree_hash = if !has_conflicts || strategy != MergeStrategy::Recursive {
-        Some(build_flat_tree(store, &merged_entries)?)
-    } else {
-        None // Don't create tree when there are unresolved conflicts
-    };
+    // Build the merged tree in every case, including an unresolved conflict.
+    //
+    // This used to answer `None` for a conflicted recursive merge, on the
+    // reading that an unfinished merge has no tree. But `merged_entries` above
+    // is already complete: non-conflicting paths hold their merged hash, files
+    // added by either side are included, and a conflicted path holds *ours* as
+    // a placeholder. That is precisely the set a caller needs to stage while
+    // the conflicts are settled, and throwing it away is why finishing a
+    // conflicted merge lost every file that existed only on the merged branch
+    // -- nothing had ever put them in the index, so the tree built from the
+    // index at `resolve --finish` did not contain them.
+    //
+    // `has_conflicts` remains the signal for "this merge is not finished", and
+    // every caller already branches on it before reading `tree`.
+    let tree_hash = Some(build_flat_tree(store, &merged_entries)?);
 
     Ok(MergeResult {
         tree: tree_hash,

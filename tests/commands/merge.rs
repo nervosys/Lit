@@ -161,6 +161,106 @@ fn a_true_merge_puts_both_sides_on_disk() {
     );
 }
 
+/// A repository where `main` and `feature` conflict on one file, and `feature`
+/// also carries a file `main` has never seen.
+///
+/// That second file is the point. It is the one a conflicted merge used to
+/// lose: `merge` recorded it in `conflicts.json` as `added` and then staged
+/// nothing, so `resolve --finish` built its tree from an index that had never
+/// heard of it.
+fn conflicting_repo() -> TempDir {
+    let temp = init_test_repo();
+
+    create_commit(temp.path(), "shared.txt", "base", "base");
+    create_commit(temp.path(), "conflicted.txt", "orig", "add conflicted");
+
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    ironvcs::commands::branch::execute(Some("feature".to_string()), false, false).unwrap();
+    ironvcs::commands::checkout::execute("feature".to_string(), false, false).unwrap();
+    create_commit(temp.path(), "conflicted.txt", "theirs", "their change");
+    create_commit(
+        temp.path(),
+        "theirs_only.txt",
+        "theirs-only",
+        "their new file",
+    );
+
+    ironvcs::commands::checkout::execute("main".to_string(), false, false).unwrap();
+    create_commit(temp.path(), "conflicted.txt", "ours", "our change");
+
+    temp
+}
+
+#[test]
+fn a_conflicted_merge_writes_a_conflict_list_that_can_be_read_back() {
+    let temp = conflicting_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    let resp = ironvcs::commands::merge::execute("feature".to_string(), None).unwrap();
+    assert!(resp.has_conflicts, "these branches conflict");
+
+    // `conflicts` carried `skip_serializing_if` and no `default`, so every
+    // clean or added entry was written without the field and serde refused to
+    // read the file back. `resolve` deserializes it before dispatching any
+    // subcommand, so the whole command was unreachable -- and a second `merge`
+    // is refused while the state exists, which left the repository stuck.
+    let path = ironvcs::core::layout::metadata_dir(temp.path())
+        .join("merge")
+        .join("conflicts.json");
+    let data = std::fs::read_to_string(&path).unwrap();
+    let parsed: Result<Vec<ironvcs::core::merge::FileMergeResult>, _> = serde_json::from_str(&data);
+    assert!(
+        parsed.is_ok(),
+        "merge must write a conflict list it can read back: {:?}",
+        parsed.err()
+    );
+
+    let entries = parsed.unwrap();
+    assert!(
+        entries.iter().any(|e| e.path == "theirs_only.txt"),
+        "the incoming-only file should be listed, got {:?}",
+        entries.iter().map(|e| &e.path).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn finishing_a_conflicted_merge_keeps_the_file_only_the_other_branch_had() {
+    let temp = conflicting_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    ironvcs::commands::merge::execute("feature".to_string(), None).unwrap();
+
+    // Staged by the merge, so it survives into the merge commit.
+    assert_eq!(
+        std::fs::read_to_string(temp.path().join("theirs_only.txt")).unwrap(),
+        "theirs-only",
+        "a non-conflicting incoming file should be on disk while conflicts are settled"
+    );
+
+    ironvcs::commands::resolve::execute(None, Some("ours".to_string()), true, false).unwrap();
+    let done = ironvcs::commands::resolve::execute(None, None, false, true).unwrap();
+    assert!(done.merge_complete, "the merge should have been finished");
+
+    let head = ironvcs::core::read_head(temp.path()).unwrap();
+    let paths = super::test_helpers::paths_in_commit(temp.path(), &head);
+    assert_eq!(
+        paths,
+        vec![
+            "conflicted.txt".to_string(),
+            "shared.txt".to_string(),
+            "theirs_only.txt".to_string()
+        ],
+        "the merge commit must hold every path from both sides"
+    );
+
+    // `--strategy=ours` was asked for, so the conflicted file keeps our side.
+    assert_eq!(
+        std::fs::read_to_string(temp.path().join("conflicted.txt")).unwrap(),
+        "ours"
+    );
+}
+
 #[test]
 fn test_merge_already_up_to_date() {
     let temp = init_test_repo();
