@@ -814,13 +814,22 @@ config and then migrate its existing content:
 ironvcs migrate-encryption
 ```
 
-That encrypts the loose objects and the index, and expands any pack into
-encrypted loose objects — `gc` will pack them again. It is idempotent, so an
-interrupted run is finished by running it a second time rather than leaving the
-repository half-converted. Without it, commands fail with suggestions telling
-you to run it.
+That encrypts the loose objects, the index, the refs, HEAD and the identity's
+private key, and expands any pack into encrypted loose objects — `gc` will pack
+them again. It is idempotent, so an interrupted run is finished by running it a
+second time rather than leaving the repository half-converted. Without it,
+commands fail with suggestions telling you to run it.
 
-Two things worth knowing:
+Three things worth knowing:
+
+- **The identity's private key follows `enabled`.** With encryption on,
+  `.ironvcs/identity/did.json` is AES-256-GCM like everything else, and `did`
+  commands need the passphrase. With it off — the default — the file is plain
+  JSON protected by owner-only permissions, and `did generate` says so in its
+  `warnings` rather than leaving you to infer it. Either way the write fails
+  closed: if encryption is on and the key cannot be used, no identity is
+  written at all, because a signing key in the clear in a repository
+  configured against it is worse than no identity.
 
 - **Refs are held in one encrypted index.** An encrypted repository stores all
   refs in `.lit/refs.enc` rather than a file per ref, because a ref name is a

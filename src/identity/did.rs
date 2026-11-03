@@ -312,6 +312,71 @@ pub fn identity_dir(repo_root: &Path) -> PathBuf {
     crate::core::layout::metadata_dir(repo_root).join("identity")
 }
 
+/// The file the identity lives in.
+pub fn identity_path(repo_root: &Path) -> PathBuf {
+    identity_dir(repo_root).join("did.json")
+}
+
+/// How an identity ended up stored, so the caller can say so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdentityStorage {
+    /// Written through the repository's cipher.
+    Encrypted,
+    /// Written in the clear, protected only by file permissions.
+    Plaintext,
+}
+
+/// Encrypt identity bytes if, and only if, the repository really encrypts.
+///
+/// [`EncryptionManager::encrypt`] returns its input unchanged when encryption
+/// is off, so calling it and assuming the result is ciphertext is how a
+/// private key gets written in the clear by code that reads as though it
+/// protects one. The passthrough is deliberate and right for objects; for a
+/// signing key it is the difference between a mitigation and a false claim.
+///
+/// So the decision is made here, from the configuration, and the result is
+/// reported back rather than inferred. When encryption is on, the manager is
+/// probed first -- the same `encrypt(b"probe")` check `migrate-encryption`
+/// makes -- because a configured-but-unopenable key must fail before the
+/// plaintext is written anywhere, not after.
+fn encrypt_identity(repo_root: &Path, data: &[u8]) -> Result<(Vec<u8>, IdentityStorage), LitError> {
+    let config = crate::crypto::encryption::EncryptionConfig::load(repo_root)
+        .map_err(|e| LitError::general(format!("Failed to read encryption config: {}", e)))?;
+
+    if !config.enabled {
+        return Ok((data.to_vec(), IdentityStorage::Plaintext));
+    }
+
+    let manager = crate::crypto::encryption::EncryptionManager::new_auto(config, repo_root);
+    manager.encrypt(b"probe").map_err(|e| {
+        LitError::general(format!(
+            "Encryption is enabled for this repository but the key could not be used, so \
+             the identity was not written rather than stored unencrypted: {}",
+            e
+        ))
+    })?;
+
+    let sealed = manager.encrypt(data).map_err(|e| {
+        LitError::general(format!(
+            "Failed to encrypt the identity, so it was not written: {}",
+            e
+        ))
+    })?;
+
+    // The passthrough would be a silent plaintext write. Nothing should be
+    // able to reach this, which is exactly why it is checked rather than
+    // assumed.
+    if !crate::crypto::encryption::EncryptionManager::is_encrypted_payload(&sealed) {
+        return Err(LitError::general(
+            "The identity did not come back encrypted despite encryption being enabled, \
+             so it was not written."
+                .to_string(),
+        ));
+    }
+
+    Ok((sealed, IdentityStorage::Encrypted))
+}
+
 /// Save a DID keypair to the repo's identity store.
 ///
 /// `did.json` holds `private_key` as plaintext hex, so it is written the way
@@ -330,18 +395,41 @@ pub fn identity_dir(repo_root: &Path) -> PathBuf {
 ///
 /// The temporary file is restricted *before* the rename, so the key never
 /// exists at its final path with default permissions.
-pub fn save_identity(repo_root: &Path, keypair: &DidKeyPair) -> Result<(), LitError> {
+///
+/// When the repository has encryption enabled the key is also encrypted at
+/// rest, through the repository's own cipher and passphrase. When it is not,
+/// the key stays in the clear and the returned [`IdentityStorage`] says so,
+/// so the caller can tell the user rather than leaving them to assume. There
+/// is no separate identity passphrase: a second key-management scheme whose
+/// key lived beside the ciphertext would add little over the file
+/// permissions, and one that prompted would stop an unattended agent.
+pub fn save_identity(repo_root: &Path, keypair: &DidKeyPair) -> Result<IdentityStorage, LitError> {
+    let json = serde_json::to_string_pretty(keypair)
+        .map_err(|e| LitError::general(format!("Failed to serialize identity: {}", e)))?;
+
+    // Encrypted before anything is written, so a key that cannot be used
+    // fails with the plaintext still only in memory.
+    //
+    // This runs before `create_dir_all`, not after, and the order is the
+    // difference between "nothing was written" and "nothing was written
+    // except an empty `identity/`". The latter is not a leak -- there is no
+    // key in it -- but it is a false signal, and this tool is read by agents:
+    // an `identity/` directory is the evidence that `did generate` has been
+    // run, so leaving an empty one behind from a refused write invites the
+    // reading that an identity was created and then lost. A refusal should
+    // leave the repository indistinguishable from one where the command was
+    // never called.
+    let (bytes, storage) = encrypt_identity(repo_root, json.as_bytes())?;
+
     let dir = identity_dir(repo_root);
     fs::create_dir_all(&dir)
         .map_err(|e| LitError::io(format!("Failed to create identity dir: {}", e)))?;
     let _ = crate::crypto::encryption::restrict_dir_to_owner(&dir);
 
     let path = dir.join("did.json");
-    let json = serde_json::to_string_pretty(keypair)
-        .map_err(|e| LitError::general(format!("Failed to serialize identity: {}", e)))?;
-
     let temp = path.with_extension("json.tmp");
-    fs::write(&temp, json).map_err(|e| LitError::io(format!("Failed to write identity: {}", e)))?;
+    fs::write(&temp, bytes)
+        .map_err(|e| LitError::io(format!("Failed to write identity: {}", e)))?;
     crate::crypto::encryption::restrict_to_owner(&temp).map_err(|e| {
         let _ = fs::remove_file(&temp);
         LitError::io(format!(
@@ -354,20 +442,82 @@ pub fn save_identity(repo_root: &Path, keypair: &DidKeyPair) -> Result<(), LitEr
         let _ = fs::remove_file(&temp);
         LitError::io(format!("Failed to write identity: {}", e))
     })?;
-    Ok(())
+    Ok(storage)
 }
 
-/// Load the repo's DID identity
+/// Load the repo's DID identity, encrypted or not.
+///
+/// Both forms are accepted because an identity written before encryption was
+/// enabled is still the user's identity. The two are told apart by the
+/// cipher's version byte, which is `1`; serialized JSON begins with `{`, so
+/// there is no form of one that can be mistaken for the other. (`migrate-
+/// encryption` confirms its guess by decrypting, because the alternative
+/// there is a zlib stream that could legitimately start with that byte. Here
+/// the alternative is JSON, so the byte is decisive.)
 pub fn load_identity(repo_root: &Path) -> Result<DidKeyPair, LitError> {
-    let path = identity_dir(repo_root).join("did.json");
-    let json = fs::read_to_string(&path).map_err(|_| {
+    let path = identity_path(repo_root);
+    let raw = fs::read(&path).map_err(|_| {
         LitError::general(format!(
             "No DID identity found. Run `{} did generate` first.",
             crate::progname::get()
         ))
     })?;
+
+    let json = if crate::crypto::encryption::EncryptionManager::is_encrypted_payload(&raw) {
+        let config = crate::crypto::encryption::EncryptionConfig::load(repo_root)
+            .map_err(|e| LitError::general(format!("Failed to read encryption config: {}", e)))?;
+        let manager = crate::crypto::encryption::EncryptionManager::new_auto(config, repo_root);
+        let plain = manager.decrypt(&raw).map_err(|e| {
+            LitError::general(format!("Failed to decrypt the stored identity: {}", e))
+        })?;
+        String::from_utf8(plain)
+            .map_err(|e| LitError::general(format!("Decrypted identity is not text: {}", e)))?
+    } else {
+        String::from_utf8(raw)
+            .map_err(|e| LitError::general(format!("Stored identity is not text: {}", e)))?
+    };
+
     serde_json::from_str(&json)
         .map_err(|e| LitError::general(format!("Failed to parse identity: {}", e)))
+}
+
+/// Encrypt an identity that was stored before encryption was enabled.
+///
+/// Returns whether anything was written. `migrate-encryption` covers objects,
+/// refs, the index and HEAD, and did not cover this file -- so turning
+/// encryption on for an existing repository left the one plaintext file that
+/// holds a private key exactly as it was, while reporting the repository
+/// migrated.
+pub fn migrate_identity_encryption(repo_root: &Path) -> Result<bool, LitError> {
+    let path = identity_path(repo_root);
+    let raw = match fs::read(&path) {
+        Ok(r) => r,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(LitError::io(format!("Failed to read identity: {}", e))),
+    };
+    if crate::crypto::encryption::EncryptionManager::is_encrypted_payload(&raw) {
+        return Ok(false);
+    }
+
+    // Parsed before rewriting, so a file that is neither valid ciphertext nor
+    // a valid identity is reported rather than encrypted into something no
+    // load could ever read.
+    let keypair: DidKeyPair = serde_json::from_slice(&raw).map_err(|e| {
+        LitError::general(format!(
+            "The stored identity could not be parsed, so it was left unchanged rather than \
+             encrypted: {}",
+            e
+        ))
+    })?;
+
+    match save_identity(repo_root, &keypair)? {
+        IdentityStorage::Encrypted => Ok(true),
+        IdentityStorage::Plaintext => Err(LitError::general(
+            "Encryption is not enabled for this repository, so the identity cannot be \
+             encrypted."
+                .to_string(),
+        )),
+    }
 }
 
 /// Resolve a DID string to its document (local lookup)

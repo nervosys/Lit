@@ -2581,6 +2581,140 @@ Worth adding: before trusting a result from the binary, confirm the binary is
 newer than the edit. `cargo test` and `cargo build` do not build the same
 artifacts.
 
+### A pass-through cipher is the wrong primitive for a key
+
+`EncryptionManager::encrypt` returns its input unchanged when
+`config.enabled` is false. For objects that is exactly right: it is what lets
+one code path serve an encrypted and an unencrypted repository, and the
+caller does not have to care. For the identity's private key it is the
+opposite of right, because the caller does have to care -- the whole question
+`did generate` has to answer in its `warnings` is whether the key on disk is
+protected, and a function that silently declines to encrypt cannot be asked.
+
+So `encrypt_identity` does not call `encrypt` and hope. It reads
+`encryption.enabled` itself, returns an `IdentityStorage` discriminant saying
+which of the two things it did, and -- when encryption is on -- checks that
+the bytes coming back actually carry the version byte before the rename. That
+last check looks redundant next to the `enabled` test two lines above it. It
+is not: it is the one assertion that would survive someone later changing how
+`enabled` is resolved, and the failure it guards against is a `did.json` in
+plaintext with the command reporting it encrypted.
+
+The general shape, since this is the third time this release that a default
+has had to be chosen between "convenient" and "honest": **a function that can
+decline to do its job must tell the caller it declined.** A `Result<(), _>`
+cannot. `Result<IdentityStorage, _>` can.
+
+The control was to replace `encrypt_identity` with the naive version -- call
+`encrypt`, return `Encrypted` -- and run the four fast identity tests against
+it. Three failed: the plaintext repository reported its key as encrypted, the
+locked repository wrote one instead of refusing, and migration claimed to
+have encrypted a key it had not touched. The fourth, which refuses an
+unparseable `did.json`, passed, correctly: it does not depend on the
+encryption decision at all. A control that fails everything is as
+uninformative as one that fails nothing.
+
+### Encryption at rest and owner-only permissions are different claims
+
+The ACL work earlier in this release closed finding I-1 for `did.json`, and
+the changelog entry said so while recording that encrypting the key was still
+outstanding. Those are not two sizes of the same mitigation. A DACL protects
+the key from another account on a running machine and protects it from
+nothing else: not a stolen disk, not a backup, not a repository copied onto
+shared storage. Keeping the two claims separate in the notes is what made it
+obvious that the second one was still open after the first had shipped.
+
+`migrate-encryption` is where the gap was visible from the outside. It walked
+objects, refs, HEAD, the index and packs, reported the repository as
+encrypted, and never looked at `.ironvcs/identity/`. The response now carries
+`identity_encrypted` and the message names it, so the command's own output is
+the record of what it covers.
+
+### An observation I recorded as driven, and had not driven
+
+The changelog said a passphrase the complexity policy rejects "leaves no
+identity directory at all". I believed it because I had watched `did generate`
+fail with a rejected passphrase and seen no identity, and I wrote it down as
+driven evidence. A read of the code says otherwise: `save_identity` called
+`create_dir_all` before `encrypt_identity`, so a refused write left an empty
+`identity/` behind. Driving it again confirmed the directory, empty, with the
+refusal correctly reporting that nothing had been encrypted or changed.
+
+What I had actually observed was the *absence of a key*, which is what I was
+looking for, and I generalized it into a claim about the directory I never
+checked. That is a specific and repeatable way to be wrong: **the evidence
+answers the question you asked, and the note you write down answers a
+broader one.** The fix is mechanical -- when recording driven evidence, state
+the predicate that was actually tested, not the one it suggests.
+
+The code moved rather than the claim. An empty `identity/` holds no key, so
+it is not a leak; it is a false signal, and this tool is read by agents, for
+which the directory existing is the evidence that `did generate` has been run.
+Leaving an empty one behind invites the reading that an identity was created
+and then lost -- an open-ended investigation in place of "run the command".
+`encrypt_identity` now runs before `create_dir_all`, so a refusal leaves the
+repository indistinguishable from one where nobody ran the command, and the
+test asserts the directory's absence rather than only the file's.
+
+Worth noting how it was caught: a delegated read-only audit of the
+documentation diff against the code. Three of the things it flagged were a
+contradiction of this kind, a count that was right when written and wrong two
+tests later, and one claim about `Display` that was itself mistaken -- the
+remap it found is in `error_code`, not `Display`, which really is
+unconditional for `General`. A reviewer that gets one of three wrong is still
+worth running when the two it gets right are claims the author cannot see
+past.
+
+### A refusal nobody can read is not a refusal
+
+Two of the six identity tests written at that point failed, and both failed
+the same way:
+the assertion looked for the authored refusal text and got `Operation
+failed`. `Display` sanitizes every `LitError::General` to a fixed phrase by
+design -- the authored message stays in `internal_message()` for the secure
+log -- so the careful wording in `encrypt_identity` and
+`migrate_identity_encryption` was reaching a log file and nothing else.
+
+This is the same defect this release has already fixed for bisect, remotes,
+transactions, rebase conflicts and undo, and I reintroduced it while writing
+the code whose whole purpose is to tell the caller what state the key is in.
+Writing the message is not the work; routing it to `suggestions()` is. The
+arms are in `errors.rs` now, and the tests assert on `err.suggestions()`
+rather than on `format!("{}", err)`, which is the only one of the two a
+caller ever sees.
+
+Worth stating as a rule, because it is not obvious from reading either file:
+**in this codebase an error message is a log entry until it has an arm in
+`suggestions()`.** A reviewer cannot tell the difference by looking at the
+construction site, and neither could I.
+
+The thing that caught it was asserting on the text at all. An assertion on
+`is_err()` would have passed, and the first person to hit a locked encrypted
+repository would have got four words.
+
+### Why one test took eight minutes, and what it says about the gate
+
+Running a single pre-existing encryption test directly took 8m22s, which read
+like a hang until the control -- a test in the same file that needs no key --
+came back in 0.05s. Key derivation is PBKDF2 at 600,000 iterations, and a
+debug build pays that in minutes where a release build pays a fraction of a
+second. Nothing is wrong; this is most of why `command_tests` takes the best
+part of an hour.
+
+It is also a thing a test fixture can be designed around. The derived-key
+cache is keyed on the key file and the passphrase, not on the repository, so
+the five identity tests that need a key share one key file and pay for one
+derivation between them rather than one each -- while still getting a
+`TempDir` apiece, so they share no repository state. The other two never
+unlock anything: one runs with encryption off, and one refuses before it
+reaches the cipher. The pre-existing fixtures deliberately do the
+opposite, because what they are testing is that two repositories do *not*
+share a key; both choices are right for what they assert.
+
+The transferable part is the first bit: **a test that is slow for a reason
+you have not identified is indistinguishable from one that is hung**, and the
+cheapest way to tell them apart is to run the fastest test in the same file.
+
 ### Loose ends
 
 Found while connecting the configuration and fixing the rewrite paths, none

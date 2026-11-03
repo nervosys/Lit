@@ -222,7 +222,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   config.toml   Protected=False  HEIMDALL\adamm FullControl (inherited=True)
   ```
 
-  Encrypting the key at rest is still outstanding; this is a mitigation.
+  Owner-only permissions are a mitigation, not encryption: they protect the
+  key from other local accounts and not from a stolen disk or a backup. The
+  entry below closes that half.
+
+- **The identity's private key was the one secret a repository with
+  encryption on still stored in the clear.** `migrate-encryption` walked
+  objects, refs, HEAD, the index and packs, reported the repository as
+  encrypted, and never touched `.ironvcs/identity/did.json` -- so turning
+  encryption on left the signing key exactly as it was while saying the
+  opposite.
+
+  `save_identity` now seals the file with the repository's own key when
+  `encryption.enabled` is true, and `migrate-encryption` migrates it along
+  with everything else, reporting `identity_encrypted` in its response and
+  naming it in its message. Nothing new is asked of anyone who has not opted
+  into encryption: with it off the file stays plain JSON under the owner-only
+  DACL above, and `did generate` now says so in `warnings` rather than
+  leaving the reader to infer it.
+
+  Both directions fail closed. With encryption on, the key is probed and the
+  sealed bytes are checked to actually carry the encryption header before the
+  rename, so a manager that silently passes data through -- which is exactly
+  what `EncryptionManager::encrypt` does when `enabled` is false -- cannot
+  produce a `did.json` that is plaintext while the caller is told it is
+  encrypted. If the key cannot be used, *nothing is written*: no identity is
+  better than a private key written in the clear in a repository configured
+  not to allow one. Reading auto-detects, so a `did.json` written before this
+  release is still read, and a file that cannot be parsed is left untouched
+  rather than encrypted into unreadability.
+
+  Each of those refusals also has an arm in `LitError::suggestions`, without
+  which it would have been a message written for a log nobody reads: `Display`
+  sanitizes every `General` to `Operation failed`, so a carefully worded
+  internal message reaches no caller at all. The suggestions say that *nothing
+  was written* -- the fact a caller most needs, because the obvious recovery
+  from a bare failure is to look for a half-written identity to clean up --
+  and name the environment variable or the config key that fixes it. Three
+  tests assert on `suggestions()` rather than on the rendered message, for
+  the same reason.
+
+  Driven end to end against a control: encryption off gives first byte `0x7b`
+  and the warning; a passphrase the policy rejects leaves no identity
+  directory at all; encryption on gives first byte `0x01`, no `private_key`
+  anywhere in the bytes, and a `did show` that round-trips; migrating a
+  plaintext identity turns `0x7b` into `0x01`, preserves the DID, and reports
+  no work on a second run.
 
 ### Fixed
 

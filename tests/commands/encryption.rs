@@ -463,3 +463,295 @@ fn test_refs_expose_neither_hash_nor_name_on_disk() {
     std::env::remove_var("IRONVCS_PASSPHRASE");
     let _ = fs::remove_file(&key);
 }
+
+// ---------------------------------------------------------------------------
+// The identity's private key
+//
+// `did.json` holds `private_key` as plaintext hex, which made it the one
+// secret-bearing file that at-rest encryption did not cover: a repository
+// could report itself fully encrypted while its signing key sat in the clear.
+// ---------------------------------------------------------------------------
+
+use ironvcs::identity::did::{
+    load_identity, migrate_identity_encryption, save_identity, DidKeyPair, DidMethod,
+    IdentityStorage,
+};
+
+/// One key file shared by the identity tests below.
+///
+/// Key derivation is PBKDF2 at 600,000 iterations, which a debug build pays in
+/// minutes where a release build pays a fraction of a second. The derived-key
+/// cache is keyed on the key file and the passphrase, so pointing these tests
+/// at a single key file costs one derivation for the group instead of one per
+/// test. They still share no repository: every one gets its own `TempDir`, and
+/// the key file is the only thing in common. It is deliberately not deleted
+/// between them, because deleting it is what would force the derivation again.
+fn shared_identity_key() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("lit_identity_test_{}.key", std::process::id()))
+}
+
+/// Write an `encryption.toml` naming the shared key file.
+fn point_at_shared_key(repo: &std::path::Path) {
+    fs::write(
+        repo.join(".ironvcs").join("encryption.toml"),
+        format!(
+            "enabled = true\nkey_file = \"{}\"\nfips_mode = false\ncache_timeout_secs = 0\n",
+            shared_identity_key()
+                .to_string_lossy()
+                .replace(char::from(92u8), "/")
+        ),
+    )
+    .unwrap();
+}
+
+/// A repository with encryption on from the start, on the shared key.
+fn identity_repo_encrypted() -> TempDir {
+    let temp = TempDir::new().unwrap();
+    ironvcs::commands::init::execute(false, Some(temp.path().to_str().unwrap().to_string()))
+        .unwrap();
+    point_at_shared_key(temp.path());
+    // `init` wrote a plaintext index before encryption was configured.
+    let _ = fs::remove_file(temp.path().join(".ironvcs").join("index"));
+    temp
+}
+
+/// Whether `did.json` is ciphertext, whether the private key's field name is
+/// readable in it, and its raw bytes.
+fn identity_is_sealed(repo: &std::path::Path) -> (bool, bool, Vec<u8>) {
+    let raw = fs::read(ironvcs::identity::did::identity_path(repo)).unwrap();
+    let sealed = ironvcs::crypto::encryption::EncryptionManager::is_encrypted_payload(&raw);
+    let marker = b"private_key";
+    let leaks = raw.windows(marker.len()).any(|w| w == marker);
+    (sealed, leaks, raw)
+}
+
+#[test]
+fn an_identity_in_an_unencrypted_repository_says_it_is_plaintext() {
+    let temp = TempDir::new().unwrap();
+    ironvcs::commands::init::execute(false, Some(temp.path().to_str().unwrap().to_string()))
+        .unwrap();
+
+    let keypair = DidKeyPair::generate(DidMethod::MlDsa87).unwrap();
+    let storage = save_identity(temp.path(), &keypair).unwrap();
+
+    // The caller has to be able to tell, because this is what the `did
+    // generate` warning is derived from. Reporting Encrypted here would make
+    // the command claim protection the file does not have.
+    assert_eq!(
+        storage,
+        IdentityStorage::Plaintext,
+        "encryption is off, so the key cannot have been encrypted"
+    );
+
+    let (sealed, _leaks, raw) = identity_is_sealed(temp.path());
+    assert!(
+        !sealed,
+        "with encryption off the file should be plain JSON, first byte {:#04x}",
+        raw.first().copied().unwrap_or(0)
+    );
+    assert_eq!(
+        load_identity(temp.path()).unwrap().did,
+        keypair.did,
+        "a plaintext identity must read back"
+    );
+}
+
+#[test]
+fn an_identity_in_an_encrypted_repository_is_ciphertext_on_disk() {
+    let temp = identity_repo_encrypted();
+    std::env::set_var("IRONVCS_PASSPHRASE", PASSPHRASE);
+
+    let keypair = DidKeyPair::generate(DidMethod::MlDsa87).unwrap();
+    let storage = save_identity(temp.path(), &keypair).unwrap();
+    assert_eq!(storage, IdentityStorage::Encrypted);
+
+    let (sealed, leaks, raw) = identity_is_sealed(temp.path());
+    assert!(
+        sealed,
+        "the identity was written unencrypted, first byte {:#04x}",
+        raw.first().copied().unwrap_or(0)
+    );
+    assert!(
+        !leaks,
+        "the field name `private_key` is still readable on disk"
+    );
+
+    let read_back = load_identity(temp.path()).unwrap();
+    assert_eq!(read_back.did, keypair.did, "the DID did not round-trip");
+    assert_eq!(
+        read_back.private_key, keypair.private_key,
+        "the private key did not round-trip"
+    );
+
+    std::env::remove_var("IRONVCS_PASSPHRASE");
+}
+
+#[test]
+fn an_identity_is_not_written_at_all_when_the_key_cannot_be_used() {
+    // Fail closed. Encryption is on and there is no passphrase, so the manager
+    // is locked; the alternative to refusing is writing the signing key in the
+    // clear in a repository whose whole configuration says not to.
+    let temp = identity_repo_encrypted();
+    std::env::remove_var("IRONVCS_PASSPHRASE");
+
+    let keypair = DidKeyPair::generate(DidMethod::MlDsa87).unwrap();
+    let err = save_identity(temp.path(), &keypair)
+        .expect_err("a locked repository must refuse to store an identity");
+    // `Display` sanitizes every `General` to "Operation failed", so the
+    // suggestions are the only part of a refusal the caller ever sees. A
+    // carefully worded internal message with no arm in `suggestions()` is a
+    // message written for a log nobody reads.
+    let hints = err.suggestions().join(" ");
+    assert!(
+        hints.contains("nothing was written"),
+        "the refusal should tell the caller nothing was written, got: {}",
+        hints
+    );
+    assert!(
+        hints.contains("IRONVCS_PASSPHRASE"),
+        "the refusal should name the thing that fixes it, got: {}",
+        hints
+    );
+    assert!(
+        !ironvcs::identity::did::identity_path(temp.path()).exists(),
+        "nothing may be left behind at the identity's final path"
+    );
+    assert!(
+        !ironvcs::identity::did::identity_dir(temp.path())
+            .join("did.json.tmp")
+            .exists(),
+        "the temporary file was left behind"
+    );
+    // Not even the directory. An empty `identity/` holds no key, so this is
+    // not a leak -- it is a false signal, which for an agent reading the
+    // repository is its own kind of defect: the directory existing is the
+    // evidence that `did generate` has been run, so an empty one invites the
+    // reading that an identity was created and then lost. A refusal leaves
+    // the repository indistinguishable from one where nobody ran the command.
+    assert!(
+        !ironvcs::identity::did::identity_dir(temp.path()).exists(),
+        "a refused write left an empty identity directory behind"
+    );
+}
+
+#[test]
+fn turning_encryption_on_later_encrypts_the_identity_too() {
+    let temp = TempDir::new().unwrap();
+    ironvcs::commands::init::execute(false, Some(temp.path().to_str().unwrap().to_string()))
+        .unwrap();
+
+    // Generated before encryption was configured, so plaintext on disk.
+    let keypair = DidKeyPair::generate(DidMethod::MlDsa87).unwrap();
+    assert_eq!(
+        save_identity(temp.path(), &keypair).unwrap(),
+        IdentityStorage::Plaintext
+    );
+    assert!(
+        !identity_is_sealed(temp.path()).0,
+        "control: the identity starts as plaintext"
+    );
+
+    point_at_shared_key(temp.path());
+    std::env::set_var("IRONVCS_PASSPHRASE", PASSPHRASE);
+
+    assert!(
+        migrate_identity_encryption(temp.path()).unwrap(),
+        "the plaintext identity should have been encrypted"
+    );
+    let (sealed, leaks, _) = identity_is_sealed(temp.path());
+    assert!(sealed, "the identity is still plaintext after migrating");
+    assert!(!leaks, "`private_key` is still readable on disk");
+
+    let read_back = load_identity(temp.path()).unwrap();
+    assert_eq!(
+        read_back.did, keypair.did,
+        "migration changed the identity rather than re-encoding it"
+    );
+    assert_eq!(read_back.private_key, keypair.private_key);
+
+    // Idempotent: a second run has to find nothing to do rather than encrypt
+    // the ciphertext again, which would leave a file nothing can read.
+    assert!(
+        !migrate_identity_encryption(temp.path()).unwrap(),
+        "the second run should report no work"
+    );
+    assert_eq!(
+        load_identity(temp.path()).unwrap().did,
+        keypair.did,
+        "the identity must survive a second migration"
+    );
+
+    std::env::remove_var("IRONVCS_PASSPHRASE");
+}
+
+#[test]
+fn migrating_a_repository_with_no_identity_is_not_an_error() {
+    // `migrate-encryption` runs on repositories that never ran `did generate`,
+    // which is most of them. A missing identity is nothing to report.
+    let temp = identity_repo_encrypted();
+    std::env::set_var("IRONVCS_PASSPHRASE", PASSPHRASE);
+
+    assert!(
+        !migrate_identity_encryption(temp.path()).unwrap(),
+        "no identity means no migration"
+    );
+
+    std::env::remove_var("IRONVCS_PASSPHRASE");
+}
+
+#[test]
+fn migrating_an_identity_without_encryption_says_what_to_turn_on() {
+    // Reached by calling `migrate_identity_encryption` directly; the command
+    // refuses earlier. The point is that the refusal names the config key,
+    // because "Operation failed" leaves a caller with a plaintext key and no
+    // idea which of the two subsystems to look at.
+    let temp = TempDir::new().unwrap();
+    ironvcs::commands::init::execute(false, Some(temp.path().to_str().unwrap().to_string()))
+        .unwrap();
+    std::env::remove_var("IRONVCS_PASSPHRASE");
+
+    let keypair = DidKeyPair::generate(DidMethod::MlDsa87).unwrap();
+    save_identity(temp.path(), &keypair).unwrap();
+
+    let err = migrate_identity_encryption(temp.path())
+        .expect_err("there is no key to encrypt the identity with");
+    let hints = err.suggestions().join(" ");
+    assert!(
+        hints.contains("encryption.toml"),
+        "the refusal should name the file that turns encryption on, got: {}",
+        hints
+    );
+
+    // And it left the identity readable rather than half-converting it.
+    assert!(!identity_is_sealed(temp.path()).0);
+    assert_eq!(load_identity(temp.path()).unwrap().did, keypair.did);
+}
+
+#[test]
+fn migration_refuses_to_encrypt_an_identity_it_cannot_parse() {
+    // Encrypting bytes that are not a keypair would produce a file that
+    // decrypts to garbage, so the damage would only surface at the next
+    // `did show`. Leave it alone and say so.
+    let temp = identity_repo_encrypted();
+    std::env::set_var("IRONVCS_PASSPHRASE", PASSPHRASE);
+
+    let dir = ironvcs::identity::did::identity_dir(temp.path());
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("did.json"), b"{ not json").unwrap();
+
+    let err = migrate_identity_encryption(temp.path())
+        .expect_err("an unparseable identity must not be encrypted");
+    let hints = err.suggestions().join(" ");
+    assert!(
+        hints.contains("left exactly as it was"),
+        "the refusal should say the file was left alone, got: {}",
+        hints
+    );
+    assert_eq!(
+        fs::read(dir.join("did.json")).unwrap(),
+        b"{ not json",
+        "the file was modified despite the refusal"
+    );
+
+    std::env::remove_var("IRONVCS_PASSPHRASE");
+}

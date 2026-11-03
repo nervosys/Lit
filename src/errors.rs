@@ -1492,6 +1492,69 @@ impl LitError {
                     "Remove key_file from .ironvcs/encryption.toml to give this repository its own key",
                 ]
             }
+            // The identity's private key fails closed: encryption is on and
+            // the key cannot be used, so nothing was written. Without an arm
+            // here the whole refusal arrives as "Operation failed", and the
+            // obvious reading of that -- try again, or generate a different
+            // identity -- is wrong in both directions. The caller needs to
+            // know there is no half-written identity to clean up, and that
+            // the fix is a passphrase rather than anything about `did`.
+            LitError::General(msg)
+                if msg.contains("rather than stored unencrypted")
+                    || msg.contains("Failed to encrypt the identity")
+                    || msg.contains("did not come back encrypted") =>
+            {
+                vec![
+                    "This repository has encryption enabled, so an identity's private key is \
+                     encrypted at rest -- and the key could not be used, so nothing was written",
+                    "No identity file was created and nothing was left half-written; the \
+                     refusal is deliberate, because a signing key in the clear in a repository \
+                     configured against it is worse than no identity",
+                    "Set IRONVCS_PASSPHRASE or IRONVCS_PASSPHRASE_FILE and run the command \
+                     again",
+                    "To store the key in the clear instead, set enabled = false in \
+                     .ironvcs/encryption.toml; `did generate` then warns that the key is \
+                     unencrypted rather than refusing",
+                ]
+            }
+            // `migrate-encryption` found a `did.json` it could not parse.
+            // Encrypting it anyway would produce a file that decrypts to
+            // garbage, so the damage would only surface at the next
+            // `did show` -- long after the command reported success.
+            LitError::General(msg) if msg.contains("left unchanged rather than encrypted") => {
+                vec![
+                    ".ironvcs/identity/did.json is not a keypair this version can read, so it \
+                     was left exactly as it was rather than encrypted",
+                    "Everything else in the repository was migrated; only the identity was \
+                     skipped",
+                    "Move the file aside and run `did generate` for a new identity, or restore \
+                     it from backup and run `migrate-encryption` again",
+                ]
+            }
+            // Asking to encrypt an identity in a repository that does not
+            // encrypt anything. The fix is a config key, which the sanitized
+            // phrase cannot name.
+            LitError::General(msg) if msg.contains("so the identity cannot be encrypted") => {
+                vec![
+                    "Encryption is not enabled for this repository, so there is no key to \
+                     encrypt the identity with",
+                    "Set enabled = true in .ironvcs/encryption.toml, then run \
+                     `migrate-encryption`, which encrypts the identity along with the objects, \
+                     refs and index",
+                    "Until then the key is protected by owner-only file permissions and \
+                     nothing else",
+                ]
+            }
+            // Below the three identity arms, not above them, and that order is
+            // load-bearing: the identity refusals carry the inner failure's
+            // text, so "... the identity was not written rather than stored
+            // unencrypted: Encryption not initialized" matches this guard too.
+            // Placed first it won, and a `did generate` that wrote nothing
+            // came back advising the caller to set a passphrase and check
+            // encryption.toml -- true, and silent about the only fact that
+            // distinguishes this failure from every other locked-repository
+            // one. A test asserting on the text is what caught it; one
+            // asserting `is_err()` would not have.
             LitError::General(msg) | LitError::IO(msg)
                 if msg.contains("Encryption not initialized") =>
             {

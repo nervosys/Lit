@@ -2402,12 +2402,28 @@ fn run() {
                     run!(
                         identity::did::DidKeyPair::generate(did_method).and_then(|keypair| {
                             let doc = identity::did::DidDocument::from_keypair(&keypair);
-                            identity::did::save_identity(&repo_root, &keypair).map(|()| {
+                            identity::did::save_identity(&repo_root, &keypair).map(|storage| {
+                                // Said plainly rather than left to be assumed.
+                                // The file permissions are a real control but
+                                // they are not encryption, and a caller who
+                                // believes a signing key is encrypted when it
+                                // is not has been misled by our silence.
+                                let warnings = match storage {
+                                    identity::did::IdentityStorage::Encrypted => Vec::new(),
+                                    identity::did::IdentityStorage::Plaintext => {
+                                        vec!["The identity's private key is stored unencrypted, \
+                                         readable only by your user account. Enable \
+                                         encryption for this repository to protect it at \
+                                         rest."
+                                            .to_string()]
+                                    }
+                                };
                                 response::DidResponse::new(
                                     "generate".into(),
                                     format!("DID identity generated: {}", keypair.did),
                                 )
                                 .did(keypair.did.clone())
+                                .with_warnings(warnings)
                                 .with_details(serde_json::to_value(&doc).unwrap_or_default())
                             })
                         })

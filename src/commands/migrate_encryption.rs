@@ -233,7 +233,14 @@ pub fn execute() -> Result<MigrateEncryptionResponse, crate::errors::LitError> {
         }
     }
 
+    // The identity's private key. This was the one plaintext file holding a
+    // secret that migration did not touch, so turning encryption on for an
+    // existing repository reported success and left the signing key exactly as
+    // it was.
+    let identity_encrypted = crate::identity::did::migrate_identity_encryption(&repo)?;
+
     Ok(MigrateEncryptionResponse {
+        identity_encrypted,
         objects_encrypted,
         objects_unpacked,
         refs_encrypted,
@@ -242,12 +249,17 @@ pub fn execute() -> Result<MigrateEncryptionResponse, crate::errors::LitError> {
         already_encrypted: already,
         message: format!(
             "Encrypted {} loose objects, {} unpacked from {} pack files and {} refs; \
-             index {}; {} already encrypted",
+             index {}; identity {}; {} already encrypted",
             objects_encrypted,
             objects_unpacked,
             packs_expanded,
             refs_encrypted,
             if index_encrypted {
+                "encrypted"
+            } else {
+                "left as it was"
+            },
+            if identity_encrypted {
                 "encrypted"
             } else {
                 "left as it was"

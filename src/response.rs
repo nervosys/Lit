@@ -1065,6 +1065,8 @@ impl CommandResponse for MigrateLayoutResponse {
 #[derive(Debug, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MigrateEncryptionResponse {
+    /// Whether the identity's private key was encrypted by this migration.
+    pub identity_encrypted: bool,
     pub objects_encrypted: usize,
     pub objects_unpacked: usize,
     pub refs_encrypted: usize,
@@ -2035,6 +2037,8 @@ impl CommandResponse for SandboxResponse {
 #[derive(Debug, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct DidResponse {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     pub action: String,
     pub did: Option<String>,
     pub message: String,
@@ -2042,6 +2046,9 @@ pub struct DidResponse {
 }
 
 impl CommandResponse for DidResponse {
+    fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
     fn command_name(&self) -> &'static str {
         "did"
     }
@@ -2061,6 +2068,8 @@ impl CommandResponse for DidResponse {
 #[derive(Debug, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TrustResponse {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     pub action: String,
     pub did: Option<String>,
     pub score: Option<f64>,
@@ -2070,6 +2079,9 @@ pub struct TrustResponse {
 }
 
 impl CommandResponse for TrustResponse {
+    fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
     fn command_name(&self) -> &'static str {
         "trust"
     }
@@ -2095,6 +2107,8 @@ impl CommandResponse for TrustResponse {
 #[derive(Debug, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct IssueResponse {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     pub action: String,
     pub id: Option<u64>,
     pub message: String,
@@ -2102,6 +2116,9 @@ pub struct IssueResponse {
 }
 
 impl CommandResponse for IssueResponse {
+    fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
     fn command_name(&self) -> &'static str {
         "issue"
     }
@@ -2121,6 +2138,8 @@ impl CommandResponse for IssueResponse {
 #[derive(Debug, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct PrResponse {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     pub action: String,
     pub id: Option<u64>,
     pub message: String,
@@ -2128,6 +2147,9 @@ pub struct PrResponse {
 }
 
 impl CommandResponse for PrResponse {
+    fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
     fn command_name(&self) -> &'static str {
         "pr"
     }
@@ -2147,6 +2169,8 @@ impl CommandResponse for PrResponse {
 #[derive(Debug, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SubscribeResponse {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     pub action: String,
     pub subscription_id: Option<String>,
     pub message: String,
@@ -2154,6 +2178,9 @@ pub struct SubscribeResponse {
 }
 
 impl CommandResponse for SubscribeResponse {
+    fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
     fn command_name(&self) -> &'static str {
         "subscribe"
     }
@@ -2173,6 +2200,8 @@ impl CommandResponse for SubscribeResponse {
 #[derive(Debug, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct DelegateResponse {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     pub action: String,
     pub task_id: Option<String>,
     pub message: String,
@@ -2180,6 +2209,9 @@ pub struct DelegateResponse {
 }
 
 impl CommandResponse for DelegateResponse {
+    fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
     fn command_name(&self) -> &'static str {
         "delegate"
     }
@@ -2199,12 +2231,17 @@ impl CommandResponse for DelegateResponse {
 #[derive(Debug, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct FederationResponse {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     pub action: String,
     pub message: String,
     pub details: Option<serde_json::Value>,
 }
 
 impl CommandResponse for FederationResponse {
+    fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
     fn command_name(&self) -> &'static str {
         "federation"
     }
@@ -2221,6 +2258,8 @@ impl CommandResponse for FederationResponse {
 #[derive(Debug, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct UcanResponse {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     pub action: String,
     pub token_cid: Option<String>,
     pub message: String,
@@ -2228,6 +2267,9 @@ pub struct UcanResponse {
 }
 
 impl CommandResponse for UcanResponse {
+    fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
     fn command_name(&self) -> &'static str {
         "ucan"
     }
@@ -2434,11 +2476,21 @@ macro_rules! action_response {
             /// `"literal".into()` ambiguous at each of them for no gain.
             pub fn new(action: String, message: String) -> Self {
                 $t {
+                    warnings: Vec::new(),
                     action,
                     message,
                     details: None,
                     $($field: None,)*
                 }
+            }
+
+            /// Attach everything the caller has to be told.
+            ///
+            /// These responses reach an agent as JSON, so a caveat printed to
+            /// stderr would not arrive. `warnings` is the channel that does.
+            pub fn with_warnings(mut self, warnings: Vec<String>) -> Self {
+                self.warnings = warnings;
+                self
             }
 
             /// Attach the structured payload an agent reads.
