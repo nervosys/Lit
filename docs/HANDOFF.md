@@ -2261,6 +2261,57 @@ with the outer one and the type system will not say a word. The fix is that
 the inner field is `#[serde(skip)]` -- it exists to hand the value to the
 envelope, not to appear beside it.
 
+### "Wire it up" was the wrong instruction to follow literally
+
+The config module had fifteen documented keys and no reader. The obvious task
+was to connect them. Doing that first would have shipped a regression: the
+user-facing `security.fips_mode` defaulted to `false` while the two crypto
+structs that act on it both default to `true`. Connect them in that order and
+every user without a config file silently loses FIPS mode -- a security
+control weakened by the change whose purpose was to make it reachable.
+
+The general shape: **an inert setting carries no evidence that its default is
+right.** Nothing had ever read it, so nothing had ever disagreed with it, so
+the wrong value had never cost anything and had never been noticed. The moment
+a reader appears, every one of those defaults becomes live at once. So the
+order has to be: audit the defaults against the behaviour the code already
+has, then connect.
+
+### Two types, because a file is a set of statements and a value is not
+
+One struct served as both "what a file says" and "what the settings are", and
+it failed at both jobs for the same reason. Deserializing required every field,
+so a file naming one key did not parse -- and the failure was then dropped by
+an `if let Ok(..)`, which is how three of four realistic partial files came to
+be silently discarded in their entirety. Merging had to guess which keys the
+file had mentioned, and used "differs from the default" as the proxy, which for
+a bool can only express the non-default value.
+
+Both of those are the same missing distinction: **`None` and "the default
+value" are different facts, and a type that cannot hold the difference will
+invent one.** With `PartialConfig` (all `Option`) for files and `LitConfig`
+(no options) for the resolved value, partial files parse for free, layering is
+"each `Some` wins", and the question "did the file say this?" has an answer
+rather than a heuristic.
+
+Worth noting what the heuristic cost beyond bools: the hand-written merge
+covered 11 of 15 fields, so four keys could not be overridden at all. A flat
+list of `if` statements is exactly the kind of code where an omission is
+invisible, because every line present looks correct.
+
+### A permissive parser on a security setting
+
+`config set` parsed every boolean as `value == "true" || value == "1"`. So
+`config set security.fips_mode flase` stored `false` and returned `ok`. The
+permissiveness was presumably meant as convenience, and on a setting named
+`color` it would be. On a setting that selects whether cryptography is
+restricted to approved algorithms, "anything I don't recognise means off" is
+the one behaviour that must not be the default.
+
+There is no general rule that parsers should be strict. The rule is narrower
+and more useful: **a parser whose failure mode is a silent `false` must not be
+used where `false` is the unsafe answer.**
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

@@ -202,6 +202,93 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A configuration file that set one key was silently discarded in its
+  entirety.** `LitConfig`'s fields were not optional, so `toml::from_str`
+  required every one of them, and `load` then dropped the failure with
+  `if let Ok(local) = ..`. Probed directly against the committed code, four
+  realistic files:
+
+  ```
+  [core]    default_branch = "trunk"            -> ERR missing field `default_output`
+  [core]    default_branch + default_output     -> OK
+  [security] fips_mode = true                   -> ERR missing field `encryption`
+  [performance] threads = 4                     -> ERR missing field `parallel_io`
+  ```
+
+  Three of the four parsed as nothing and were thrown away without a word, so
+  a user who wrote a two-line config to turn FIPS mode on got a file that did
+  nothing, including the key they wrote it for.
+
+  There are now two types instead of one. `PartialConfig` is what a *file* can
+  say -- every field `Option`, because a file that mentions one key is silent
+  about the others -- and `LitConfig` is the resolved value, with an answer for
+  everything. Layering is "each `Some` wins".
+
+  That split also fixes the merge, which was the same confusion at the other
+  end. `merge_with` had no way to know which keys a file had mentioned, so it
+  used "differs from the default" as the proxy. For a `bool` that proxy can
+  only ever express the non-default value: with `fips_mode` defaulting on, no
+  file could have turned it off. And the hand-written list covered **11 of the
+  15 fields** -- `security.encryption`, `security.audit_log`,
+  `performance.auto_pack_threshold` and `performance.lfs_threshold` were
+  absent, so those four were ignored even by a file that parsed.
+
+- **`security.fips_mode` defaulted to `false` in the configuration while
+  defaulting to `true` in all three places that act on it** --
+  `crypto::CryptoConfig` (twice) and `crypto::encryption::EncryptionConfig`.
+  Nothing read the config field, so the contradiction was inert; wiring it up
+  without noticing would have silently turned FIPS mode off for every user
+  without a config file. The default is now `true`, which is what the code
+  already does. **This is the reason the config was not simply "wired up" as
+  found: the literal reading of that instruction would have weakened a
+  security control.**
+
+- **`config set security.fips_mode flase` stored `false` and reported
+  success.** Every boolean in the old `set` parsed as `value == "true" ||
+  value == "1"`, so any other string -- a typo included -- meant `false`. A
+  misspelling that turns a security control off and answers `ok` is the worst
+  available behaviour. Booleans now accept `true/false`, `1/0`, `yes/no` and
+  `on/off`, and refuse anything else without changing the value.
+
+- **`get`, `set`, `entries` and the merge were four hand-written lists of the
+  same 15 keys, and had drifted.** Besides the four fields missing from the
+  merge, `agent.default_metadata` and `lfs.track_patterns` appeared in none of
+  the three accessors, so they could be set in a file and neither read back
+  nor written by `config set`. All four are now generated from one
+  `config_table!` invocation; adding a key is one line, and `apply` names
+  `partial.<section>.<field>` directly, so a key in the table with no field in
+  the matching partial struct is a compile error rather than a key that
+  quietly stops layering. Fourth instance of this seam in this release, after
+  the MCP tool schema, the `ai` fallback and `config show`/`config get`.
+
+- **A misspelled config key used to be a line that did nothing.** Every table
+  is now `deny_unknown_fields`, and `load` reports the parse failure instead of
+  swallowing it, so the file and the offending key are named. **This is a
+  breaking change to the config format**: a file containing a key IronVCS does
+  not recognise is now reported as unparseable rather than partly applied. The
+  only key actually removed is `security.audit_log`, and it is still accepted
+  and ignored with a warning naming its replacement, because turning someone's
+  working config into a hard error would be worse than a key that does nothing
+  and says so. Audit logging has always been `security.network_audit_log`,
+  which is the one that is wired; `lit config` already accepts
+  `security.audit_log` as its alias.
+
+  `load` now returns `LoadedConfig { config, warnings }` rather than the config
+  alone. A caller that is told nothing cannot know its configuration was
+  discarded, which is the same lesson as the commit before this one.
+
+  Nine tests, where there were none: a partial file parses, silence leaves a
+  key alone, a file can turn off a setting that defaults on, all fourteen keys
+  actually layer (the test asserts its own case list is the same length as
+  `KEYS`, so a new key cannot be added without one), `get`/`set` cover exactly
+  the declared keys, a typo'd key and a typo'd boolean are both refused, and a
+  saved config reloads to the same values.
+
+  **Nothing reads the resolved value yet.** The format underneath is now
+  correct and the loader reports what it could not use, but `cli.rs` still
+  discards it; connecting it is the next commit, and the binding says so
+  rather than looking wired.
+
 - **Twelve commands could not do part of what they were asked, said so only
   on stderr, and returned a response indistinguishable from success.** The
   previous commit added the channel; this one connects the producers, so there

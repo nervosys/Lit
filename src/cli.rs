@@ -1873,7 +1873,14 @@ fn run() {
         clear_passphrase_file: cli.passphrase_file.is_some(),
     };
 
-    // Load hierarchical config (user global -> repo-local -> env vars)
+    // Load hierarchical config (user global -> repo-local -> env vars).
+    //
+    // Still discarded, including its warnings. The format underneath it is
+    // now correct -- a partial file layers, a typo is an error, `fips_mode`
+    // defaults the way the crypto layer already behaves -- but nothing reads
+    // the resolved value yet, so loading it here buys two file reads and no
+    // behaviour. Connecting it is the next commit; naming that plainly is
+    // better than a binding that looks wired.
     let _config = config::LitConfig::load(core::find_repo_root().ok().as_deref());
 
     let format = Format::resolve(cli.json, cli.human, cli.output.as_deref(), cli.pretty);
