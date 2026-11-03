@@ -625,10 +625,27 @@ Two caveats worth knowing before relying on any of this:
   `security.network_audit_log`, which is the one that is wired. The old
   spelling is still accepted, ignored, and warned about, so an existing file
   keeps working.
-- **The `[core]`, `[agent]`, `[merge]`, `[security]`, `[performance]` and
-  `[lfs]` values are readable and writable but not yet acted on.** They
-  validate, layer and round-trip; no command consults them yet. The airgap and
-  network settings, by contrast, are live.
+- **Some of these settings are still read by no command.** Rather than say
+  so in general, here is exactly which:
+
+  | Setting | Status |
+  | --- | --- |
+  | `merge.default_strategy` | **Live.** `merge` obeys it; `--strategy` wins. |
+  | `performance.lfs_threshold` | **Live.** `lfs migrate` obeys it; `--threshold` wins. |
+  | `security.fips_mode`, `security.encryption` | **Live** via the crypto layer. |
+  | `core.default_output` | **Live** via `IRONVCS_OUTPUT` and the formatter. |
+  | `core.default_branch` | Stored; `init` does not consult it yet. |
+  | `agent.auto_sign` | Not implemented, and warns on every command. |
+  | `agent.default_metadata` | Stored; commits do not carry it yet. |
+  | `merge.auto_resolve` | Stored; conflicts are not auto-resolved yet. |
+  | `performance.parallel_io`, `performance.threads` | No parallel I/O exists to switch on. |
+  | `performance.auto_pack_threshold` | No automatic packing exists to trigger. |
+  | `lfs.enabled` | Nothing to gate: there is no automatic LFS path. |
+  | `lfs.track_patterns` | Not read; `.litattributes` is what `lfs track` writes. |
+
+  The last four are not pending plumbing. Connecting them means building the
+  feature they would configure, so they are listed here rather than shipped
+  as flags that appear to do something.
 
 ## Cryptographic Security
 

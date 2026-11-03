@@ -238,7 +238,11 @@ pub fn execute_migrate(
     threshold: Option<u64>,
 ) -> Result<LfsMigrateResponse, crate::errors::LitError> {
     let repo_root = find_repo_root()?;
-    let threshold = threshold.unwrap_or(10 * 1024 * 1024); // 10 MiB default
+    // `--threshold` wins; otherwise `performance.lfs_threshold`, whose own
+    // default is this same 10 MiB. The literal that used to be here was the
+    // second of two defaults for one setting, and the only reason they never
+    // contradicted each other is that nothing read the configured one.
+    let threshold = threshold.unwrap_or(crate::config::active().performance.lfs_threshold);
 
     let patterns = load_track_patterns(&repo_root)?;
     let mut files_migrated = 0u64;

@@ -724,7 +724,11 @@ fn build_commands() -> Vec<CommandDef> {
         cmd("merge", "Merge Branches", "branching", "Merge another branch into the current branch",
             vec![
                 param("branch", "string", "Branch to merge", true, None),
-                param("strategy", "string", "Merge strategy (recursive, ours, theirs)", false, Some("recursive")),
+                // No advertised default: this one is not a constant. Omitting
+                // `strategy` uses `merge.default_strategy`, so a JSON-schema
+                // `"default": "recursive"` would tell an agent the wrong
+                // thing the moment that key is set to anything else.
+                param("strategy", "string", "Merge strategy (recursive, ours, theirs). Omit to use the configured `merge.default_strategy`, itself `recursive`", false, None),
             ],
             "MergeResponse", vec!["May create merge commit", "May produce conflicts"], vec!["Must be on a branch"],
             vec![ex("Merge feature", "ironvcs merge feature-x", serde_json::json!({"branch": "feature-x"}))],
@@ -1139,7 +1143,8 @@ fn build_commands() -> Vec<CommandDef> {
             vec![ex("Track binaries", "ironvcs lfs track '*.bin' '*.dat'", serde_json::json!({"patterns": ["*.bin", "*.dat"]}))],
             vec!["lfs migrate", "add"], vec!["init"], true, true),
         cmd("lfs migrate", "LFS Migrate", "performance", "Migrate existing large files to LFS pointer format, replacing content with lightweight references",
-            vec![param("threshold", "integer", "Size threshold in bytes (default: 10MB)", false, Some("10485760"))],
+            // Not a constant: omitting it uses `performance.lfs_threshold`.
+            vec![param("threshold", "integer", "Size threshold in bytes. Omit to use the configured `performance.lfs_threshold`, itself 10485760 (10 MiB)", false, None)],
             "LfsMigrateResponse", vec!["Replaces large blobs with LFS pointers"], vec!["LFS patterns must be configured"],
             vec![ex("Migrate large files", "ironvcs lfs migrate --threshold 5242880", serde_json::json!({"threshold": 5242880}))],
             vec!["commit"], vec!["lfs track"], false, false),

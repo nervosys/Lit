@@ -125,13 +125,36 @@ impl Default for SecurityConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PerformanceConfig {
-    /// Use parallel I/O for status, hashing, pack operations
+    /// Validated, stored, and read by nothing.
+    ///
+    /// There is no parallel I/O to switch on. `rayon` is declared in
+    /// `Cargo.toml` and used in no source file in this crate, so status,
+    /// hashing and pack operations are all sequential. Connecting this
+    /// setting means *writing* parallel I/O, which is a feature with its own
+    /// correctness and ordering questions, not a value to pass along.
+    ///
+    /// Left in place rather than removed because the setting is the right
+    /// one to have once that work is done, and because `IRONVCS_PARALLEL`
+    /// already layers onto it. Reported honestly instead: see the
+    /// `[performance]` note in the README.
     pub parallel_io: bool,
-    /// Number of threads (0 = auto-detect)
+    /// Number of threads (0 = auto-detect). Read by nothing; see
+    /// [`PerformanceConfig::parallel_io`] for why.
     pub threads: usize,
-    /// Pack objects when loose object count exceeds this threshold
+    /// Validated, stored, and read by nothing.
+    ///
+    /// There is no automatic packing anywhere to trigger. `gc` packs when
+    /// asked and nothing calls it on a threshold, and counting loose objects
+    /// to compare against this number is not possible as the store stands:
+    /// `ObjectStore::list` has no loose-only counterpart. So both the
+    /// trigger and its input would have to be built, on top of a `gc` that
+    /// is a compactor rather than a collector -- no lock, no reachability
+    /// analysis. Shipping this as a live knob would promise a behaviour that
+    /// does not exist.
     pub auto_pack_threshold: usize,
-    /// Large file threshold in bytes for LFS (default: 10 MB)
+    /// Large file threshold in bytes for LFS (default: 10 MiB).
+    ///
+    /// Read by `lfs migrate`, which `--threshold` still overrides.
     pub lfs_threshold: u64,
 }
 
@@ -149,9 +172,26 @@ impl Default for PerformanceConfig {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LfsConfig {
-    /// Enable large file storage
+    /// Validated, stored, and read by nothing.
+    ///
+    /// It looks like the cheapest setting in the file to connect, and it is
+    /// not connectable at all, for a reason worth writing down: there is no
+    /// automatic large-file path for it to gate. `add`, `commit` and all of
+    /// `core` never mention LFS; files become LFS pointers only when `lfs
+    /// track` or `lfs migrate` is run explicitly.
+    ///
+    /// And gating *those* on this flag would be backwards. A caller who
+    /// types `lfs migrate` has asked for it directly; refusing because a
+    /// setting they never wrote defaults to `false` would make an explicit
+    /// instruction lose to an implicit one. A flag that gates nothing is
+    /// better than a flag that countermands the command line.
     pub enabled: bool,
-    /// Glob patterns for files to track as LFS
+    /// Glob patterns for files to track as LFS.
+    ///
+    /// Read by nothing yet, and the open question is precedence rather than
+    /// plumbing: `lfs track` writes `.litattributes`, which is committed and
+    /// so applies to everyone who clones the repository, while this list can
+    /// come from a user-global file. Nothing synchronises the two.
     pub track_patterns: Vec<String>,
 }
 
@@ -483,6 +523,11 @@ macro_rules! config_table {
             pub fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
                 match key {
                     $( $key => {
+                        // Two checks, because being of the right *type* and
+                        // being a value some command can act on are different
+                        // questions. `merge.default_strategy` is a `String`,
+                        // so `octopus` parses; nothing can merge with it.
+                        validate_value($key, value)?;
                         self.$section.$field = ConfigValue::parse_value(value)?;
                         Ok(())
                     } )*
@@ -518,6 +563,10 @@ macro_rules! config_table {
             ) -> Result<(), String> {
                 match key {
                     $( $key => {
+                        // The same pair of checks `set` makes, in the same
+                        // order. A value the in-memory setter refuses must
+                        // not be reachable by writing it to the file instead.
+                        validate_value($key, value)?;
                         let parsed = parse_like(&self.$section.$field, value)?;
                         let section = stringify!($section);
                         let field = stringify!($field);
@@ -594,6 +643,69 @@ config_table! {
 }
 
 // ---------------------------------------------------------------------------
+// The configuration this process is running under
+// ---------------------------------------------------------------------------
+
+/// The configuration resolved once, at startup.
+static ACTIVE: std::sync::OnceLock<LitConfig> = std::sync::OnceLock::new();
+
+/// Publish the configuration every command in this process will see.
+///
+/// Called from `main` with the same [`LoadedConfig`] whose warnings go into
+/// the response envelope, before any command runs.
+pub fn set_active(config: LitConfig) {
+    let _ = ACTIVE.set(config);
+}
+
+/// The configuration this process is running under.
+///
+/// Commands reach the configuration through here rather than through a
+/// parameter threaded onto sixty `execute` signatures. That is a deliberate
+/// trade: a process-global is normally the wrong answer, but a command-line
+/// process resolves its configuration exactly once and never changes it, so
+/// there is only one value to see and no window in which two callers could
+/// disagree about it.
+///
+/// If nothing published one, this is the default configuration -- which is
+/// the honest answer rather than a fallback, because "no file was loaded"
+/// and "a file that states nothing" resolve to the same value. Unit tests
+/// therefore see defaults, so the functions that act on these settings take
+/// the value as an argument and let their caller read it from here; that
+/// keeps the precedence rules testable without a process-global in the test.
+///
+/// Note for `mcp serve` and the HTTP server: both resolve this at startup
+/// and hold it for the life of the process, so a `config set` performed
+/// through a long-lived server does not change that server's own behaviour
+/// until it restarts. One-shot CLI invocations are unaffected.
+pub fn active() -> &'static LitConfig {
+    ACTIVE.get_or_init(LitConfig::default)
+}
+
+/// Keys whose value must be one of a fixed set.
+///
+/// Checked on load, so a file holding an unusable word says so once at
+/// startup instead of failing the command that eventually reads it.
+const VALIDATED_KEYS: &[&str] = &["merge.default_strategy"];
+
+/// Reject a value no command could honour.
+///
+/// Every arm delegates to the parser that will actually act on the value
+/// rather than restating its vocabulary here. A second list of the same
+/// words is the seam this release has already closed five times: two pieces
+/// of code deriving one contract separately will disagree, and nothing
+/// notices until something drives both. So `merge.default_strategy` is
+/// validated by [`crate::core::merge::MergeStrategy`] itself, and adding a
+/// strategy there cannot leave this check behind.
+fn validate_value(key: &str, value: &str) -> Result<(), String> {
+    match key {
+        "merge.default_strategy" => {
+            <crate::core::merge::MergeStrategy as std::str::FromStr>::from_str(value).map(|_| ())
+        }
+        _ => Ok(()),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Loading
 // ---------------------------------------------------------------------------
 
@@ -651,6 +763,31 @@ impl LitConfig {
                  Remove the key to silence this."
                     .to_string(),
             );
+        }
+
+        // A file can hold a word no command can honour. `set` refuses one,
+        // but a file written by hand never went through `set`, and the
+        // resulting failure would surface on an unrelated `merge` with an
+        // error that never mentions the configuration. Say it once, here,
+        // and fall back to the default rather than carrying a value forward
+        // that is certain to fail later. Falling back silently would be the
+        // wrong half of this: the warning is what makes it honest, and it
+        // now reaches the caller in the response envelope.
+        let defaults = LitConfig::default();
+        for key in VALIDATED_KEYS {
+            let current = match config.get(key) {
+                Some(v) => v,
+                None => continue,
+            };
+            if let Err(e) = validate_value(key, &current) {
+                let fallback = defaults.get(key).unwrap_or_default();
+                warnings.push(format!(
+                    "{} is set to `{}`, which no command can act on, so `{}` is used \
+                     instead: {}",
+                    key, current, fallback, e
+                ));
+                let _ = config.set(key, &fallback);
+            }
         }
 
         // Layer 3: environment, over everything.
@@ -1132,5 +1269,114 @@ mod tests {
                 .write_key(&mut doc, key, &rendered)
                 .unwrap_or_else(|e| panic!("`{key}` cannot be written: {e}"));
         }
+    }
+}
+
+#[cfg(test)]
+mod wiring_tests {
+    use super::*;
+
+    #[test]
+    fn a_strategy_no_command_can_honour_is_refused_by_set() {
+        let mut c = LitConfig::default();
+        let err = c.set("merge.default_strategy", "octopus").unwrap_err();
+        assert!(
+            err.contains("octopus"),
+            "the refusal must name the value: {err}"
+        );
+        assert_eq!(
+            c.merge.default_strategy, "recursive",
+            "a refused set must not have changed the value"
+        );
+    }
+
+    #[test]
+    fn every_strategy_the_merge_code_accepts_is_accepted_here() {
+        // The point of delegating: this cannot fall behind `MergeStrategy`.
+        for s in ["recursive", "ours", "theirs"] {
+            let mut c = LitConfig::default();
+            c.set("merge.default_strategy", s)
+                .unwrap_or_else(|e| panic!("`{s}` is a real strategy and was refused: {e}"));
+            assert_eq!(c.merge.default_strategy, s);
+        }
+    }
+
+    #[test]
+    fn the_file_writer_refuses_what_the_setter_refuses() {
+        // Otherwise a value unreachable through `set` would be reachable by
+        // writing it to the file instead.
+        let c = LitConfig::default();
+        let mut doc: toml_edit::DocumentMut = "".parse().unwrap();
+        assert!(c
+            .write_key(&mut doc, "merge.default_strategy", "octopus")
+            .is_err());
+        assert_eq!(
+            doc.to_string(),
+            "",
+            "a refused write must leave the document alone"
+        );
+    }
+
+    #[test]
+    fn a_hand_written_file_with_an_unusable_strategy_warns_and_falls_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = crate::core::layout::metadata_dir(dir.path());
+        std::fs::create_dir_all(&meta).unwrap();
+        std::fs::write(
+            meta.join("config.toml"),
+            "[merge]\ndefault_strategy = \"octopus\"\n",
+        )
+        .unwrap();
+
+        let loaded = LitConfig::load(Some(dir.path()));
+
+        assert_eq!(
+            loaded.config.merge.default_strategy, "recursive",
+            "a value no command can act on must not be carried forward"
+        );
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|w| w.contains("merge.default_strategy") && w.contains("octopus")),
+            "the fallback must be reported, not silent: {:?}",
+            loaded.warnings
+        );
+    }
+
+    #[test]
+    fn a_usable_strategy_in_a_file_is_left_alone_and_warns_about_nothing() {
+        // The control for the test above: the fallback pass must not fire on
+        // a file that is fine.
+        let dir = tempfile::tempdir().unwrap();
+        let meta = crate::core::layout::metadata_dir(dir.path());
+        std::fs::create_dir_all(&meta).unwrap();
+        std::fs::write(
+            meta.join("config.toml"),
+            "[merge]\ndefault_strategy = \"theirs\"\n",
+        )
+        .unwrap();
+
+        let loaded = LitConfig::load(Some(dir.path()));
+
+        assert_eq!(loaded.config.merge.default_strategy, "theirs");
+        assert!(
+            !loaded
+                .warnings
+                .iter()
+                .any(|w| w.contains("merge.default_strategy")),
+            "nothing is wrong with this file: {:?}",
+            loaded.warnings
+        );
+    }
+
+    #[test]
+    fn an_unset_process_sees_the_defaults() {
+        // `active()` has no fallback semantics to get wrong: "nothing was
+        // published" and "a file that states nothing" are the same value.
+        let a = active();
+        let d = LitConfig::default();
+        assert_eq!(a.merge.default_strategy, d.merge.default_strategy);
+        assert_eq!(a.performance.lfs_threshold, d.performance.lfs_threshold);
     }
 }

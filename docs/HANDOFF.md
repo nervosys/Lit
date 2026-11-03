@@ -2369,6 +2369,58 @@ That is the second time this release that running the real thing found what the
 suite could not, and both times the giveaway was output I read rather than
 output I asserted on.
 
+### The cheapest setting to connect turned out to be unconnectable
+
+`lfs.enabled` looked like the easiest win in the file: a boolean, obviously
+meant to gate large-file storage. It is not connectable at all, and the reason
+generalises.
+
+There is no automatic large-file path for it to gate. `add`, `commit` and all
+of `core` never mention LFS; a file becomes a pointer only when someone runs
+`lfs track` or `lfs migrate`. So the only candidates for the gate were those
+two explicit commands -- and gating them on it would be backwards. A caller
+who types `lfs migrate` has asked for it directly; refusing because a setting
+they never wrote defaults to `false` makes an explicit instruction lose to an
+implicit one.
+
+**A flag that gates nothing is better than a flag that countermands the
+command line.** The same reasoning retired `performance.parallel_io`,
+`threads` and `auto_pack_threshold` from this commit: `rayon` is declared in
+`Cargo.toml` and used in no source file, and there is no automatic packing
+anywhere, so "connecting" them means writing the feature. They are documented
+as unread, with the reason, rather than shipped as knobs that appear to work.
+
+### A control that proves nothing
+
+The first drive of `performance.lfs_threshold` produced identical output in
+all three cases -- default, configured, and overridden -- which looked like the
+setting not being read at all. It was the test that was wrong. `should_migrate`
+is `size >= threshold || matches_lfs_pattern(..)`, and the fixture had run
+`lfs track '*.bin'`, so the pattern short-circuited the threshold in every
+case including the control.
+
+Worth recording because the failure was *indistinguishable* from the bug I was
+looking for. The thing that separated them was reading the predicate rather
+than re-running the experiment. A control only isolates the variable you think
+it isolates, and an experiment where every arm agrees is as likely to mean the
+fixture pins the outcome as it is to mean the input is ignored.
+
+### Validating a setting against the code that will act on it
+
+`merge.default_strategy` is a `String`, so `config set merge.default_strategy
+octopus` succeeded. Nothing was wrong *yet*: no command read the setting. The
+moment this commit connected it, that stored word became a repository where
+every merge fails with an error that never mentions the configuration.
+
+So validation had to land in the same commit as the wiring -- connecting a
+setting without it would have been shipping a known trap. The implementation
+question was where the vocabulary lives. A `const VALID` list of the three
+words in `config.rs` would have been the sixth instance of the seam this
+release keeps closing, so `validate_value` calls
+`MergeStrategy::from_str` instead. Adding a strategy there cannot leave the
+check behind, and the load-time warning gets to list the valid strategies
+without `config.rs` knowing them.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

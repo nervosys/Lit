@@ -343,7 +343,13 @@ enum Commands {
         branch: String,
 
         /// Merge strategy (recursive, ours, theirs)
-        #[arg(long, default_value = "recursive")]
+        ///
+        /// Defaults to `merge.default_strategy`, itself `recursive`.
+        //
+        // No `default_value`: it would be supplied ahead of the configuration
+        // and the configured value could never be reached. See
+        // `commands::merge::resolve_strategy`.
+        #[arg(long)]
         strategy: Option<String>,
     },
 
@@ -1142,7 +1148,10 @@ enum LfsCommands {
     },
     /// Migrate existing large files to LFS
     Migrate {
-        /// Size threshold in bytes (default: 10 MiB, 10485760)
+        /// Size threshold in bytes
+        ///
+        /// Defaults to `performance.lfs_threshold`, itself 10 MiB (10485760).
+        /// A file matching a tracked pattern is migrated whatever its size.
         #[arg(long)]
         threshold: Option<u64>,
     },
@@ -1887,13 +1896,17 @@ fn run() {
     // Loading happens before any command, so there is no response of its own
     // to attach them to -- hence the hand-off rather than a return value.
     //
-    // The resolved values still have no readers outside `config get/set/show`;
-    // connecting them to the commands that should obey them is the next
-    // commit, and each one has to be done against the default the code
-    // already applies rather than on top of it.
+    // Each setting connected here had to be connected against the default the
+    // code already applied rather than on top of it: `merge.default_strategy`
+    // needed clap to stop supplying `recursive` ahead of it, and
+    // `performance.lfs_threshold` had a second 10 MiB literal in `lfs
+    // migrate`. Several settings are still read by nothing -- see the
+    // `performance` and `lfs` notes in `config.rs` for which, and why
+    // connecting them means building the feature rather than passing a value.
     let loaded = config::LitConfig::load(core::find_repo_root().ok().as_deref());
     response::set_startup_warnings(loaded.warnings);
-    let _config = loaded.config;
+    // Published for every command in this process, before any of them runs.
+    config::set_active(loaded.config);
 
     let format = Format::resolve(cli.json, cli.human, cli.output.as_deref(), cli.pretty);
 

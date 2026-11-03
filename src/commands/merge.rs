@@ -11,6 +11,29 @@ pub fn execute(
     execute_at(find_repo_root()?, branch, strategy)
 }
 
+/// Which strategy to merge with: what was asked for, else what is configured.
+///
+/// Takes the configured default as an argument rather than reading it, so the
+/// precedence can be tested without a process-global.
+///
+/// `--strategy` used to carry clap's `default_value = "recursive"`, so this
+/// function was handed `Some("recursive")` on every invocation and the `None`
+/// arm was unreachable: `merge.default_strategy` could not take effect no
+/// matter what it said. That is the same two-defaults shape as the `fips_mode`
+/// contradiction -- a default beside the reader and another beside the parser,
+/// with nothing forcing them to agree. Here they agreed on the word, so
+/// removing clap's changes nothing for a caller without a configuration file
+/// and finally lets one matter for a caller with it.
+fn resolve_strategy(
+    requested: Option<&str>,
+    configured: &str,
+) -> Result<MergeStrategy, crate::errors::LitError> {
+    match requested {
+        Some(s) => Ok(MergeStrategy::from_str(s)?),
+        None => Ok(MergeStrategy::from_str(configured)?),
+    }
+}
+
 /// Like [`execute`], but against an explicit repository root instead of
 /// searching from the process's working directory.
 ///
@@ -39,10 +62,10 @@ pub fn execute_at(
         ));
     }
 
-    let strategy = match &strategy {
-        Some(s) => MergeStrategy::from_str(s)?,
-        None => MergeStrategy::Recursive,
-    };
+    let strategy = resolve_strategy(
+        strategy.as_deref(),
+        &crate::config::active().merge.default_strategy,
+    )?;
 
     // Read before anything replaces the index, so the restores below know
     // which files to remove. Both writing paths need it and the cheap read
@@ -266,5 +289,41 @@ fn get_commit_tree(
     match store.read(&commit.tree)? {
         Object::Tree(t) => Ok(t),
         _ => Err(format!("Expected tree object for {}", commit.tree).into()),
+    }
+}
+
+#[cfg(test)]
+mod strategy_tests {
+    use super::*;
+
+    #[test]
+    fn an_explicit_strategy_wins_over_the_configured_one() {
+        let s = resolve_strategy(Some("ours"), "theirs").unwrap();
+        assert_eq!(s, MergeStrategy::Ours);
+    }
+
+    #[test]
+    fn the_configured_strategy_is_used_when_none_is_asked_for() {
+        // The case clap's `default_value` made unreachable: before it was
+        // removed this function was handed `Some("recursive")` every time.
+        let s = resolve_strategy(None, "theirs").unwrap();
+        assert_eq!(s, MergeStrategy::Theirs);
+    }
+
+    #[test]
+    fn the_default_configuration_still_means_recursive() {
+        // Removing clap's default must change nothing for a caller with no
+        // configuration file.
+        let configured = crate::config::LitConfig::default().merge.default_strategy;
+        assert_eq!(
+            resolve_strategy(None, &configured).unwrap(),
+            MergeStrategy::Recursive
+        );
+    }
+
+    #[test]
+    fn an_unusable_strategy_is_an_error_from_either_source() {
+        assert!(resolve_strategy(Some("octopus"), "recursive").is_err());
+        assert!(resolve_strategy(None, "octopus").is_err());
     }
 }

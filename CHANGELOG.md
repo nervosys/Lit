@@ -202,6 +202,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`merge.default_strategy` could not take effect no matter what it said.**
+  `--strategy` carried clap's `default_value = "recursive"`, so `merge` was
+  handed `Some("recursive")` on every single invocation and the branch that
+  would have consulted the configuration was unreachable. This is the
+  two-defaults shape again -- a default beside the reader and another beside
+  the parser, with nothing forcing them to agree -- and the third instance
+  this release after `fips_mode` and `IRONVCS_OUTPUT`. Here the two agreed on
+  the word, which is why nobody had noticed and why removing clap's default
+  changes nothing for a caller with no configuration file:
+
+  ```console
+  $ ironvcs merge feature                      # no config
+  {"strategy":"recursive",...}
+
+  $ ironvcs config set merge.default_strategy ours
+  $ ironvcs merge feature                      # config now reaches it
+  {"strategy":"ours",...}
+
+  $ ironvcs merge feature --strategy theirs    # the flag still wins
+  {"strategy":"theirs",...}
+  ```
+
+- **`performance.lfs_threshold` had a second default in `lfs migrate`**, a
+  `10 * 1024 * 1024` literal next to the `unwrap_or`. The configured value
+  and the literal happened to agree, which is the only reason this was not
+  already a contradiction -- and would have stayed the only reason until
+  someone changed one of them. `--threshold` still wins over both. Note that
+  `lfs migrate` converts a file that is over the threshold **or** matches a
+  tracked pattern, so an explicitly tracked pattern is unaffected by this
+  setting, by design: typing `lfs track` is a stronger instruction than a
+  size.
+
+- **A configuration value no command could honour was accepted without
+  complaint.** `merge.default_strategy` is a `String`, so `config set
+  merge.default_strategy octopus` reported success and left a repository in
+  which every `merge` would fail with an error that never mentioned the
+  configuration. It is now refused at `set`, refused by the file writer on
+  the same terms, and -- for a file written by hand, which never went through
+  either -- reported once at load with the default used instead:
+
+  ```console
+  $ ironvcs config set merge.default_strategy octopus
+  {"error":{"code":"INVALID_INPUT",
+            "details":{"names":["merge.default_strategy"]}},...}
+
+  $ printf '[merge]\ndefault_strategy = "octopus"\n' > .ironvcs/config.toml
+  $ ironvcs status
+  {"warnings":["merge.default_strategy is set to `octopus`, which no command
+   can act on, so `recursive` is used instead: Unknown merge strategy:
+   'octopus'. Valid: recursive, ours, theirs"],...}
+  ```
+
+  The check delegates to `MergeStrategy` itself rather than restating its
+  vocabulary, which is why the message above can list the valid strategies
+  without this module knowing them. A second list of the same words is the
+  seam this release has already closed five times.
+
 - **None of the fifteen `LitConfig` settings could be reached from the command
   that exists to serve them.** `config get core.default_branch` answered
   `{"code":"GENERAL_ERROR","message":"Operation failed"}`, and so did every
