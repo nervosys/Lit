@@ -166,3 +166,78 @@ fn cherry_pick_carries_the_picked_commits_metadata() {
         "the picked commit's metadata must come across, not HEAD's"
     );
 }
+
+#[test]
+fn a_new_commit_is_stamped_with_the_configured_metadata() {
+    // `agent.default_metadata` reaches an ordinary `commit`. The value is
+    // passed rather than read from the process-global configuration, because
+    // filling that would stamp every other commit in this test binary --
+    // including the one above asserting a commit carries nothing.
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    fs::write(temp.path().join("a.txt"), "x").unwrap();
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+
+    ironvcs::commands::commit::execute_at_with_metadata(
+        temp.path().to_path_buf(),
+        "stamped".to_string(),
+        None,
+        Some(serde_json::json!({"team": "infra"})),
+    )
+    .unwrap();
+
+    assert_eq!(
+        head_metadata(temp.path()),
+        Some(serde_json::json!({"team": "infra"})),
+        "a new commit must carry the configured agent metadata"
+    );
+}
+
+#[test]
+fn a_new_commit_with_no_configured_metadata_carries_none() {
+    // The control: the stamp must come from the setting, not from the path
+    // being taken at all.
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    fs::write(temp.path().join("a.txt"), "x").unwrap();
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+
+    ironvcs::commands::commit::execute_at_with_metadata(
+        temp.path().to_path_buf(),
+        "unstamped".to_string(),
+        None,
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(head_metadata(temp.path()), None);
+}
+
+#[test]
+fn an_amended_stamped_commit_keeps_the_stamp_rather_than_being_restamped() {
+    // A rewrite carries the *source* commit's metadata, not whatever this
+    // process is configured for now. Otherwise amending someone else's
+    // commit would silently relabel it as yours.
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    fs::write(temp.path().join("a.txt"), "x").unwrap();
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute_at_with_metadata(
+        temp.path().to_path_buf(),
+        "original".to_string(),
+        None,
+        Some(serde_json::json!({"team": "original-author"})),
+    )
+    .unwrap();
+
+    ironvcs::commands::amend::execute(Some("amended".to_string()), None).unwrap();
+
+    assert_eq!(
+        head_metadata(temp.path()),
+        Some(serde_json::json!({"team": "original-author"})),
+        "a rewrite preserves the source's metadata, it does not restamp"
+    );
+}

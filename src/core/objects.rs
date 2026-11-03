@@ -228,11 +228,27 @@ pub struct Commit {
 }
 
 impl Commit {
+    /// A new commit, which stands in for no earlier one.
+    ///
+    /// `metadata` is a required argument rather than a field to set
+    /// afterwards, and that is the whole point of it. It used to default to
+    /// `None` here, so a command that should have attached something and
+    /// forgot compiled and ran and silently produced an unannotated commit.
+    /// That is how four rewrite paths came to destroy metadata (see
+    /// [`Commit::rewriting`]): the preserved set was a thing to remember, so
+    /// each caller remembered a different subset. Making it a parameter means
+    /// a new commit-creating command cannot be written without answering the
+    /// question, and a reviewer can see the answer at the call site.
+    ///
+    /// Pass `crate::config::active().agent.default_metadata.clone()` for a
+    /// commit the agent is authoring, or whatever the caller was given
+    /// explicitly. Pass `None` only when a commit genuinely carries nothing.
     pub fn new(
         tree: ObjectHash,
         parents: Vec<ObjectHash>,
         author: String,
         message: String,
+        metadata: Option<serde_json::Value>,
     ) -> Self {
         let timestamp = chrono::Utc::now().timestamp();
         Commit {
@@ -243,7 +259,7 @@ impl Commit {
             timestamp,
             message,
             pq_signature: None, // Can be added after creation
-            metadata: None,
+            metadata,
             timezone: None, // IronVCS's own commits are UTC
         }
     }
@@ -293,10 +309,10 @@ impl Commit {
         author: String,
         message: String,
     ) -> Self {
-        Commit {
-            metadata: source.metadata.clone(),
-            ..Commit::new(tree, parents, author, message)
-        }
+        // The source's metadata, not the configured default: a rewrite carries
+        // the original commit's annotations forward rather than restamping it
+        // with whatever this process happens to be configured for now.
+        Commit::new(tree, parents, author, message, source.metadata.clone())
     }
 
     /// Sign this commit with post-quantum signature
@@ -410,6 +426,7 @@ mod rewriting_tests {
             vec![ObjectHash::from_bytes(b"parent")],
             "author".to_string(),
             "old message".to_string(),
+            None,
         );
         c.metadata = Some(serde_json::json!({"team": "infra"}));
         c.timezone = Some("-0700".to_string());
@@ -490,6 +507,7 @@ mod rewriting_tests {
             vec![],
             "a".to_string(),
             "m".to_string(),
+            None,
         );
         let new = Commit::rewriting(
             &old,

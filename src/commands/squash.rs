@@ -70,6 +70,7 @@ pub fn execute(
         parents,
         final_author.clone(),
         squash_message.clone(),
+        crate::config::active().agent.default_metadata.clone(),
     );
     let timestamp = commit.timestamp;
     let commit_object = Object::Commit(commit);

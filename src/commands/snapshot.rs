@@ -56,13 +56,14 @@ pub fn execute_at(
     let parent_str = parents.first().map(|p| p.to_string());
 
     // Create commit object with optional metadata
-    let mut commit = Commit::new(
+    // An explicitly supplied value wins; otherwise the configured default.
+    let commit = Commit::new(
         tree_hash.clone(),
         parents,
         author_name.clone(),
         message.clone(),
+        metadata.or_else(|| crate::config::active().agent.default_metadata.clone()),
     );
-    commit.metadata = metadata;
 
     let timestamp = commit.timestamp;
     let commit_object = Object::Commit(commit);

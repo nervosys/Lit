@@ -584,7 +584,8 @@ default_metadata = { team = "infra" }   # attached to each commit; omit for none
 
 [merge]
 default_strategy = "recursive" # recursive | ours | theirs
-auto_resolve = false
+# auto_resolve is accepted, does nothing, and warns: a recursive merge
+# already attempts three-way resolution before reporting a conflict.
 
 [security]
 encryption = "aes-256-gcm"
@@ -636,8 +637,8 @@ Two caveats worth knowing before relying on any of this:
   | `core.default_output` | **Live** via `IRONVCS_OUTPUT` and the formatter. |
   | `core.default_branch` | Stored; `init` does not consult it yet. |
   | `agent.auto_sign` | Not implemented, and warns on every command. |
-  | `agent.default_metadata` | Stored; commits do not carry it yet. |
-  | `merge.auto_resolve` | Stored; conflicts are not auto-resolved yet. |
+  | `agent.default_metadata` | **Live.** Stamped on each new commit; an explicit `snapshot --metadata` wins. |
+  | `merge.auto_resolve` | **Deprecated, no effect, warns.** Three-way resolution is already unconditional. |
   | `performance.parallel_io`, `performance.threads` | No parallel I/O exists to switch on. |
   | `performance.auto_pack_threshold` | No automatic packing exists to trigger. |
   | `lfs.enabled` | Nothing to gate: there is no automatic LFS path. |

@@ -541,33 +541,42 @@ When multiple agents work on the same codebase (via `ironvcs serve`):
 ### Key Configuration Options
 
 ```toml
-# .ironvcs/config.toml (repo-local)
+# .ironvcs/config.toml (repo-local), or ~/.ironvcsconfig.toml (user-global).
+#
+# This is the complete key set for this file. An unrecognised key is an
+# ERROR, not a line that does nothing, so one invented key refuses the whole
+# file -- which is what used to be wrong with this very block.
 
 [core]
 default_branch = "main"
-hash_algorithm = "composite-v1"    # SHA3-512 + BLAKE3
+default_output = "json"            # json | human | msgpack | json-pretty
 
 [agent]
-default_output = "json"            # json | human | msgpack
-batch_mode = true                  # accept JSONL from stdin
-auto_sign = true                   # accepted and NOT implemented: commits are not
-                                   # signed. Only `tag --sign` signs (ML-DSA-87).
-metadata_schema = "strict"         # enforce metadata fields on commits
-
-[server]
-port = 8384
-auth_method = "token"              # token | mtls | none
-max_connections = 100
+auto_sign = false                  # accepted and NOT implemented: commits are
+                                   # not signed. Only `tag --sign` signs, with
+                                   # ML-DSA-87. Warns on every command.
+default_metadata = {}              # attached to each commit this agent makes
 
 [merge]
-default_strategy = "recursive"
-auto_resolve = true                # attempt auto-resolution before reporting conflicts
-conflict_format = "structured"     # structured (JSON) | markers (git-style <<<<<<)
+default_strategy = "recursive"     # recursive | ours | theirs
+# `auto_resolve` is accepted and has NO EFFECT, and warns on load. A recursive
+# merge already attempts line-level three-way resolution before reporting any
+# conflict, so there is no behaviour left for the key to select. To pick a
+# side instead of merging, set `default_strategy`.
 
 [security]
 encryption = "aes-256-gcm"
 fips_mode = true
-audit_log = true
+
+[performance]
+parallel_io = true                 # accepted; no parallel I/O exists yet
+threads = 0                        # accepted; 0 would mean one per core
+auto_pack_threshold = 1000         # accepted; no automatic packing exists
+lfs_threshold = 10485760           # 10 MiB -- read by `lfs migrate`
+
+[lfs]
+enabled = false                    # accepted; there is no automatic LFS path
+track_patterns = []                # accepted; `lfs track` writes .litattributes
 ```
 
 ---

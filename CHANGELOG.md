@@ -202,6 +202,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`agent.default_metadata` is now stamped on every commit this tool
+  creates.** It had been accepted, validated and read by nothing, so an agent
+  that configured it got unannotated commits and no indication why.
+
+  `metadata` is now a required argument of `Commit::new` rather than a field
+  defaulting to `None`. That is deliberate: the four rewrite paths destroyed
+  metadata precisely because the set of preserved fields was a thing to
+  remember, so a new commit-creating command could not be written without
+  answering the question. The nine call sites were enumerated by the compiler
+  rather than by grepping -- the previous survey of them, done by reading,
+  missed three.
+
+- **`merge.auto_resolve` is deprecated: it is accepted, has no effect, and
+  warns.** This one is worth stating plainly, because "connecting" it would
+  have been a serious regression. `docs/DESIGN.md` described it as "attempt
+  auto-resolution before reporting conflicts", and that is already what a
+  recursive merge does unconditionally -- `handle_content_conflict` runs
+  `three_way_merge` on every conflicting file and reports `AutoResolved`
+  whenever no edits overlap.
+
+  So there was no behaviour left to select, and both available readings are
+  wrong. Honouring the key literally would make `auto_resolve = false`
+  *disable* line-level three-way merging, turning every cleanly mergeable file
+  into a conflict -- and since the stored default is `false`, wiring it up
+  would have broken merges for everyone who never set it. Reading it as "pick
+  a side on conflict" silently discards one side's changes, which
+  `merge.default_strategy = ours|theirs` already says explicitly for a caller
+  who means it.
+
+  The key stays parseable, because the key set is closed and removing the
+  field would make one dead line reject a user's entire file.
+
+- **The configuration blocks in `docs/DESIGN.md` and `docs/ONTOLOGY.md` did
+  not parse.** Both were presented as `.ironvcs/config.toml`, and an
+  unrecognised key refuses the whole file, so every setting in them was being
+  discarded by anyone who copied them:
+
+  ```console
+  $ ironvcs status      # with the old DESIGN.md block as config.toml
+  {"warnings":["The configuration file ... could not be parsed, so none of
+   its settings are in effect: TOML parse error at line 5 ..."],...}
+  ```
+
+  `core.hash_algorithm`, `agent.batch_mode` and the entire `[server]` section
+  do not exist anywhere in the crate. `agent.default_output` and
+  `core.auto_sign` were under the wrong sections. `security.audit_log` was
+  removed a release ago. `ONTOLOGY.md` additionally folded the airgap, network
+  and encryption settings -- real keys, but in three *different* files -- into
+  the same block, which is what made it unparseable from line 4.
+
+  Both are rewritten from the verified README block, split by the file each
+  section actually belongs to, and confirmed to load with zero warnings. The
+  old blocks were confirmed to fail, and a deliberately reintroduced
+  `hash_algorithm` was confirmed to break the new one, so the check is
+  measuring what it claims to.
+
 - **Amending, rewording, cherry-picking or rebasing a commit destroyed its
   metadata.** `snapshot --metadata` writes agent annotations onto a commit and
   `search --metadata` finds commits by them, so this is live data with a

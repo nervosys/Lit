@@ -20,6 +20,27 @@ pub fn execute_at(
     message: String,
     author: Option<String>,
 ) -> Result<CommitResponse, crate::errors::LitError> {
+    execute_at_with_metadata(
+        repo_root,
+        message,
+        author,
+        crate::config::active().agent.default_metadata.clone(),
+    )
+}
+
+/// Like [`execute_at`], but told what metadata to stamp rather than reading it.
+///
+/// The configuration is a process-global set once in `main`, so a test that
+/// filled it would stamp every other commit built in the same test binary --
+/// including the ones asserting that a commit carries nothing. Taking the
+/// value as an argument keeps the rule testable and leaves exactly one place
+/// that reads the global.
+pub fn execute_at_with_metadata(
+    repo_root: std::path::PathBuf,
+    message: String,
+    author: Option<String>,
+    metadata: Option<serde_json::Value>,
+) -> Result<CommitResponse, crate::errors::LitError> {
     let store = ObjectStore::new(&repo_root);
     let index = Index::load(&repo_root)?;
 
@@ -53,6 +74,7 @@ pub fn execute_at(
         parents,
         author_name.clone(),
         message.clone(),
+        metadata,
     );
     let timestamp = commit.timestamp;
     let commit_object = Object::Commit(commit);

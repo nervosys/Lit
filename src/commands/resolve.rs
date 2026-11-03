@@ -231,6 +231,7 @@ fn finalize_merge(
         vec![head_hash, merge_head],
         author,
         "Merge commit (conflicts resolved)".to_string(),
+        crate::config::active().agent.default_metadata.clone(),
     );
 
     let commit_obj = Object::Commit(commit);

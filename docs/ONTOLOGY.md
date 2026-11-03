@@ -705,42 +705,74 @@ CLI flags > Environment variables > Repo config > Global config > System config 
 ### Configuration Sections
 
 ```toml
+# .ironvcs/config.toml (repo-local), or ~/.ironvcsconfig.toml (user-global).
+#
+# These sections, and only these, belong in this file. An unrecognised key is
+# an ERROR rather than a line that does nothing, so a key from one of the
+# other files below will refuse this one entirely.
+
 [core]
 default_branch = "main"
-default_output = "json"          # json | human | msgpack
-auto_sign = true                 # accepted and NOT implemented: commits are not signed
+default_output = "json"          # json | human | msgpack | json-pretty
 
 [agent]
-default_output = "json"
-auto_sign = true
-metadata = {}                    # Default agent metadata
+auto_sign = false                # accepted and NOT implemented: commits are
+                                 # not signed. Only `tag --sign` signs.
+default_metadata = {}            # attached to each commit this agent makes
 
 [merge]
-default_strategy = "recursive"   # recursive | ours | theirs | agent-auto | union
-auto_resolve = true
+default_strategy = "recursive"   # recursive | ours | theirs
+# `auto_resolve` is accepted, has NO EFFECT, and warns on load: three-way
+# resolution is already attempted on every conflict. See docs/DESIGN.md.
 
 [security]
 encryption = "aes-256-gcm"
 fips_mode = true
-audit_log = true
-audit_log_path = "~/.lit/audit.log"
+# `audit_log` was removed -- it duplicated the wired network audit log. The
+# old spelling is still accepted, ignored, and warned about.
 
-[network]
-allowed_networks = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
-allowed_hosts = ["git.internal.company.com"]
+[performance]
+lfs_threshold = 10485760         # 10 MiB -- read by `lfs migrate`
+# parallel_io, threads and auto_pack_threshold are accepted and read by
+# nothing; see the table in README.md for why.
+
+[lfs]
+enabled = false
+track_patterns = []
+```
+
+The airgap, network and encryption settings are real but live in **separate
+files**, and were previously shown above as though they shared one. They are
+readable through `config get` and mostly not writable through `config set`:
+
+```toml
+# ~/.ironvcs/airgap.toml
 
 [airgap]
 enabled = false
 strict_mode = false              # true = USB only; false = USB + network shares
 allowed_transports = ["LocalFilesystem", "RemovableMedia", "NetworkShare", "FileProtocol"]
 allowed_media = []               # Empty = all USB
+```
+
+```toml
+# ~/.ironvcsconfig  (network validator)
+
+[network]
+allowed_networks = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+allowed_hosts = ["git.internal.company.com"]
+```
+
+```toml
+# per-repository encryption configuration
 
 [encryption]
 enabled = true
-# key_file is chosen per repository under ~/.lit/keys/ when left unset
+# key_file is chosen per repository when left unset
 fips_mode = true
 cache_timeout_secs = 300         # Passphrase cache TTL (0 = disabled)
 ```
+
 
 ---
 

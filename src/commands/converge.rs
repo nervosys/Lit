@@ -203,6 +203,7 @@ pub fn execute(
                     vec![head_hash.clone(), tip_hash.clone()],
                     author,
                     format!("Converge intent '{}' ({})", intent_data.title, intent_id),
+                    crate::config::active().agent.default_metadata.clone(),
                 );
                 let obj = Object::Commit(commit);
                 let hash = store.write(&obj)?;
@@ -258,6 +259,7 @@ pub fn execute(
                 vec![head_hash.clone()],
                 intent_data.agent.clone(),
                 message,
+                crate::config::active().agent.default_metadata.clone(),
             );
             let obj = Object::Commit(commit);
             let hash = store.write(&obj)?;
@@ -336,6 +338,7 @@ pub fn execute(
                         intent_data.title,
                         intent_data.children.len()
                     ),
+                    crate::config::active().agent.default_metadata.clone(),
                 );
                 let obj = Object::Commit(commit);
                 let hash = store.write(&obj)?;

@@ -85,6 +85,29 @@ pub struct AgentConfig {
 #[serde(default)]
 pub struct MergeConfig {
     pub default_strategy: String,
+    /// Accepted, warned about on load, and deliberately not implemented.
+    ///
+    /// `docs/DESIGN.md` described this as "attempt auto-resolution before
+    /// reporting conflicts", and that is already what a recursive merge does
+    /// unconditionally: `core::merge::handle_content_conflict` runs
+    /// `three_way_merge` on every conflicting file and reports
+    /// `AutoResolved` whenever the result has no overlapping edits.
+    ///
+    /// So there is no behaviour left for this key to select, and the two
+    /// readings available are both wrong. Honouring it literally would make
+    /// `auto_resolve = false` *disable* line-level three-way merging, turning
+    /// every cleanly mergeable file into a conflict -- and since the stored
+    /// default is `false`, connecting it would have broken merges for
+    /// everyone who never set it. Reading it as "pick a side on conflict"
+    /// silently discards one side's changes, which is what
+    /// `merge.default_strategy = ours|theirs` already says explicitly, for a
+    /// caller who means it.
+    ///
+    /// This is the sharpest case this release of **an inert setting carries
+    /// no evidence that its default is right**. The key stays parseable
+    /// because `deny_unknown_fields` would otherwise reject a whole existing
+    /// file over it; it warns so nobody relies on it, and so nobody later
+    /// "finishes the wiring".
     pub auto_resolve: bool,
 }
 
@@ -765,6 +788,21 @@ impl LitConfig {
             );
         }
 
+        // Set, and selecting nothing. Unlike `auto_sign`, which names a
+        // feature that does not exist yet, this one names behaviour that is
+        // already unconditional -- so a caller who set it to `true` has what
+        // they asked for, and a caller who set it to `false` is asking for
+        // three-way merging to be switched off, which is not on offer.
+        if config.merge.auto_resolve {
+            warnings.push(
+                "merge.auto_resolve has no effect: a recursive merge always attempts \
+                 line-level three-way resolution before reporting a conflict. Remove the \
+                 key to silence this. To pick a side instead of merging, set \
+                 merge.default_strategy to `ours` or `theirs`."
+                    .to_string(),
+            );
+        }
+
         // A file can hold a word no command can honour. `set` refuses one,
         // but a file written by hand never went through `set`, and the
         // resulting failure would surface on an unrelated `merge` with an
@@ -1378,5 +1416,62 @@ mod wiring_tests {
         let d = LitConfig::default();
         assert_eq!(a.merge.default_strategy, d.merge.default_strategy);
         assert_eq!(a.performance.lfs_threshold, d.performance.lfs_threshold);
+    }
+}
+
+#[cfg(test)]
+mod deprecation_tests {
+    use super::*;
+
+    #[test]
+    fn auto_resolve_set_warns_and_is_still_accepted() {
+        // Removing the field outright would make `deny_unknown_fields` reject
+        // the whole file over one dead key, taking every other setting in it
+        // down too. So it parses, and says so.
+        let dir = tempfile::tempdir().unwrap();
+        let meta = crate::core::layout::metadata_dir(dir.path());
+        std::fs::create_dir_all(&meta).unwrap();
+        std::fs::write(
+            meta.join("config.toml"),
+            "[merge]\ndefault_strategy = \"theirs\"\nauto_resolve = true\n",
+        )
+        .unwrap();
+
+        let loaded = LitConfig::load(Some(dir.path()));
+
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|w| w.contains("merge.auto_resolve") && w.contains("no effect")),
+            "a set auto_resolve must say it does nothing: {:?}",
+            loaded.warnings
+        );
+        assert_eq!(
+            loaded.config.merge.default_strategy, "theirs",
+            "the rest of the file must still take effect"
+        );
+    }
+
+    #[test]
+    fn auto_resolve_unset_warns_about_nothing() {
+        // The control. The default is `false`, so the warning must not fire
+        // for the overwhelming majority of users who never set it.
+        let dir = tempfile::tempdir().unwrap();
+        let meta = crate::core::layout::metadata_dir(dir.path());
+        std::fs::create_dir_all(&meta).unwrap();
+        std::fs::write(
+            meta.join("config.toml"),
+            "[merge]\ndefault_strategy = \"ours\"\n",
+        )
+        .unwrap();
+
+        let loaded = LitConfig::load(Some(dir.path()));
+
+        assert!(
+            !loaded.warnings.iter().any(|w| w.contains("auto_resolve")),
+            "unset must be silent: {:?}",
+            loaded.warnings
+        );
     }
 }

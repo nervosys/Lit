@@ -2466,6 +2466,64 @@ single source to inherit from, and picking the newest or unioning them are
 both defensible and both write provenance nobody asked for. Recorded as a
 decision rather than guessed at.
 
+### The setting whose default was the opposite of the only sane behaviour
+
+`merge.auto_resolve` was next on the list to connect, and connecting it would
+have been the worst change in this release. Its documented meaning -- "attempt
+auto-resolution before reporting conflicts" -- is already what every recursive
+merge does unconditionally. So honouring the key means `auto_resolve = false`
+switches three-way merging *off*, and the stored default is `false`.
+
+Wiring it as instructed, against its own default, would have turned every
+cleanly mergeable file in every repository into a conflict.
+
+This is the third time this release that an inert setting's default turned out
+to be wrong -- after `fips_mode` and `save_global`'s filename -- and it is the
+sharpest version, because here the default is not merely unverified but
+actively contradicts the behaviour the system depends on. **An inert setting
+carries no evidence that its default is right**, and the instruction "connect
+the configuration" is not authority to make the code obey a value nobody has
+ever tested.
+
+The tell was asking what the setting would *select* rather than where to read
+it. There were only two candidate meanings and both were already spoken for:
+"merge what can be merged" is unconditional, and "pick a side" is
+`default_strategy`. A key with no remaining behaviour to choose is not
+unfinished plumbing.
+
+### Documentation that cannot be used is worse than none
+
+The config blocks in DESIGN.md and ONTOLOGY.md documented keys that do not
+exist -- `core.hash_algorithm`, `agent.batch_mode`, a whole `[server]` section
+-- and ONTOLOGY.md presented the airgap, network and encryption files as
+sections of `config.toml`. Because the key set is closed, copying either
+block refused the user's entire file. Not the invented key: the file.
+
+So the docs were not merely out of date. Following them produced a
+configuration where *nothing* applied, silently until this release, since the
+warning that reports it is itself two commits old. The fix was to extract the
+blocks and run them through the binary -- the same check the README block got,
+which is the only reason the README was already correct.
+
+Worth adopting as a habit: **a documented configuration block is executable,
+so test it.** Three of three in this repository were wrong, and all three
+failures were invisible to every test in the suite.
+
+### Two probes that proved nothing
+
+Twice in this round a check came back clean and meant nothing. A loop over
+`$doc.md` had the variable mangled by shell escaping, so the file was never
+written and "warnings: 0" described an empty configuration. And a loop
+counting struct fields reported `metadata_schema: 102`, a number with no
+possible explanation, which meant the probe was broken rather than the finding
+interesting.
+
+Both were caught by the result being *implausible* rather than by rechecking
+the method. The habit that catches them is cheap: a negative control in the
+same harness. Appending one invented key to the rewritten block and watching
+the parse error appear is what turned "warnings: 0" from an assumption into
+evidence.
+
 ### Loose ends
 
 Found while connecting the configuration and fixing the rewrite paths, none

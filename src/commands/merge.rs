@@ -243,6 +243,7 @@ pub fn execute_at(
         vec![head_hash, target_hash],
         author,
         format!("Merge branch '{}'", branch),
+        crate::config::active().agent.default_metadata.clone(),
     );
 
     let commit_obj = Object::Commit(commit);

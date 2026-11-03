@@ -105,6 +105,7 @@ pub fn execute(target: String) -> Result<RevertResponse, crate::errors::LitError
         vec![ObjectHash::from_hex(head_hash)],
         author,
         format!("Revert \"{}\"", commit.message),
+        crate::config::active().agent.default_metadata.clone(),
     );
 
     let revert_hash = store.write(&Object::Commit(revert_commit))?;
