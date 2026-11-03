@@ -555,33 +555,80 @@ ironvcs mcp-serve --port 8385  # For HTTP-based MCP clients
 
 ## Configuration
 
+`config show` lists every key with its current value, `config get <key>` reads
+one, and `config set <key> <value>` writes one. `set` edits a single key in
+place, leaving the rest of the file and its comments untouched, and reports
+the file it wrote. Add `--global` to write the user-global file instead of
+this repository's.
+
+An unrecognised key is an **error**, not a line that does nothing, so a
+misspelling is reported rather than silently ignored. That makes the list
+below exhaustive for these two files; a key not in it will be refused.
+
 ```toml
-# .lit/config.toml (repo-local) or ~/.litconfig.toml (global)
+# <metadata dir>/config.toml (repo-local), or ~/.ironvcsconfig.toml (global).
+# `.lit/config.toml` and `~/.litconfig.toml` are still read.
+#
+# Every section and key is optional. A file that sets one key layers over the
+# defaults for everything else, and is not required to mention them.
 
 [core]
 default_branch = "main"
+default_output = "json"        # json | human | msgpack | json-pretty
 
 [agent]
-default_output = "json"       # json | human | msgpack
-auto_sign = true              # accepted and NOT implemented: commits are
-                              # not signed. Only `tag --sign` signs, with
-                              # ML-DSA-87. Setting this warns on startup.
+auto_sign = false              # accepted and NOT implemented: commits are
+                               # not signed. Only `tag --sign` signs, with
+                               # ML-DSA-87. Setting it warns on every command.
+default_metadata = { team = "infra" }   # attached to each commit; omit for none
 
 [merge]
-default_strategy = "recursive"
-auto_resolve = true
+default_strategy = "recursive" # recursive | ours | theirs
+auto_resolve = false
 
 [security]
 encryption = "aes-256-gcm"
 fips_mode = true
-audit_log = true
 
-[airgap]
-enabled = false               # block all network protocols
-strict_mode = false           # USB-only (no network shares)
+[performance]
+parallel_io = true
+threads = 0                    # 0 means one per available core
+auto_pack_threshold = 1000
+lfs_threshold = 10485760       # 10 MiB
+
+[lfs]
+enabled = false
+track_patterns = ["*.psd", "*.bin"]
 ```
 
+The airgap and network settings live in their own files and are read and
+written through the same command:
+
+```toml
+# ~/.ironvcs/airgap.toml and ~/.ironvcsconfig
+
+[airgap]
+enabled = false                # block all network protocols
+strict_mode = false            # USB-only (no network shares)
+```
+
+`config set` writes `airgap.enabled` and `airgap.strict_mode`. The remaining
+airgap and network keys -- the transport, host and network allowlists and the
+audit-log paths -- are readable with `config get` but must be edited in the
+files directly; `set` refuses them by name rather than pretending.
+
 Configuration priority: CLI flags > environment variables (`IRONVCS_*`; the older `LIT_*` names are still read) > repo-local > user global > system > defaults.
+
+Two caveats worth knowing before relying on any of this:
+
+- **`security.audit_log` was removed.** It duplicated
+  `security.network_audit_log`, which is the one that is wired. The old
+  spelling is still accepted, ignored, and warned about, so an existing file
+  keeps working.
+- **The `[core]`, `[agent]`, `[merge]`, `[security]`, `[performance]` and
+  `[lfs]` values are readable and writable but not yet acted on.** They
+  validate, layer and round-trip; no command consults them yet. The airgap and
+  network settings, by contrast, are live.
 
 ## Cryptographic Security
 

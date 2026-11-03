@@ -858,13 +858,16 @@ fn build_commands() -> Vec<CommandDef> {
         cmd("config", "Configuration", "configuration", "Show, get, or set repository and global configuration values",
             vec![
                 param("command", "string", "Subcommand: show, get, set", true, None),
-                param("key", "string", "Configuration key (for get/set)", false, None),
+                param("key", "string", "Configuration key (for get/set). `config show` lists every key", false, None),
                 param("value", "string", "Configuration value (for set)", false, None),
+                param("global", "boolean", "Write to the user-global file instead of this repository's (for set)", false, Some("false")),
             ],
-            "ConfigResponse", vec!["May modify <metadata dir>/config"], vec![],
+            "ConfigResponse", vec!["May modify <metadata dir>/config.toml or the user-global config"], vec![],
             vec![
                 ex("Show all config", "ironvcs config show", serde_json::json!({"command": "show"})),
-                ex("Get value", "ironvcs config get airgap.enabled", serde_json::json!({"command": "get", "key": "airgap.enabled"})),
+                ex("Get value", "ironvcs config get core.default_branch", serde_json::json!({"command": "get", "key": "core.default_branch"})),
+                ex("Set a value for this repository", "ironvcs config set lfs.enabled true", serde_json::json!({"command": "set", "key": "lfs.enabled", "value": "true"})),
+                ex("Set a value for this user", "ironvcs config set --global core.default_branch main", serde_json::json!({"command": "set", "key": "core.default_branch", "value": "main", "global": true})),
             ],
             vec![], vec!["init"], true, true),
         // Tagging

@@ -993,6 +993,9 @@ enum ConfigCommands {
         key: String,
         /// Configuration value
         value: String,
+        /// Write to the user-global file instead of this repository's
+        #[arg(long)]
+        global: bool,
     },
 }
 
@@ -1061,7 +1064,9 @@ fn to_lib_config(command: ConfigCommands) -> crate::ConfigCommands {
     match command {
         ConfigCommands::Show => crate::ConfigCommands::Show,
         ConfigCommands::Get { key } => crate::ConfigCommands::Get { key },
-        ConfigCommands::Set { key, value } => crate::ConfigCommands::Set { key, value },
+        ConfigCommands::Set { key, value, global } => {
+            crate::ConfigCommands::Set { key, value, global }
+        }
     }
 }
 
@@ -1875,13 +1880,20 @@ fn run() {
 
     // Load hierarchical config (user global -> repo-local -> env vars).
     //
-    // Still discarded, including its warnings. The format underneath it is
-    // now correct -- a partial file layers, a typo is an error, `fips_mode`
-    // defaults the way the crypto layer already behaves -- but nothing reads
-    // the resolved value yet, so loading it here buys two file reads and no
-    // behaviour. Connecting it is the next commit; naming that plainly is
-    // better than a binding that looks wired.
-    let _config = config::LitConfig::load(core::find_repo_root().ok().as_deref());
+    // The warnings are no longer dropped: they go into the envelope of
+    // whatever command this process runs, so a caller whose configuration
+    // file could not be read, could not be parsed, or named a key that no
+    // longer exists is told about it in the response it is already reading.
+    // Loading happens before any command, so there is no response of its own
+    // to attach them to -- hence the hand-off rather than a return value.
+    //
+    // The resolved values still have no readers outside `config get/set/show`;
+    // connecting them to the commands that should obey them is the next
+    // commit, and each one has to be done against the default the code
+    // already applies rather than on top of it.
+    let loaded = config::LitConfig::load(core::find_repo_root().ok().as_deref());
+    response::set_startup_warnings(loaded.warnings);
+    let _config = loaded.config;
 
     let format = Format::resolve(cli.json, cli.human, cli.output.as_deref(), cli.pretty);
 

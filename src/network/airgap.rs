@@ -102,7 +102,7 @@ impl AirgapConfig {
     }
 
     /// Get the config file path
-    fn config_path() -> Result<PathBuf, String> {
+    pub(crate) fn config_path() -> Result<PathBuf, String> {
         Ok(crate::core::layout::user_dir()?.join("airgap.toml"))
     }
 

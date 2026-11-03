@@ -1103,7 +1103,8 @@ fn call_tool(
                 "set" => {
                     let key = required_text(args, tool, "key")?.to_string();
                     let value = required_text(args, tool, "value")?.to_string();
-                    Some(crate::ConfigCommands::Set { key, value })
+                    let global = flag(args, tool, "global")?;
+                    Some(crate::ConfigCommands::Set { key, value, global })
                 }
                 "show" => Some(crate::ConfigCommands::Show),
                 other => return Err(format!("unreachable config subcommand: {}", other).into()),

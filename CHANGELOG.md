@@ -202,6 +202,115 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **None of the fifteen `LitConfig` settings could be reached from the command
+  that exists to serve them.** `config get core.default_branch` answered
+  `{"code":"GENERAL_ERROR","message":"Operation failed"}`, and so did every
+  other key in that space, because `lit config` served a disjoint eleven-key
+  airgap and network space through its own tables and had never heard of the
+  other one. Two configuration systems, one of them invisible, is worse than
+  one: an agent that reads the documentation, sets a key and is told the key
+  does not exist cannot tell a typo from an unwired feature.
+
+  Both spaces are now served from one command surface, each from its own
+  single source -- `KEYS` for the airgap and network settings and
+  `LitConfig::KEYS` for the rest. Neither list is retyped, and a test asserts
+  they are **disjoint**, because a key claimed by both would be read from one
+  store and written to the other, so `set` then `get` would return the old
+  value with no error anywhere.
+
+- **`config set` wrote a key to a file nothing reads.** `save_global` always
+  wrote `~/.litconfig.toml`, while `load` reads the first existing of
+  `[".ironvcsconfig.toml", ".litconfig.toml"]` -- so on any machine carrying
+  the current name, the write landed in a shadowed file: success reported, no
+  effect. Nothing had called `save_global` yet, which is the only reason this
+  was not already a live bug, and it would have become one the moment this
+  commit wired `config set`. The target is now whichever accepted name exists,
+  so a machine still holding the old file is edited in place rather than
+  gaining a second file that loses to it.
+
+- **`config set` would have pinned every default into the user's file.** Both
+  save functions serialized the whole resolved `LitConfig`, so setting one key
+  wrote all fourteen as explicit values -- turning a file that stated one
+  thing into a file that states everything, and freezing that release's
+  defaults for that user permanently. A later change to any default, including
+  a security default like `security.fips_mode`, could never again reach anyone
+  who had ever run `config set`. Writes now edit the document in place through
+  `toml_edit`, touching one key:
+
+  ```toml
+  # why this repository pins the branch name   <- kept
+  [core]
+  default_branch = "trunk"                     <- kept
+
+  [lfs]
+  enabled = true                               <- the only thing written
+  ```
+
+  `toml_edit` was already in `Cargo.lock` as a dependency of `toml` itself, so
+  this adds no crate and no supply-chain surface. Comments and layout survive,
+  which a `toml::Value` round-trip would have destroyed.
+
+- **An unparseable config file is no longer replaced.** A file with a syntax
+  error is a file whose other settings the user still wants; rewriting it with
+  one valid key to fix a typo nobody asked us to fix is data loss. The write
+  is refused and names the file. Writes also go to a temporary file and are
+  renamed over the target, so an interrupted write cannot truncate a
+  configuration file.
+
+- **The configuration's own warnings now reach the caller.** `load` returned
+  them and `main` dropped them on the floor, so a user whose config file could
+  not be read, could not be parsed, or named a removed key had no way to find
+  out. Startup has no response of its own to attach them to, so they are
+  published once and merged into whichever response the process emits:
+
+  ```
+  $ ironvcs status
+  {"status":"ok","command":"status","warnings":["The configuration file
+   .../config.toml could not be parsed, so none of its settings are in
+   effect: TOML parse error at line 1, column 10 ..."],"branch":"main",...}
+  ```
+
+  A clean configuration adds no `warnings` key at all, so quiet output is
+  byte-identical to what it was.
+
+- **A typo in a key or a value was reported as `GENERAL_ERROR`.** Every
+  refusal from this command now carries `INVALID_INPUT`, HTTP 400, and the key
+  at fault in `error.details.names` -- the one channel the crate's disclosure
+  policy does send to callers. `GENERAL_ERROR` told an agent "Operation
+  failed" and suggested enabling debug logging; `INVALID_INPUT` tells it which
+  field was rejected and that retrying the same request cannot succeed. The
+  authored sentence still does not reach the caller, which is the crate's
+  policy and not this commit's to change.
+
+- **`security.audit_log` resolved for reads and not for writes.** The alias
+  table was consulted inside `read_key` only, so `config get security.audit_log`
+  worked while `config set security.audit_log true` reported the key
+  unsupported. An alias that exists in one direction is a contract that half
+  works, which is harder to discover than one that does not work at all.
+
+- **`config set` reports which file it wrote**, and takes `--global` to choose
+  the user-global file over this repository's. The same key can live in either,
+  and "it worked" without naming the file leaves a caller unable to tell which
+  one it just changed, or to undo it. The MCP `config` tool advertises `global`
+  too; declaring the flag in the handler and not in the ontology would have
+  been the schema drift this release has already fixed three times.
+
+- **A value a configuration file cannot hold is refused instead of clamped.**
+  TOML integers are signed 64-bit, so a `u64` above `i64::MAX` has no
+  representation; it is now rejected at parse time, which keeps the writer
+  total. A JSON null in `agent.default_metadata` is refused for the same
+  reason -- TOML has no null, so `set` would have reported success for a value
+  no later `get` could return. Metadata is written as TOML structure rather
+  than as a JSON string, because a string reloads as `Value::String` and
+  `{"a":1}` would come back as five characters instead of an object.
+
+  **Still not read by anything.** `config get/set/show` serve these keys, and
+  no command yet obeys them. Connecting each one has to be done against the
+  default the code already applies, not on top of it -- `merge.default_strategy`
+  for instance cannot take effect until clap stops supplying
+  `default_value = "recursive"` ahead of it, which is the same two-defaults
+  shape as the `fips_mode` contradiction fixed in the previous commit.
+
 - **A configuration file that set one key was silently discarded in its
   entirety.** `LitConfig`'s fields were not optional, so `toml::from_str`
   required every one of them, and `load` then dropped the failure with

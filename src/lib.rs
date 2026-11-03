@@ -67,8 +67,14 @@ pub enum RemoteCommands {
 #[derive(Clone, Debug)]
 pub enum ConfigCommands {
     Show,
-    Get { key: String },
-    Set { key: String, value: String },
+    Get {
+        key: String,
+    },
+    Set {
+        key: String,
+        value: String,
+        global: bool,
+    },
 }
 
 #[derive(Clone, Debug)]

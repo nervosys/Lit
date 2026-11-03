@@ -2312,6 +2312,63 @@ There is no general rule that parsers should be strict. The rule is narrower
 and more useful: **a parser whose failure mode is a silent `false` must not be
 used where `false` is the unsafe answer.**
 
+### Finding the bug before the feature made it live
+
+Two defects in the configuration write path were found while wiring `config
+set`, and neither was reachable before: `save_global` wrote to a filename the
+loader does not prefer, and both save functions serialized the whole resolved
+config. Both had **zero callers**. They were not bugs yet; they were bugs
+waiting for their first caller, which this commit was about to be.
+
+That is the same shape as the `fips_mode` default in the previous commit, and
+it is worth stating as a rule. **Code with no callers has never been
+contradicted.** Nothing has disagreed with it, so nothing has flagged it, so
+its errors are intact and complete. Wiring it up is the moment every one of
+them goes live simultaneously. So the order is: read what you are about to
+call, fix what it gets wrong, then call it -- and not the reverse, however
+much the instruction sounds like "just connect it".
+
+### The error code was the disclosure channel
+
+`config set security.fips_mode flase` was correctly refused and reported as
+`{"code":"GENERAL_ERROR","message":"Operation failed"}`. The authored message
+named the offending value; `user_message()` is a fixed `&'static str` per
+code, so it reached nobody. My first instinct was that this was the bug.
+
+It is not, or not here. That the authored sentence never reaches a caller is
+the crate's deliberate disclosure policy, with `IRONVCS_DEBUG=1` routing
+internals to a secure log. Changing it is a cross-cutting decision about
+information disclosure and does not belong in a commit about reachability.
+
+What *was* wrong was the code. `InvalidInput` already existed for "a value
+that is not of the shape the route requires", and its suggestion text already
+says `error.details.names` holds the field at fault -- and `details` *is*
+surfaced. So the channel for naming the bad key was already built and this
+command was not using it. The fix was choosing the right variant, not
+loosening the policy. **When the message cannot be sent, check whether the
+protocol already has a field for the fact.**
+
+### What the unit tests could not see
+
+Ten command tests passed against a writer that produced this:
+
+```toml
+lfs = { enabled = true }
+```
+
+Valid TOML, reloads correctly, round-trip test green. It is also a top-level
+inline table in a file people edit by hand, and a duplicate-key error waiting
+for the first person to add a `[lfs]` header themselves. Indexing a missing
+key in `toml_edit` creates an inline table; a real section needs
+`entry(..).or_insert_with(toml_edit::table)`.
+
+No assertion I would have thought to write would have caught that, because the
+property violated was not correctness -- it was "a human will open this file".
+Driving the binary and **looking at the artifact** caught it in one command.
+That is the second time this release that running the real thing found what the
+suite could not, and both times the giveaway was output I read rather than
+output I asserted on.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

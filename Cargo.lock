@@ -753,6 +753,7 @@ dependencies = [
  "tempfile",
  "tiny_http",
  "toml",
+ "toml_edit",
  "ureq",
  "uuid",
  "walkdir",

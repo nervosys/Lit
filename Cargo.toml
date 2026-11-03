@@ -82,6 +82,7 @@ chrono = "0.4"
 lazy_static = "1.4" # Static initialization for caching
 uuid = { version = "1.6", features = ["v4"] }
 toml = "0.8"
+toml_edit = "0.22"
 regex = "1.10"
 dirs = "5.0"
 shellexpand = "3.1"

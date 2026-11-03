@@ -35,7 +35,7 @@
 //! nothing notices until something drives both.**
 
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Unified configuration with repo-local, user-global, and system hierarchy.
 ///
@@ -250,6 +250,25 @@ pub struct PartialLfs {
 pub trait ConfigValue: Sized {
     fn render(&self) -> String;
     fn parse_value(s: &str) -> Result<Self, String>;
+
+    /// How this value is written back into a configuration file.
+    ///
+    /// `None` means "this value is the absence of the key", so the writer
+    /// removes the line rather than storing a representation of nothing.
+    /// Only `Option` returns it; every other type always has something to
+    /// write.
+    fn to_toml(&self) -> Option<toml_edit::Value>;
+}
+
+/// Parse `s` as whatever type `witness` is.
+///
+/// The key table knows each key's field but cannot name its type, and the
+/// write path has to parse into exactly the type `set` would store or the two
+/// could accept different strings for the same key. Passing the field itself
+/// as a type witness makes the compiler pick the impl, so there is no second
+/// list of types to keep in step.
+fn parse_like<T: ConfigValue>(_witness: &T, s: &str) -> Result<T, String> {
+    T::parse_value(s)
 }
 
 impl ConfigValue for String {
@@ -258,6 +277,9 @@ impl ConfigValue for String {
     }
     fn parse_value(s: &str) -> Result<Self, String> {
         Ok(s.to_string())
+    }
+    fn to_toml(&self) -> Option<toml_edit::Value> {
+        Some(self.clone().into())
     }
 }
 
@@ -280,6 +302,31 @@ impl ConfigValue for bool {
             )),
         }
     }
+    fn to_toml(&self) -> Option<toml_edit::Value> {
+        Some((*self).into())
+    }
+}
+
+/// The largest whole number a TOML file can hold.
+///
+/// TOML integers are signed 64-bit, so a `usize` or `u64` above this has no
+/// representation in a configuration file. Rejecting it at parse time keeps
+/// [`ConfigValue::to_toml`] total: a value that cannot be written is never
+/// accepted in the first place, rather than being accepted and then silently
+/// clamped on the way to disk.
+const TOML_INT_MAX: u64 = i64::MAX as u64;
+
+fn parse_whole(s: &str) -> Result<u64, String> {
+    let n: u64 = s
+        .parse()
+        .map_err(|_| format!("`{}` is not a non-negative whole number", s))?;
+    if n > TOML_INT_MAX {
+        return Err(format!(
+            "`{}` is too large to store in a configuration file; the maximum is {}",
+            s, TOML_INT_MAX
+        ));
+    }
+    Ok(n)
 }
 
 impl ConfigValue for usize {
@@ -287,8 +334,15 @@ impl ConfigValue for usize {
         self.to_string()
     }
     fn parse_value(s: &str) -> Result<Self, String> {
-        s.parse()
-            .map_err(|_| format!("`{}` is not a non-negative whole number", s))
+        // `usize` is 32-bit on some targets, so narrow after the shared
+        // TOML-range check rather than instead of it.
+        parse_whole(s)?
+            .try_into()
+            .map_err(|_| format!("`{}` is too large for this platform", s))
+    }
+    fn to_toml(&self) -> Option<toml_edit::Value> {
+        // Total: `parse_value` refuses anything above `TOML_INT_MAX`.
+        Some((*self as i64).into())
     }
 }
 
@@ -297,8 +351,10 @@ impl ConfigValue for u64 {
         self.to_string()
     }
     fn parse_value(s: &str) -> Result<Self, String> {
-        s.parse()
-            .map_err(|_| format!("`{}` is not a non-negative whole number", s))
+        parse_whole(s)
+    }
+    fn to_toml(&self) -> Option<toml_edit::Value> {
+        Some((*self as i64).into())
     }
 }
 
@@ -311,6 +367,9 @@ impl ConfigValue for Vec<String> {
             return Ok(Vec::new());
         }
         Ok(s.split(',').map(|p| p.trim().to_string()).collect())
+    }
+    fn to_toml(&self) -> Option<toml_edit::Value> {
+        Some(self.iter().collect::<toml_edit::Array>().into())
     }
 }
 
@@ -325,10 +384,75 @@ impl ConfigValue for Option<serde_json::Value> {
         if s.is_empty() {
             return Ok(None);
         }
-        serde_json::from_str(s)
-            .map(Some)
-            .map_err(|e| format!("`{}` is not valid JSON: {}", s, e))
+        let parsed: serde_json::Value =
+            serde_json::from_str(s).map_err(|e| format!("`{}` is not valid JSON: {}", s, e))?;
+        // Refused here rather than mangled on the way to disk. The file holds
+        // this as TOML structure, and TOML has no null, so a value containing
+        // one cannot be stored and read back. Accepting it would mean `config
+        // set` reporting success for a value the next `config get` could not
+        // return.
+        if json_has_null(&parsed) {
+            return Err(format!(
+                "`{}` contains a JSON null, which a TOML configuration file cannot \
+                 store; omit the key instead of setting it to null",
+                s
+            ));
+        }
+        Ok(Some(parsed))
     }
+    /// Written as TOML structure, because that is what the file format reads.
+    ///
+    /// Writing the JSON text as a TOML string instead would be accepted by the
+    /// writer and misread by the loader: `serde_json::Value` deserializes a
+    /// TOML string into `Value::String`, so `{"a":1}` would come back as the
+    /// five-character text rather than the object, and `set` then `get` would
+    /// disagree.
+    fn to_toml(&self) -> Option<toml_edit::Value> {
+        self.as_ref().and_then(json_to_toml)
+    }
+}
+
+/// Whether `v` contains a JSON null anywhere.
+fn json_has_null(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Null => true,
+        serde_json::Value::Array(items) => items.iter().any(json_has_null),
+        serde_json::Value::Object(map) => map.values().any(json_has_null),
+        _ => false,
+    }
+}
+
+/// JSON as the equivalent TOML value.
+///
+/// Total for any value [`json_has_null`] rejects: null is the only JSON kind
+/// TOML has no counterpart for. Returns `None` rather than panicking so that a
+/// value reaching here by some other route degrades to "key not written"
+/// instead of aborting the process.
+fn json_to_toml(v: &serde_json::Value) -> Option<toml_edit::Value> {
+    Some(match v {
+        serde_json::Value::Null => return None,
+        serde_json::Value::Bool(b) => (*b).into(),
+        serde_json::Value::Number(n) => match (n.as_i64(), n.as_f64()) {
+            (Some(i), _) => i.into(),
+            (None, Some(f)) => f.into(),
+            // A number that is neither: not reachable from `serde_json`'s own
+            // parser, but it is not this function's place to assert that.
+            (None, None) => return None,
+        },
+        serde_json::Value::String(s) => s.clone().into(),
+        serde_json::Value::Array(items) => items
+            .iter()
+            .map(json_to_toml)
+            .collect::<Option<toml_edit::Array>>()?
+            .into(),
+        serde_json::Value::Object(map) => {
+            let mut table = toml_edit::InlineTable::new();
+            for (k, val) in map {
+                table.insert(k, json_to_toml(val)?);
+            }
+            table.into()
+        }
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -377,6 +501,67 @@ macro_rules! config_table {
                         ((*k).to_string(), v)
                     })
                     .collect()
+            }
+
+            /// Write one value into a configuration document, in place.
+            ///
+            /// The string is validated through the same [`ConfigValue`] impl
+            /// [`LitConfig::set`] uses, so what the in-memory setter and the
+            /// file writer accept cannot drift. Only the one key is touched:
+            /// every other line of the document, comments included, is left
+            /// exactly as it was.
+            pub fn write_key(
+                &self,
+                doc: &mut toml_edit::DocumentMut,
+                key: &str,
+                value: &str,
+            ) -> Result<(), String> {
+                match key {
+                    $( $key => {
+                        let parsed = parse_like(&self.$section.$field, value)?;
+                        let section = stringify!($section);
+                        let field = stringify!($field);
+                        match ConfigValue::to_toml(&parsed) {
+                            Some(v) => {
+                                // A real `[section]` table, created explicitly.
+                                // Indexing a missing key produces an inline
+                                // table instead, so the file came out as
+                                // `lfs = { enabled = true }` on one line --
+                                // valid TOML that reloads correctly, but not
+                                // something to hand back to someone who edits
+                                // this file by hand, and a duplicate-key error
+                                // waiting to happen the first time they add a
+                                // `[lfs]` header themselves.
+                                let table = doc
+                                    .entry(section)
+                                    .or_insert_with(toml_edit::table)
+                                    .as_table_like_mut()
+                                    .ok_or_else(|| {
+                                        format!(
+                                            "`{}` is not a table in this configuration file, \
+                                             so `{}` cannot be set in it",
+                                            section, key
+                                        )
+                                    })?;
+                                table.insert(field, toml_edit::value(v));
+                            }
+                            // The value is the absence of the key, so the key
+                            // goes away. Storing a representation of nothing
+                            // would make "never set" and "set to nothing"
+                            // different states in the file for one state in
+                            // the type.
+                            None => {
+                                if let Some(table) =
+                                    doc.get_mut(section).and_then(|i| i.as_table_like_mut())
+                                {
+                                    table.remove(field);
+                                }
+                            }
+                        }
+                        Ok(())
+                    } )*
+                    _ => Err(format!("Unknown config key: {}", key)),
+                }
             }
 
             /// Lay a file's statements over this value: each `Some` wins.
@@ -485,21 +670,93 @@ impl LitConfig {
         LoadedConfig { config, warnings }
     }
 
-    /// Save repo-local configuration
-    pub fn save_local(&self, repo_path: &Path) -> Result<(), String> {
-        let config_path = crate::core::layout::metadata_dir(repo_path).join("config.toml");
-        let content = toml::to_string_pretty(self)
-            .map_err(|e| format!("Failed to serialize config: {}", e))?;
-        std::fs::write(&config_path, content).map_err(|e| format!("Failed to write config: {}", e))
+    /// The repo-local configuration file.
+    pub fn local_config_path(repo_path: &Path) -> PathBuf {
+        crate::core::layout::metadata_dir(repo_path).join("config.toml")
     }
 
-    /// Save user-global configuration
-    pub fn save_global(&self) -> Result<(), String> {
+    /// The user-global configuration file to write.
+    ///
+    /// Whichever accepted name already exists wins, so a machine still
+    /// carrying `.litconfig.toml` is edited in place. The previous
+    /// `save_global` always wrote `.litconfig.toml` while `load` reads the
+    /// first existing of `[".ironvcsconfig.toml", ".litconfig.toml"]` -- so on
+    /// a machine with the current name, the write landed in a file the loader
+    /// never reaches: it reported success and had no effect. Nothing called it
+    /// yet, which is the only reason that was not a live bug.
+    pub fn global_config_path() -> Result<PathBuf, String> {
         let home = dirs::home_dir().ok_or("Could not determine home directory")?;
-        let config_path = home.join(".litconfig.toml");
-        let content = toml::to_string_pretty(self)
-            .map_err(|e| format!("Failed to serialize config: {}", e))?;
-        std::fs::write(&config_path, content).map_err(|e| format!("Failed to write config: {}", e))
+        Ok(
+            crate::core::layout::first_existing(&home, &crate::core::layout::USER_CONFIG_FILES)
+                .unwrap_or_else(|| home.join(crate::core::layout::USER_CONFIG_FILES[0])),
+        )
+    }
+
+    /// Set one key in the repo-local file, returning the file written.
+    pub fn set_local(&self, repo_path: &Path, key: &str, value: &str) -> Result<PathBuf, String> {
+        let path = Self::local_config_path(repo_path);
+        self.edit_file(&path, key, value)?;
+        Ok(path)
+    }
+
+    /// Set one key in the user-global file, returning the file written.
+    pub fn set_global(&self, key: &str, value: &str) -> Result<PathBuf, String> {
+        let path = Self::global_config_path()?;
+        self.edit_file(&path, key, value)?;
+        Ok(path)
+    }
+
+    /// Change one key in one file, leaving everything else byte-identical.
+    ///
+    /// This writes what the file *says*, not the resolved configuration. The
+    /// previous `save_local`/`save_global` serialized the whole `LitConfig`,
+    /// so setting one key would have written all fourteen as explicit values
+    /// -- turning a file that stated one thing into a file that states
+    /// everything, and freezing that release's defaults for that user
+    /// permanently. A later change to a default, including a security default
+    /// like `security.fips_mode`, could never reach anyone who had ever run
+    /// `config set`.
+    fn edit_file(&self, path: &Path, key: &str, value: &str) -> Result<(), String> {
+        let existing = match std::fs::read_to_string(path) {
+            Ok(c) => c,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => {
+                return Err(format!(
+                    "The configuration file {} could not be read, so it was not changed: {}",
+                    path.display(),
+                    e
+                ))
+            }
+        };
+
+        // Refused rather than overwritten. A file with a syntax error is a
+        // file whose contents the user still wants; replacing it with one
+        // valid key would discard the rest of their settings to fix a typo
+        // they did not ask us to fix.
+        let mut doc: toml_edit::DocumentMut = existing.parse().map_err(|e| {
+            format!(
+                "{} is not valid TOML, so it was left untouched rather than rewritten: {}",
+                path.display(),
+                e
+            )
+        })?;
+
+        self.write_key(&mut doc, key, value)?;
+
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create {}: {}", parent.display(), e))?;
+        }
+
+        // Written beside the target and renamed over it, so an interrupted
+        // write cannot leave a truncated configuration file behind.
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, doc.to_string())
+            .map_err(|e| format!("Failed to write {}: {}", tmp.display(), e))?;
+        std::fs::rename(&tmp, path).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("Failed to replace {}: {}", path.display(), e)
+        })
     }
 }
 
@@ -744,6 +1001,136 @@ mod tests {
                 "{} did not survive the round trip",
                 key
             );
+        }
+    }
+
+    /// TOML has no null, so a value containing one cannot be stored and read
+    /// back. Refused at parse time rather than mangled on the way to disk.
+    #[test]
+    fn a_json_null_is_refused_rather_than_written_and_lost() {
+        let mut config = LitConfig::default();
+        let err = config
+            .set("agent.default_metadata", r#"{"a": null}"#)
+            .expect_err("a null should be refused");
+        assert!(err.contains("null"), "unexpected message: {err}");
+        assert!(
+            config.get("agent.default_metadata").unwrap().is_empty(),
+            "the refused value was stored anyway"
+        );
+    }
+
+    #[test]
+    fn metadata_survives_the_round_trip_as_structure_not_text() {
+        let mut config = LitConfig::default();
+        config
+            .set("agent.default_metadata", r#"{"team":"infra","n":2}"#)
+            .unwrap();
+
+        let mut doc = toml_edit::DocumentMut::new();
+        config
+            .write_key(
+                &mut doc,
+                "agent.default_metadata",
+                r#"{"team":"infra","n":2}"#,
+            )
+            .unwrap();
+
+        let reloaded: PartialConfig = toml::from_str(&doc.to_string()).expect("should parse back");
+        let value = reloaded
+            .agent
+            .default_metadata
+            .expect("the file mentions the key")
+            .expect("and gives it a value");
+        assert!(
+            value.is_object(),
+            "metadata came back as {value:?}, not an object -- it was written as text"
+        );
+        assert_eq!(value["team"], "infra");
+        assert_eq!(value["n"], 2);
+    }
+
+    /// A number a configuration file cannot hold must not be accepted, or
+    /// `config set` would report success for a value no later read returns.
+    #[test]
+    fn a_number_too_large_for_a_toml_file_is_refused() {
+        let mut config = LitConfig::default();
+        let too_big = (i64::MAX as u64 + 1).to_string();
+        let err = config
+            .set("performance.lfs_threshold", &too_big)
+            .expect_err("should not be accepted");
+        assert!(err.contains("too large"), "unexpected message: {err}");
+
+        // The boundary itself is fine.
+        config
+            .set("performance.lfs_threshold", &i64::MAX.to_string())
+            .expect("the largest storable value should be accepted");
+    }
+
+    /// The writer must produce a real `[section]` header. Indexing a missing
+    /// key in `toml_edit` yields an inline table, which reloads correctly but
+    /// writes `lfs = { enabled = true }` into a file people edit by hand.
+    #[test]
+    fn a_new_section_is_written_as_a_table_not_an_inline_table() {
+        let config = LitConfig::default();
+        let mut doc = toml_edit::DocumentMut::new();
+        config.write_key(&mut doc, "lfs.enabled", "true").unwrap();
+
+        let text = doc.to_string();
+        assert!(
+            text.contains("[lfs]"),
+            "expected a [lfs] section header, got:\n{text}"
+        );
+        assert!(
+            !text.contains("{"),
+            "expected a table, got an inline table:\n{text}"
+        );
+    }
+
+    /// Setting a key must not disturb anything else in the document.
+    #[test]
+    fn writing_one_key_leaves_the_rest_of_the_document_alone() {
+        let config = LitConfig::default();
+        let original = "# keep me\n[core]\ndefault_branch = \"trunk\"\n";
+        let mut doc: toml_edit::DocumentMut = original.parse().unwrap();
+
+        config.write_key(&mut doc, "lfs.enabled", "true").unwrap();
+
+        let text = doc.to_string();
+        assert!(text.contains("# keep me"), "comment lost:\n{text}");
+        assert!(text.contains("trunk"), "unrelated value lost:\n{text}");
+    }
+
+    /// Clearing a key removes it, rather than storing a representation of
+    /// nothing: "never set" and "set to nothing" are one state in the type.
+    #[test]
+    fn clearing_an_optional_key_removes_the_line() {
+        let config = LitConfig::default();
+        let mut doc: toml_edit::DocumentMut =
+            "[agent]\ndefault_metadata = { a = 1 }\n".parse().unwrap();
+
+        config
+            .write_key(&mut doc, "agent.default_metadata", "")
+            .unwrap();
+
+        let text = doc.to_string();
+        assert!(
+            !text.contains("default_metadata"),
+            "the key should be gone, got:\n{text}"
+        );
+    }
+
+    /// Every key must be writable into a document, not just settable in
+    /// memory. A key the table can `set` and cannot write would be accepted
+    /// by `config set` and then silently absent from the file.
+    #[test]
+    fn every_key_can_be_written_to_a_document() {
+        let config = LitConfig::default();
+        for key in LitConfig::KEYS {
+            let rendered = config.get(key).expect("every key reads");
+            let mut doc = toml_edit::DocumentMut::new();
+            config
+                .write_key(&mut doc, key, &rendered)
+                .unwrap_or_else(|e| panic!("`{key}` cannot be written: {e}"));
         }
     }
 }

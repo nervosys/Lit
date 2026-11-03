@@ -64,7 +64,7 @@ pub fn format_response<R: CommandResponse + Serialize>(response: &R, format: For
             // that this information used to reach only the terminal; it must
             // not now reach only the JSON.
             let mut out = response.human_readable();
-            let warnings = response.warnings();
+            let warnings = response.all_warnings();
             if !warnings.is_empty() {
                 if !out.ends_with('\n') {
                     out.push('\n');
@@ -82,7 +82,7 @@ pub fn format_response<R: CommandResponse + Serialize>(response: &R, format: For
             let envelope = MsgPackEnvelope {
                 status: "ok",
                 command: response.command_name(),
-                warnings: response.warnings(),
+                warnings: response.all_warnings(),
                 data,
             };
             rmp_serde::to_vec(&envelope).unwrap_or_default()

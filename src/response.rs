@@ -41,6 +41,49 @@ impl OutputFormat {
     }
 }
 
+/// Warnings raised before any command ran.
+///
+/// Configuration is loaded once at process start, and its failures belong to
+/// no single command -- there is no response to attach them to at the moment
+/// they happen. They used to be discarded for exactly that reason, which left
+/// a caller whose configuration file was unreadable, unparseable or ignored
+/// with no way to find out: the same "stderr reaches no agent" problem one
+/// step earlier, where even stderr was not used.
+///
+/// So they are held here and merged into whichever response the process does
+/// emit, by [`CommandResponse::all_warnings`]. Set once, from `main`.
+static STARTUP_WARNINGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+/// Publish the warnings raised while starting up. Called once, from `main`.
+///
+/// A second call is ignored rather than panicking: losing a warning is bad,
+/// but aborting a command the user asked for in order to complain about
+/// bookkeeping is worse.
+pub fn set_startup_warnings(warnings: Vec<String>) {
+    let _ = STARTUP_WARNINGS.set(warnings);
+}
+
+/// The warnings raised while starting up, empty if none or if unset.
+pub fn startup_warnings() -> &'static [String] {
+    STARTUP_WARNINGS.get().map_or(&[], Vec::as_slice)
+}
+
+/// Startup warnings followed by a response's own.
+///
+/// Split out from [`CommandResponse::all_warnings`] so it can be tested: the
+/// sink above is process-global and set once, so a test that filled it would
+/// add warnings to every other response built in the same test binary.
+fn merge_warnings(startup: &[String], own: Vec<String>) -> Vec<String> {
+    if startup.is_empty() {
+        // The common case, and it must stay allocation-identical to what it
+        // was: an empty vector is what keeps the key out of the JSON.
+        return own;
+    }
+    let mut all = startup.to_vec();
+    all.extend(own);
+    all
+}
+
 /// Unified response wrapper for all command output
 #[derive(Debug, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -86,6 +129,15 @@ pub trait CommandResponse: Serialize {
         Vec::new()
     }
 
+    /// Everything the caller has to be told: this response's own warnings,
+    /// preceded by anything raised before the command ran.
+    ///
+    /// Startup warnings come first because they are about the conditions the
+    /// command ran under, not its outcome.
+    fn all_warnings(&self) -> Vec<String> {
+        merge_warnings(startup_warnings(), self.warnings())
+    }
+
     /// Render as JSON (default implementation via serde).
     ///
     /// Output is compact (single line, no extra whitespace) by default — this
@@ -97,7 +149,7 @@ pub trait CommandResponse: Serialize {
         let output = CommandOutput {
             status: "ok",
             command: self.command_name(),
-            warnings: self.warnings(),
+            warnings: self.all_warnings(),
             data,
         };
         serde_json::to_string(&output).unwrap_or_default()
@@ -109,7 +161,7 @@ pub trait CommandResponse: Serialize {
         let output = CommandOutput {
             status: "ok",
             command: self.command_name(),
-            warnings: self.warnings(),
+            warnings: self.all_warnings(),
             data,
         };
         serde_json::to_string_pretty(&output).unwrap_or_default()
@@ -599,7 +651,18 @@ pub enum ConfigResponse {
     #[serde(rename = "get")]
     Get { key: String, value: String },
     #[serde(rename = "set")]
-    Set { key: String, value: String },
+    Set {
+        key: String,
+        value: String,
+        /// The file that was written.
+        ///
+        /// A caller that sets a key needs to know where it landed: the same
+        /// key can be written to this repository or to the user-global file,
+        /// and "it worked" without naming the file leaves an agent unable to
+        /// tell which one it just changed, or to undo it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<String>,
+    },
 }
 
 impl CommandResponse for ConfigResponse {
@@ -616,7 +679,10 @@ impl CommandResponse for ConfigResponse {
                 out
             }
             ConfigResponse::Get { key, value } => format!("{} = {}\n", key, value),
-            ConfigResponse::Set { key, value } => format!("Set {} = {}\n", key, value),
+            ConfigResponse::Set { key, value, file } => match file {
+                Some(f) => format!("Set {} = {} in {}\n", key, value, f),
+                None => format!("Set {} = {}\n", key, value),
+            },
         }
     }
 }
@@ -2412,5 +2478,44 @@ impl SchemaResponse {
     /// Wrap a serialized schema.
     pub fn new(schema: serde_json::Value) -> Self {
         SchemaResponse { schema }
+    }
+}
+
+#[cfg(test)]
+mod startup_warning_tests {
+    use super::*;
+
+    /// A command that has nothing of its own to say still carries the
+    /// configuration's complaints, because that is the only channel the
+    /// caller reads.
+    #[test]
+    fn a_startup_warning_reaches_a_response_that_has_none_of_its_own() {
+        let startup = vec!["the config file could not be parsed".to_string()];
+        assert_eq!(merge_warnings(&startup, Vec::new()), startup);
+    }
+
+    /// Startup first: it describes the conditions the command ran under, not
+    /// its outcome.
+    #[test]
+    fn startup_warnings_come_before_the_commands_own() {
+        let merged = merge_warnings(
+            &["config".to_string()],
+            vec!["files left on disk".to_string()],
+        );
+        assert_eq!(
+            merged,
+            vec!["config".to_string(), "files left on disk".to_string()]
+        );
+    }
+
+    /// The quiet case has to stay exactly empty, because an empty vector is
+    /// what keeps the `warnings` key out of the JSON entirely.
+    #[test]
+    fn nothing_to_report_stays_empty() {
+        assert!(merge_warnings(&[], Vec::new()).is_empty());
+        assert_eq!(
+            merge_warnings(&[], vec!["own".to_string()]),
+            vec!["own".to_string()]
+        );
     }
 }

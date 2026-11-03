@@ -67,7 +67,7 @@ impl NetworkConfig {
     /// readable only under the pre-rename name, with no new-name path at all.
     /// Note it is `.litconfig`, with no extension, so it is a third file
     /// distinct from both entries of `USER_CONFIG_FILES`.
-    fn config_path() -> Result<PathBuf, String> {
+    pub(crate) fn config_path() -> Result<PathBuf, String> {
         let home = dirs::home_dir().ok_or("Could not find home directory")?;
         for name in CONFIG_FILES {
             let candidate = home.join(name);
