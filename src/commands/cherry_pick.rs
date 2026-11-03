@@ -40,7 +40,9 @@ pub fn execute(target: String) -> Result<CherryPickResponse, crate::errors::LitE
 
     // Read before anything replaces the index, so the restore below knows
     // which files to remove.
-    let prev_tracked = crate::core::worktree::tracked_paths(&repo_root, "this cherry-pick");
+    let mut warnings: Vec<String> = Vec::new();
+    let prev_tracked =
+        crate::core::worktree::tracked_paths(&repo_root, "this cherry-pick", &mut warnings);
 
     let mut new_tree = Tree::new();
     let mut changed_files = Vec::new();
@@ -126,6 +128,7 @@ pub fn execute(target: String) -> Result<CherryPickResponse, crate::errors::LitE
     crate::core::worktree::restore_to_tree(&repo_root, &store, &tree_hash, &prev_tracked)?;
 
     Ok(CherryPickResponse {
+        warnings,
         source_commit: commit_hash[..16.min(commit_hash.len())].to_string(),
         new_commit: new_hash.short(),
         files_changed: changed_files.len(),

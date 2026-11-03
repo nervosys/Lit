@@ -69,6 +69,7 @@ fn rebase_noninteractive(
 
     if commits_to_replay.is_empty() {
         return Ok(RebaseResponse {
+            warnings: Vec::new(),
             rebased_commits: 0,
             onto: onto_hash[..16.min(onto_hash.len())].to_string(),
             branch: current_branch,
@@ -103,7 +104,9 @@ fn rebase_noninteractive(
     }
 
     // Read before the ref moves, so the restore knows what to remove.
-    let prev_tracked = crate::core::worktree::tracked_paths(repo_root, "this rebase");
+    let mut warnings: Vec<String> = Vec::new();
+    let prev_tracked =
+        crate::core::worktree::tracked_paths(repo_root, "this rebase", &mut warnings);
 
     // Update branch ref
     write_ref(
@@ -128,6 +131,7 @@ fn rebase_noninteractive(
     cleanup_rebase_state(repo_root)?;
 
     Ok(RebaseResponse {
+        warnings,
         rebased_commits: replayed,
         onto: onto_hash[..16.min(onto_hash.len())].to_string(),
         branch: current_branch,
@@ -155,6 +159,7 @@ fn rebase_interactive(
 
     if commits.is_empty() {
         return Ok(RebaseResponse {
+            warnings: Vec::new(),
             rebased_commits: 0,
             onto: base_hash[..16.min(base_hash.len())].to_string(),
             branch: current_branch,
@@ -185,6 +190,7 @@ fn rebase_interactive(
     fs::write(&todo_path, &todo_json).map_err(|e| format!("Failed to write rebase todo: {}", e))?;
 
     Ok(RebaseResponse {
+        warnings: Vec::new(),
         rebased_commits: 0,
         onto: base_hash[..16.min(base_hash.len())].to_string(),
         branch: current_branch,
@@ -280,7 +286,9 @@ fn rebase_continue(repo_root: &std::path::Path) -> Result<RebaseResponse, crate:
         }
     }
 
-    let prev_tracked = crate::core::worktree::tracked_paths(repo_root, "this rebase");
+    let mut warnings: Vec<String> = Vec::new();
+    let prev_tracked =
+        crate::core::worktree::tracked_paths(repo_root, "this rebase", &mut warnings);
 
     write_ref(repo_root, &format!("heads/{}", branch), &current_parent)?;
 
@@ -291,6 +299,7 @@ fn rebase_continue(repo_root: &std::path::Path) -> Result<RebaseResponse, crate:
     cleanup_rebase_state(repo_root)?;
 
     Ok(RebaseResponse {
+        warnings,
         rebased_commits: replayed,
         onto: onto_hash[..16.min(onto_hash.len())].to_string(),
         branch,
@@ -315,7 +324,9 @@ fn rebase_abort(repo_root: &std::path::Path) -> Result<RebaseResponse, crate::er
         .trim()
         .to_string();
 
-    let prev_tracked = crate::core::worktree::tracked_paths(repo_root, "this rebase abort");
+    let mut warnings: Vec<String> = Vec::new();
+    let prev_tracked =
+        crate::core::worktree::tracked_paths(repo_root, "this rebase abort", &mut warnings);
 
     // Restore original HEAD
     write_ref(repo_root, &format!("heads/{}", branch), &orig_head)?;
@@ -332,6 +343,7 @@ fn rebase_abort(repo_root: &std::path::Path) -> Result<RebaseResponse, crate::er
     cleanup_rebase_state(repo_root)?;
 
     Ok(RebaseResponse {
+        warnings,
         rebased_commits: 0,
         onto: String::new(),
         branch,

@@ -45,6 +45,8 @@ pub fn execute(
     // failure that matters is a log that is present and unreadable, which now
     // refuses rather than being overwritten with a single entry, and a caller
     // that is told nothing cannot know its undo history has stopped advancing.
+    let mut warnings: Vec<String> = Vec::new();
+
     if let Err(e) = crate::commands::undo::record_operation(
         &repo_root,
         "reset",
@@ -56,11 +58,11 @@ pub fn execute(
         &head_before,
         &commit_hash,
     ) {
-        eprintln!(
-            "WARNING: this reset was not recorded in the operation log, so `undo` \
-             will not offer it: {}",
+        warnings.push(format!(
+            "This reset was not recorded in the operation log, so `undo` will not \
+             offer it: {}",
             e.internal_message()
-        );
+        ));
     }
 
     // What the index tracked before this reset, read before the rebuild
@@ -77,12 +79,12 @@ pub fn execute(
         match Index::load(&repo_root) {
             Ok(index) => index.entries.keys().cloned().collect(),
             Err(e) => {
-                eprintln!(
-                    "WARNING: the index could not be read, so this reset cannot tell which \
-                     files were tracked and will not remove files missing from the target \
-                     commit; they are left on disk: {}",
+                warnings.push(format!(
+                    "The index could not be read, so this reset cannot tell which files \
+                     were tracked and did not remove files missing from the target commit; \
+                     they are left on disk: {}",
                     e
-                );
+                ));
                 Vec::new()
             }
         }
@@ -101,6 +103,7 @@ pub fn execute(
     }
 
     Ok(ResetResponse {
+        warnings,
         target: commit_hash[..16.min(commit_hash.len())].to_string(),
         mode: mode.to_string(),
         message: format!(

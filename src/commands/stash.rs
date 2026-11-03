@@ -186,7 +186,8 @@ fn stash_push(
     //
     // `previously_tracked` has to be read before the restore, because the
     // restore is what replaces the index.
-    let prev_tracked = crate::core::worktree::tracked_paths(repo_root, "this stash");
+    let mut warnings: Vec<String> = Vec::new();
+    let prev_tracked = crate::core::worktree::tracked_paths(repo_root, "this stash", &mut warnings);
     crate::core::worktree::restore_to_commit(
         repo_root,
         &store,
@@ -196,6 +197,7 @@ fn stash_push(
 
     let index = stash_list.entries.len() - 1;
     Ok(StashResponse::Push {
+        warnings,
         index,
         message: format!("Saved working directory and index state: {}", msg),
     })

@@ -47,7 +47,9 @@ pub fn execute_at(
     // Read before anything replaces the index, so the restores below know
     // which files to remove. Both writing paths need it and the cheap read
     // is done once, up here, rather than duplicated into each.
-    let prev_tracked = crate::core::worktree::tracked_paths(&repo_root, "this merge");
+    let mut warnings: Vec<String> = Vec::new();
+    let prev_tracked =
+        crate::core::worktree::tracked_paths(&repo_root, "this merge", &mut warnings);
 
     // Resolve HEAD (ours)
     let head_hash_str = read_head(&repo_root)?;
@@ -61,6 +63,7 @@ pub fn execute_at(
     // Check if already up to date
     if head_hash.to_string() == target_hash.to_string() {
         return Ok(MergeResponse {
+            warnings,
             merged: true,
             fast_forward: false,
             commit_hash: None,
@@ -93,6 +96,7 @@ pub fn execute_at(
         crate::core::worktree::restore_to_commit(&repo_root, &store, &target_hash, &prev_tracked)?;
 
         return Ok(MergeResponse {
+            warnings,
             merged: true,
             fast_forward: true,
             commit_hash: Some(target_hash.to_string()),
@@ -106,6 +110,7 @@ pub fn execute_at(
     // Check if target is ancestor of HEAD (already merged)
     if is_ancestor(&store, &target_hash, &head_hash)? {
         return Ok(MergeResponse {
+            warnings,
             merged: true,
             fast_forward: false,
             commit_hash: None,
@@ -187,6 +192,7 @@ pub fn execute_at(
         }
 
         return Ok(MergeResponse {
+            warnings,
             merged: false,
             fast_forward: false,
             commit_hash: None,
@@ -238,6 +244,7 @@ pub fn execute_at(
     }
 
     Ok(MergeResponse {
+        warnings,
         merged: true,
         fast_forward: false,
         commit_hash: Some(commit_hash.to_string()),

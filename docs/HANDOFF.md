@@ -2211,6 +2211,56 @@ command gets it at once. Note the symmetric trap, which I nearly walked into
 while fixing it -- rendering the warnings into the JSON path only, and leaving
 the human path blind.
 
+### The channel is the cheap half; the producers are the audit
+
+Adding `warnings` to the envelope touched two files and gave all 59 response
+types the field at once. Connecting the producers touched twenty, and that
+asymmetry is the whole lesson. Having the channel tells you nothing about
+whether anything uses it. For one commit this crate had a warnings field that
+no command could ever populate -- which is indistinguishable, from a caller's
+side, from the stderr-only state it replaced.
+
+So the producers are where the work was, and finding them was a sweep for
+`eprintln!` in code that returns a response. What the sweep turned up, besides
+the twelve sites fixed, is a category worth keeping separate: the long-lived
+processes. `serve`, `mcp_serve`, `server` and `watch` print to stderr too, and
+for them that is right -- a daemon's stderr *is* its log, and it has no
+response to attach anything to. "stderr is not a disclosure channel" is a
+claim about request/response commands, and stating it without that boundary
+would have sent me rewriting a dozen correct call sites.
+
+### The compiler is a better enumerator than I am
+
+Twelve response types needed the field, and thirty-two literals construct
+them. I could have grepped for `Response {` and worked through the hits, and I
+would not have known what I had missed.
+
+Instead the field went on the structs first, and `cargo build` printed the
+list -- thirty `error[E0063]` for the first eleven types, each with a file and
+a line, and two more when `ConvergeResponse` was added later. Every one then
+got a decision: the local sink, or `Vec::new()` with a reason (returns before
+the sink exists; the function has no producer; a dry run releases nothing).
+That distinction is the part a default would have destroyed. `#[derive(Default)]` or a `..Default::default()`
+would have compiled all thirty immediately and silently dropped warnings at
+the five or six sites that needed the sink, and nothing would ever have
+failed. **A field whose wrong value compiles is a field you have to be made to
+fill in.**
+
+### A flattened envelope makes every duplicate field a wire defect
+
+`CommandOutput` carries `warnings` and `#[serde(flatten)]`s the response into
+the same JSON object. I gave the response structs the same
+`skip_serializing_if` attribute the envelope has, which would have emitted
+`"warnings"` twice in one object on every command that produced one. Serde
+does not complain; `serde_json` does not complain; the output still parses,
+and which copy a reader sees depends on its parser.
+
+Worth generalising: with a flattened envelope, the inner and outer types share
+one namespace, so every field name on the inner type is a potential collision
+with the outer one and the type system will not say a word. The fix is that
+the inner field is `#[serde(skip)]` -- it exists to hand the value to the
+envelope, not to appear beside it.
+
 ### Loose ends
 
 Two things found while closing the `checkout` item, both worth keeping in mind

@@ -202,6 +202,88 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Twelve commands could not do part of what they were asked, said so only
+  on stderr, and returned a response indistinguishable from success.** The
+  previous commit added the channel; this one connects the producers, so there
+  is now something to read.
+
+  The one that matters most is `core::worktree::tracked_paths`. Seven commands
+  call it -- `merge`, `rebase` (all three paths), `resolve`, `revert`,
+  `cherry-pick` and `stash` -- to learn which files were tracked before they
+  move the working tree, so they can delete the ones the target commit lacks.
+  When the index will not parse it returns an empty list, which is correct:
+  the index being unreadable is one of the states these commands exist to get
+  out of, so they degrade to leaving the files on disk rather than refusing.
+  What was wrong is that the only record of the degradation went to a terminal.
+  These are exactly the commands whose silent data-loss defects this release
+  has spent four commits fixing, and the fix was reporting to nobody.
+
+  Driven against the real binary, with a control. A clean `reset --hard`:
+
+  ```
+  {"status":"ok","command":"reset","message":"HEAD is now at 0955d114... first",...}
+  ```
+
+  no `warnings` key, and `gone.txt` removed. The same reset with a present but
+  unparseable index:
+
+  ```
+  {"status":"ok","command":"reset","warnings":["The index could not be read,
+   so this reset cannot tell which files were tracked and did not remove files
+   missing from the target commit; they are left on disk: Failed to parse
+   index: expected value at line 1 column 1"],"message":"HEAD is now at ...
+  ```
+
+  and `gone.txt` is still there -- the warning is not only present, it is
+  true. `IRONVCS_OUTPUT=human` prints the same text under `warning:` and
+  prints nothing extra on the clean run.
+
+  Also moved onto the channel: `checkout`'s `tracked_by_head`, whose three
+  failure arms (unreadable HEAD, unreadable commit, unwalkable tree) each
+  leave files on disk; the two operation-log failures in `commit` and `reset`,
+  which mean `undo` will not offer the operation that just happened;
+  `import-git`'s skipped loose objects and packs; `export-git`'s skipped
+  objects; and `converge`'s unreleased leases, which block another agent until
+  they expire. That last one's own comment said it "has nowhere to report" --
+  which was true, and was the problem.
+
+  `read_pack_entries` also had its message corrected. It said "skipping pack
+  entry", singular, and then `break`s -- which abandons every remaining object
+  in the pack. The `break` is right: `pos` is only meaningful if every
+  preceding entry decoded, so once one fails there is no next entry to move
+  to. But the message described a much smaller loss than the one that
+  happened, and it now names the pack, the entry, and how many objects went
+  unimported.
+
+  One trap found while wiring it. `CommandOutput` flattens the response into
+  its own JSON object, so a response struct that *also* serialized a
+  `warnings` field would have put that key in the object twice -- a duplicate
+  key, which parsers resolve differently and none of them wrongly. The field
+  on the struct is `#[serde(skip)]`: it is how a command hands its warnings to
+  the envelope, and the envelope is the single place the key appears.
+
+  Two tests, which is two more than the channel had: one drives `reset --hard`
+  over a corrupted index and asserts the warning is present, says what the
+  consequence was, reaches the wire exactly once, and is accurate (the file it
+  says was left on disk is on disk); one asserts a quiet `reset` emits no
+  `warnings` key at all, so the common case is byte-identical to what callers
+  parsed before the channel existed. The first fails against the prior code --
+  verified by removing just the `ResetResponse::warnings` override, which
+  reproduces exactly the old state: `exactly one warning was expected, got []`.
+
+  The 32 response literals that needed a decision were enumerated by the
+  compiler, not by me: adding the field to the twelve response types broke
+  every in-crate construction of them. Each was then filled by hand with
+  either the local sink or `Vec::new()`, because a site filled with an empty
+  Vec by default is a site where a warning is silently dropped.
+
+- **`reset --human` printed "HEAD is now at ..." twice.** `ResetResponse`'s
+  `message` already begins with that sentence, and `human_readable` prefixed
+  another copy of it, so one reset produced two near-identical lines. Found
+  while driving the binary to check the warnings above -- a defect in the
+  rendering of an otherwise correct response does not show up in any other
+  way.
+
 - **The write-ahead log's base64 decoder could not refuse anything, so
   `tx rollback` wrote corrupted bytes over the file it was restoring and
   counted it restored.** There were five copies of `base64_encode` and five of

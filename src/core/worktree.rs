@@ -158,16 +158,20 @@ pub fn prune_empty_parents(repo_root: &Path, removed: &Path) {
 /// warning rather than an error: the consequence is that files absent from the
 /// target are left on disk, which is what these commands did before removal
 /// existed, so it degrades to the old behaviour instead of refusing to run.
-pub fn tracked_paths(repo_root: &Path, operation: &str) -> Vec<String> {
+///
+/// The warning goes into `warnings`, which the caller puts in its response.
+/// It used to go to stderr, where the agents that drive this tool never saw
+/// it -- so the one fact a caller most needs after this degrades (that files
+/// it expected to be gone are still on disk) was reported to nobody.
+pub fn tracked_paths(repo_root: &Path, operation: &str, warnings: &mut Vec<String>) -> Vec<String> {
     match Index::load(repo_root) {
         Ok(index) => index.entries.keys().cloned().collect(),
         Err(e) => {
-            eprintln!(
-                "WARNING: the index could not be read, so {} cannot tell which files were \
-                 tracked and will not remove files missing from its result; they are left \
-                 on disk: {}",
+            warnings.push(format!(
+                "The index could not be read, so {} cannot tell which files were tracked \
+                 and did not remove files missing from its result; they are left on disk: {}",
                 operation, e
-            );
+            ));
             Vec::new()
         }
     }

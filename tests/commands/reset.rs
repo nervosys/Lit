@@ -98,3 +98,101 @@ fn test_reset_invalid_target() {
     let result = ironvcs::commands::reset::execute("nonexistent".to_string(), false, false);
     assert!(result.is_err(), "Reset to invalid target should fail");
 }
+
+/// A command that could not do part of what it was asked has to say so in its
+/// response, not on stderr.
+///
+/// `reset --hard` reads the index to learn which files were tracked, so that
+/// it can remove the ones the target commit lacks. If the index is unreadable
+/// it degrades -- it leaves those files on disk rather than refusing to move
+/// HEAD -- and until now it reported that only with an `eprintln!`, which the
+/// agents this tool exists to serve never see. Driven against the old code the
+/// response was indistinguishable from a clean reset.
+///
+/// Both halves are asserted: the warning is present, and the thing it warns
+/// about is true.
+#[test]
+fn reset_hard_reports_an_unreadable_index_in_its_response() {
+    use ironvcs::response::CommandResponse;
+
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    let first = add_and_commit(&temp, "kept.txt", "v1", "first");
+    add_and_commit(&temp, "gone.txt", "v2", "second");
+
+    // Not deleted: a missing index loads as an empty one, which is a
+    // different state. This is an index that is present and will not parse.
+    let index_path = ironvcs::core::layout::metadata_dir(temp.path()).join("index");
+    assert!(index_path.exists(), "the test needs an index to corrupt");
+    fs::write(&index_path, b"\x00\x01\x02not an index at all").unwrap();
+
+    let resp = ironvcs::commands::reset::execute(first, false, true)
+        .expect("reset --hard must still move HEAD when the index is unreadable");
+
+    let warnings = resp.warnings();
+    assert_eq!(
+        warnings.len(),
+        1,
+        "exactly one warning was expected, got {:?}",
+        warnings
+    );
+    assert!(
+        warnings[0].contains("left on disk"),
+        "the warning has to say what the consequence was, got {:?}",
+        warnings[0]
+    );
+
+    // The warning is accurate: `gone.txt` is absent from the target commit and
+    // would have been removed had the index been readable.
+    assert!(
+        temp.path().join("gone.txt").exists(),
+        "the warning claims files were left on disk; they have to actually be there"
+    );
+
+    // And it reaches the wire, exactly once. `CommandOutput` flattens the
+    // response into its own object, so a `warnings` field on both would put
+    // the key in that object twice.
+    let json = resp.to_json_output();
+    assert_eq!(
+        json.matches("\"warnings\"").count(),
+        1,
+        "warnings must appear exactly once in the response object: {}",
+        json
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        parsed["warnings"].as_array().map(|a| a.len()),
+        Some(1),
+        "the envelope has to carry the warning: {}",
+        json
+    );
+}
+
+/// The other half of the same guarantee: a command with nothing to report
+/// emits no `warnings` key at all, so the common case is byte-identical to
+/// what callers parsed before the channel existed.
+#[test]
+fn a_reset_with_nothing_to_report_has_no_warnings_key() {
+    use ironvcs::response::CommandResponse;
+
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    let first = add_and_commit(&temp, "f.txt", "v1", "first");
+    add_and_commit(&temp, "g.txt", "v2", "second");
+
+    let resp = ironvcs::commands::reset::execute(first, false, true).unwrap();
+
+    assert!(
+        resp.warnings().is_empty(),
+        "a clean reset has nothing to warn about: {:?}",
+        resp.warnings()
+    );
+    let json = resp.to_json_output();
+    assert!(
+        !json.contains("warnings"),
+        "an empty warnings list must not appear on the wire: {}",
+        json
+    );
+}

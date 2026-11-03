@@ -470,6 +470,33 @@ All commands return typed `LitError` values with machine-actionable codes, not f
 
 Error codes: `REPO_NOT_FOUND`, `REPO_CORRUPT`, `REF_NOT_FOUND`, `REF_CONFLICT`, `MERGE_CONFLICT`, `INDEX_LOCKED`, `AUTH_FAILED`, `TRANSPORT_DENIED`, `CRYPTO_ERROR`, `OBJECT_NOT_FOUND`, `INVALID_INPUT`, `NOT_IMPLEMENTED`, `IO_ERROR`, `CONFIG_ERROR`, `GENERAL_ERROR`.
 
+## Warnings
+
+A command that did part of what it was asked, and could not do the rest,
+returns `status: "ok"` with a `warnings` array. Nothing is printed to stderr:
+the callers of this tool read the response, so that is where a condition they
+need to act on goes.
+
+```bash
+# `reset --hard` reads the index to learn which files were tracked, so it can
+# remove the ones the target commit lacks. An unreadable index degrades --
+# HEAD still moves, those files are left on disk -- and it says so.
+ironvcs reset <commit> --hard
+# → {"status":"ok","command":"reset","warnings":["The index could not be read,
+#    so this reset cannot tell which files were tracked and did not remove
+#    files missing from the target commit; they are left on disk: ..."],
+#    "message":"HEAD is now at 0955d114e2ef4ca4 first","mode":"hard", ...}
+```
+
+The key is **absent when there is nothing to report**, which is the common
+case, so a response from a command that went entirely to plan is unchanged.
+Treat its presence as the signal; do not test for an empty array.
+
+Every command can carry one. The commands that produce them today are
+`merge`, `rebase`, `resolve`, `revert`, `cherry-pick`, `stash`, `checkout`,
+`reset`, `commit`, `import-git`, `export-git` and `converge`. Under `--human`
+each warning is printed on its own line prefixed `warning:`.
+
 ## Ontology & JSON Schema
 
 IronVCS ships a built-in ontology — a typed knowledge graph of every command, type, relationship, and classification in the system. Agents use this for self-discovery, SDK generation, and input validation.

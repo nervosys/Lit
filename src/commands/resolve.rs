@@ -140,6 +140,7 @@ pub fn execute(
         // All conflicts resolved — clean up and offer to finalize
         let _ = fs::remove_file(&conflicts_path);
         Ok(ResolveResponse {
+            warnings: Vec::new(),
             resolved_files,
             remaining_conflicts: 0,
             merge_complete: false,
@@ -157,6 +158,7 @@ pub fn execute(
             .map_err(|e| format!("Failed to update conflict state: {}", e))?;
 
         Ok(ResolveResponse {
+            warnings: Vec::new(),
             resolved_files,
             remaining_conflicts: remaining.len(),
             merge_complete: false,
@@ -235,7 +237,9 @@ fn finalize_merge(
     let commit_hash = store.write(&commit_obj)?;
 
     // Read before the ref moves, so the restore knows what to remove.
-    let prev_tracked = crate::core::worktree::tracked_paths(repo_root, "finishing this merge");
+    let mut warnings: Vec<String> = Vec::new();
+    let prev_tracked =
+        crate::core::worktree::tracked_paths(repo_root, "finishing this merge", &mut warnings);
 
     // Move whatever HEAD is on. Detached, this used to write onto `main`.
     crate::core::refs::advance_current_ref(repo_root, commit_hash.as_str())?;
@@ -249,6 +253,7 @@ fn finalize_merge(
     let _ = fs::remove_dir_all(&merge_dir);
 
     Ok(ResolveResponse {
+        warnings,
         resolved_files: vec![],
         remaining_conflicts: 0,
         merge_complete: true,

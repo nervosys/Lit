@@ -186,9 +186,20 @@ pub struct CommitResponse {
     pub author: String,
     pub message: String,
     pub timestamp: i64,
+    /// Conditions the caller has to know about that are not failures.
+    ///
+    /// Handed to `CommandOutput::warnings`, which is the one place this
+    /// appears on the wire. Skipped here because the envelope flattens the
+    /// response into the same JSON object, so serializing it twice would put
+    /// the key in that object twice.
+    #[serde(skip)]
+    pub warnings: Vec<String>,
 }
 
 impl CommandResponse for CommitResponse {
+    fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
     fn command_name(&self) -> &'static str {
         "commit"
     }
@@ -415,9 +426,20 @@ pub struct CheckoutResponse {
     pub target: String,
     pub is_new_branch: bool,
     pub is_detached: bool,
+    /// Conditions the caller has to know about that are not failures.
+    ///
+    /// Handed to `CommandOutput::warnings`, which is the one place this
+    /// appears on the wire. Skipped here because the envelope flattens the
+    /// response into the same JSON object, so serializing it twice would put
+    /// the key in that object twice.
+    #[serde(skip)]
+    pub warnings: Vec<String>,
 }
 
 impl CommandResponse for CheckoutResponse {
+    fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
     fn command_name(&self) -> &'static str {
         "checkout"
     }
@@ -609,6 +631,14 @@ pub struct MergeResponse {
     pub has_conflicts: bool,
     pub file_results: Vec<FileMergeInfo>,
     pub strategy: String,
+    /// Conditions the caller has to know about that are not failures.
+    ///
+    /// Handed to `CommandOutput::warnings`, which is the one place this
+    /// appears on the wire. Skipped here because the envelope flattens the
+    /// response into the same JSON object, so serializing it twice would put
+    /// the key in that object twice.
+    #[serde(skip)]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -620,6 +650,9 @@ pub struct FileMergeInfo {
 }
 
 impl CommandResponse for MergeResponse {
+    fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
     fn command_name(&self) -> &'static str {
         "merge"
     }
@@ -652,9 +685,20 @@ pub struct ResolveResponse {
     pub remaining_conflicts: usize,
     pub merge_complete: bool,
     pub message: String,
+    /// Conditions the caller has to know about that are not failures.
+    ///
+    /// Handed to `CommandOutput::warnings`, which is the one place this
+    /// appears on the wire. Skipped here because the envelope flattens the
+    /// response into the same JSON object, so serializing it twice would put
+    /// the key in that object twice.
+    #[serde(skip)]
+    pub warnings: Vec<String>,
 }
 
 impl CommandResponse for ResolveResponse {
+    fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
     fn command_name(&self) -> &'static str {
         "resolve"
     }
@@ -1009,7 +1053,15 @@ pub struct StashEntryInfo {
 #[serde(tag = "action")]
 pub enum StashResponse {
     #[serde(rename = "push")]
-    Push { index: usize, message: String },
+    Push {
+        index: usize,
+        message: String,
+        /// Handed to `CommandOutput::warnings`, which is where it appears
+        /// on the wire. Only `push` can report one: it is the variant that
+        /// moves the working tree.
+        #[serde(skip)]
+        warnings: Vec<String>,
+    },
     #[serde(rename = "pop")]
     Pop { index: usize, message: String },
     #[serde(rename = "apply")]
@@ -1021,12 +1073,18 @@ pub enum StashResponse {
 }
 
 impl CommandResponse for StashResponse {
+    fn warnings(&self) -> Vec<String> {
+        match self {
+            StashResponse::Push { warnings, .. } => warnings.clone(),
+            _ => Vec::new(),
+        }
+    }
     fn command_name(&self) -> &'static str {
         "stash"
     }
     fn human_readable(&self) -> String {
         match self {
-            StashResponse::Push { index, message } => {
+            StashResponse::Push { index, message, .. } => {
                 format!(
                     "Saved working directory to stash@{{{}}}: {}",
                     index, message
@@ -1062,17 +1120,27 @@ pub struct ResetResponse {
     pub target: String,
     pub mode: String,
     pub message: String,
+    /// Conditions the caller has to know about that are not failures.
+    ///
+    /// Handed to `CommandOutput::warnings`, which is the one place this
+    /// appears on the wire. Skipped here because the envelope flattens the
+    /// response into the same JSON object, so serializing it twice would put
+    /// the key in that object twice.
+    #[serde(skip)]
+    pub warnings: Vec<String>,
 }
 
 impl CommandResponse for ResetResponse {
+    fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
     fn command_name(&self) -> &'static str {
         "reset"
     }
     fn human_readable(&self) -> String {
-        format!(
-            "HEAD is now at {} ({})\n{}",
-            self.target, self.mode, self.message
-        )
+        // `message` already begins "HEAD is now at <target> ...", so
+        // prefixing a second copy printed the sentence twice.
+        format!("{} ({})", self.message, self.mode)
     }
 }
 
@@ -1083,9 +1151,20 @@ pub struct RevertResponse {
     pub new_commit: String,
     pub files_changed: usize,
     pub message: String,
+    /// Conditions the caller has to know about that are not failures.
+    ///
+    /// Handed to `CommandOutput::warnings`, which is the one place this
+    /// appears on the wire. Skipped here because the envelope flattens the
+    /// response into the same JSON object, so serializing it twice would put
+    /// the key in that object twice.
+    #[serde(skip)]
+    pub warnings: Vec<String>,
 }
 
 impl CommandResponse for RevertResponse {
+    fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
     fn command_name(&self) -> &'static str {
         "revert"
     }
@@ -1104,9 +1183,20 @@ pub struct CherryPickResponse {
     pub new_commit: String,
     pub files_changed: usize,
     pub message: String,
+    /// Conditions the caller has to know about that are not failures.
+    ///
+    /// Handed to `CommandOutput::warnings`, which is the one place this
+    /// appears on the wire. Skipped here because the envelope flattens the
+    /// response into the same JSON object, so serializing it twice would put
+    /// the key in that object twice.
+    #[serde(skip)]
+    pub warnings: Vec<String>,
 }
 
 impl CommandResponse for CherryPickResponse {
+    fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
     fn command_name(&self) -> &'static str {
         "cherry-pick"
     }
@@ -1127,9 +1217,20 @@ pub struct RebaseResponse {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub todo: Option<serde_json::Value>,
+    /// Conditions the caller has to know about that are not failures.
+    ///
+    /// Handed to `CommandOutput::warnings`, which is the one place this
+    /// appears on the wire. Skipped here because the envelope flattens the
+    /// response into the same JSON object, so serializing it twice would put
+    /// the key in that object twice.
+    #[serde(skip)]
+    pub warnings: Vec<String>,
 }
 
 impl CommandResponse for RebaseResponse {
+    fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
     fn command_name(&self) -> &'static str {
         "rebase"
     }
@@ -1675,9 +1776,20 @@ pub struct ImportGitResponse {
     pub refs_imported: u64,
     pub hash_mapping_count: usize,
     pub message: String,
+    /// Conditions the caller has to know about that are not failures.
+    ///
+    /// Handed to `CommandOutput::warnings`, which is the one place this
+    /// appears on the wire. Skipped here because the envelope flattens the
+    /// response into the same JSON object, so serializing it twice would put
+    /// the key in that object twice.
+    #[serde(skip)]
+    pub warnings: Vec<String>,
 }
 
 impl CommandResponse for ImportGitResponse {
+    fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
     fn command_name(&self) -> &'static str {
         "import-git"
     }
@@ -1696,9 +1808,20 @@ pub struct ExportGitResponse {
     pub objects_exported: u64,
     pub refs_exported: u64,
     pub message: String,
+    /// Conditions the caller has to know about that are not failures.
+    ///
+    /// Handed to `CommandOutput::warnings`, which is the one place this
+    /// appears on the wire. Skipped here because the envelope flattens the
+    /// response into the same JSON object, so serializing it twice would put
+    /// the key in that object twice.
+    #[serde(skip)]
+    pub warnings: Vec<String>,
 }
 
 impl CommandResponse for ExportGitResponse {
+    fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
     fn command_name(&self) -> &'static str {
         "export-git"
     }
@@ -2086,6 +2209,14 @@ impl CommandResponse for IntentResponse {
 #[derive(Debug, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ConvergeResponse {
+    /// Conditions the caller has to know about that are not failures.
+    ///
+    /// Handed to `CommandOutput::warnings`, which is the one place this
+    /// appears on the wire. Skipped here because the envelope flattens the
+    /// response into the same JSON object, so serializing it twice would put
+    /// the key in that object twice.
+    #[serde(skip)]
+    pub warnings: Vec<String>,
     pub converged: bool,
     pub strategy: String,
     pub intent_id: String,
@@ -2098,6 +2229,9 @@ pub struct ConvergeResponse {
 }
 
 impl CommandResponse for ConvergeResponse {
+    fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
     fn command_name(&self) -> &'static str {
         "converge"
     }

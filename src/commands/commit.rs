@@ -80,6 +80,8 @@ pub fn execute_at(
     // failure that matters is a log that is present and unreadable, which now
     // refuses rather than being overwritten with a single entry, and a caller
     // that is told nothing cannot know its undo history has stopped advancing.
+    let mut warnings: Vec<String> = Vec::new();
+
     if let Err(e) = crate::commands::undo::record_operation(
         &repo_root,
         "commit",
@@ -87,14 +89,15 @@ pub fn execute_at(
         parent_str.as_deref().unwrap_or(""),
         commit_hash.as_str(),
     ) {
-        eprintln!(
-            "WARNING: this commit was not recorded in the operation log, so `undo` \
-             will not offer it: {}",
+        warnings.push(format!(
+            "This commit was not recorded in the operation log, so `undo` will not \
+             offer it: {}",
             e.internal_message()
-        );
+        ));
     }
 
     Ok(CommitResponse {
+        warnings,
         hash: commit_hash.to_string(),
         short_hash: commit_hash.short().to_string(),
         tree: tree_hash.to_string(),

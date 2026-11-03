@@ -34,6 +34,7 @@ pub fn execute(discard: bool) -> Result<CommitResponse, crate::errors::LitError>
     }
 
     Ok(CommitResponse {
+        warnings: Vec::new(),
         hash: parent_hash.clone(),
         short_hash: parent_hash[..8.min(parent_hash.len())].to_string(),
         tree: old_commit.tree.to_string(),

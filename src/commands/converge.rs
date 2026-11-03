@@ -131,6 +131,8 @@ pub fn execute(
     if dry_run {
         let can_ff = is_ancestor(&store, &head_hash, &tip_hash).unwrap_or(false);
         return Ok(ConvergeResponse {
+            // A dry run releases nothing, so it has nothing to report.
+            warnings: Vec::new(),
             converged: false,
             strategy: format!("{:?}", strat).to_lowercase(),
             intent_id: intent_id.clone(),
@@ -274,8 +276,10 @@ pub fn execute(
             // If this *is* the parent, do a standard merge.
             if intent_data.children.is_empty() {
                 // Leaf intent in accumulate mode: mark converged, no merge
-                intent::mark_converged(&repo_root, &intent_id)?;
+                let mut warnings: Vec<String> = Vec::new();
+                intent::mark_converged(&repo_root, &intent_id, &mut warnings)?;
                 return Ok(ConvergeResponse {
+                    warnings,
                     converged: true,
                     strategy: "accumulate".into(),
                     intent_id: intent_id.clone(),
@@ -346,9 +350,11 @@ pub fn execute(
     };
 
     // Mark intent as converged and release leases
-    let converged_intent = intent::mark_converged(&repo_root, &intent_id)?;
+    let mut warnings: Vec<String> = Vec::new();
+    let converged_intent = intent::mark_converged(&repo_root, &intent_id, &mut warnings)?;
 
     Ok(ConvergeResponse {
+        warnings,
         converged: true,
         strategy: format!("{:?}", strat).to_lowercase(),
         intent_id: intent_id.clone(),

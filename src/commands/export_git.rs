@@ -41,9 +41,16 @@ pub fn execute(destination: String) -> Result<ExportGitResponse, crate::errors::
         .map_err(|e| format!("Failed to list objects: {}", e))?;
 
     let mut scheduled: HashSet<String> = HashSet::new();
+    let mut warnings: Vec<String> = Vec::new();
     for lit_hash in &all_objects {
-        objects_exported +=
-            export_subgraph(&store, lit_hash, &dest_path, &mut hash_map, &mut scheduled)?;
+        objects_exported += export_subgraph(
+            &store,
+            lit_hash,
+            &dest_path,
+            &mut hash_map,
+            &mut scheduled,
+            &mut warnings,
+        )?;
     }
 
     // Export refs
@@ -206,6 +213,7 @@ pub fn execute(destination: String) -> Result<ExportGitResponse, crate::errors::
     }
 
     Ok(ExportGitResponse {
+        warnings,
         destination: destination.clone(),
         objects_exported,
         refs_exported,
@@ -236,6 +244,7 @@ fn export_subgraph(
     dest: &Path,
     hash_map: &mut HashMap<String, String>,
     scheduled: &mut HashSet<String>,
+    warnings: &mut Vec<String>,
 ) -> Result<u64, crate::errors::LitError> {
     let mut exported = 0u64;
     let mut stack = vec![Step::Visit(root.clone())];
@@ -255,7 +264,11 @@ fn export_subgraph(
                         // referencing it now fails loudly in the serializers
                         // below instead of being written against a made-up
                         // hash, which would corrupt the exported repository.
-                        eprintln!("Warning: skipping object {}: {}", hash.short(), e);
+                        warnings.push(format!(
+                            "Object {} could not be read and was not exported: {}",
+                            hash.short(),
+                            e
+                        ));
                         continue;
                     }
                 };

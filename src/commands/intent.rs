@@ -486,22 +486,26 @@ pub fn attach_commit(repo_root: &Path, intent_id: &str, commit_hash: &str) -> Re
 }
 
 /// Mark an intent as converged (called by `lit converge`)
-pub fn mark_converged(repo_root: &Path, intent_id: &str) -> Result<Intent, LitError> {
+pub fn mark_converged(
+    repo_root: &Path,
+    intent_id: &str,
+    warnings: &mut Vec<String>,
+) -> Result<Intent, LitError> {
     let mut intent = load_intent(repo_root, intent_id)?;
     intent.status = IntentStatus::Converged;
     intent.updated = chrono::Utc::now().to_rfc3339();
     save_intent(repo_root, &intent)?;
 
-    // Release leases. This returns an `Intent` and so has nowhere to report
-    // a lease it could not release, but a lease left behind blocks another
-    // agent until it expires, which is not something to pass over in silence.
+    // Release leases. A lease left behind blocks another agent until it
+    // expires, so it goes in the caller's response: this returns an `Intent`
+    // and has nowhere of its own to put it.
     let unreleased = auto_release_leases(repo_root, &intent.agent, &intent.scope);
     if !unreleased.is_empty() {
-        eprintln!(
-            "WARNING: {} lease(s) could not be released and still block other agents: {}",
+        warnings.push(format!(
+            "{} lease(s) could not be released and still block other agents: {}",
             unreleased.len(),
             unreleased.join(", ")
-        );
+        ));
     }
 
     Ok(intent)

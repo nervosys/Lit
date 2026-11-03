@@ -42,6 +42,7 @@ pub fn execute_at(
         // `checkout -b` came to destroy uncommitted work. Moving the ref and
         // HEAD is the whole operation.
         return Ok(CheckoutResponse {
+            warnings: Vec::new(),
             target,
             is_new_branch: true,
             is_detached: false,
@@ -59,7 +60,8 @@ pub fn execute_at(
     // consequence is that files absent from the target are left on disk, which
     // is the behaviour this command had until now, so it degrades instead of
     // refusing to switch branches.
-    let previously_tracked = tracked_by_head(&repo_root);
+    let mut warnings: Vec<String> = Vec::new();
+    let previously_tracked = tracked_by_head(&repo_root, &mut warnings);
 
     if let Ok(commit_hash) = read_ref(&repo_root, &format!("heads/{}", target)) {
         let hash = ObjectHash::from_hex(commit_hash);
@@ -68,6 +70,7 @@ pub fn execute_at(
         checkout_commit(&repo_root, &hash, &previously_tracked)?;
         update_head(&repo_root, &target)?;
         Ok(CheckoutResponse {
+            warnings,
             target,
             is_new_branch: false,
             is_detached: false,
@@ -93,6 +96,7 @@ pub fn execute_at(
                 checkout_commit(&repo_root, &object, &previously_tracked)?;
                 update_head(&repo_root, &target)?;
                 Ok(CheckoutResponse {
+                    warnings,
                     target,
                     is_new_branch: true,
                     is_detached: false,
@@ -109,6 +113,7 @@ pub fn execute_at(
                 use crate::core::set_head_detached;
                 set_head_detached(&repo_root, &hash)?;
                 Ok(CheckoutResponse {
+                    warnings,
                     target,
                     is_new_branch: false,
                     is_detached: true,
@@ -146,6 +151,7 @@ pub fn execute_at(
                 use crate::core::set_head_detached;
                 set_head_detached(&repo_root, &target)?;
                 Ok(CheckoutResponse {
+                    warnings,
                     target,
                     is_new_branch: false,
                     is_detached: true,
@@ -424,7 +430,10 @@ fn flatten_tree(
 /// nothing, which is what the command did until removal was added. Refusing to
 /// switch branches over it would be a worse answer than switching and leaving
 /// files behind.
-fn tracked_by_head(repo_root: &Path) -> std::collections::BTreeMap<String, ObjectHash> {
+fn tracked_by_head(
+    repo_root: &Path,
+    warnings: &mut Vec<String>,
+) -> std::collections::BTreeMap<String, ObjectHash> {
     let store = ObjectStore::new(repo_root);
     let mut tracked = std::collections::BTreeMap::new();
     let head = match crate::core::read_head(repo_root) {
@@ -432,29 +441,28 @@ fn tracked_by_head(repo_root: &Path) -> std::collections::BTreeMap<String, Objec
         Err(e) => {
             // `read_head` is one of the functions that still returns a plain
             // `String` error, so there is no `internal_message` to ask for --
-            // `e` *is* the authored text. stderr is the sanctioned channel for
-            // it, the same as in `verify`; nothing here reaches a caller.
-            eprintln!("WARNING: HEAD is unreadable; {}: {}", LEFTOVER, e);
+            // `e` *is* the authored text.
+            warnings.push(format!("HEAD is unreadable; {}: {}", LEFTOVER, e));
             return tracked;
         }
     };
     let head_tree = match tree_of(&store, &ObjectHash::from_hex(head)) {
         Ok(t) => t,
         Err(e) => {
-            eprintln!(
-                "WARNING: the current commit is unreadable; {}: {}",
+            warnings.push(format!(
+                "The current commit is unreadable; {}: {}",
                 LEFTOVER,
                 e.internal_message()
-            );
+            ));
             return tracked;
         }
     };
     if let Err(e) = flatten_tree(&store, &head_tree, "", &mut tracked) {
-        eprintln!(
-            "WARNING: the current tree could not be walked; {}: {}",
+        warnings.push(format!(
+            "The current tree could not be walked; {}: {}",
             LEFTOVER,
             e.internal_message()
-        );
+        ));
         tracked.clear();
     }
     tracked

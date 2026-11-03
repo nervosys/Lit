@@ -36,6 +36,7 @@ pub fn execute(source: String) -> Result<ImportGitResponse, crate::errors::LitEr
     // then convert the graph in dependency order.
     let mut discovered: HashMap<String, DiscoveredObject> = HashMap::new();
     let mut deltas_unresolved = 0u64;
+    let mut warnings: Vec<String> = Vec::new();
 
     // Phase 1: Discover all loose objects
     let objects_dir = git_dir.join("objects");
@@ -66,7 +67,11 @@ pub fn execute(source: String) -> Result<ImportGitResponse, crate::errors::LitEr
                         discovered.insert(hash, object);
                     }
                     Err(e) => {
-                        eprintln!("Warning: skipping object {}: {}", &git_hash[..8], e);
+                        warnings.push(format!(
+                            "Loose object {} could not be read and was not imported: {}",
+                            &git_hash[..8],
+                            e
+                        ));
                     }
                 }
             }
@@ -83,9 +88,14 @@ pub fn execute(source: String) -> Result<ImportGitResponse, crate::errors::LitEr
             let entry = entry.map_err(|e| format!("Pack dir entry error: {}", e))?;
             let path = entry.path();
             if path.extension().and_then(|e| e.to_str()) == Some("pack") {
-                match read_pack_entries(&path) {
+                match read_pack_entries(&path, &mut warnings) {
                     Ok(entries) => packs.push((path, entries)),
-                    Err(e) => eprintln!("Warning: skipping pack {}: {}", path.display(), e),
+                    Err(e) => warnings.push(format!(
+                        "Pack {} could not be read and none of its objects were \
+                         imported: {}",
+                        path.display(),
+                        e
+                    )),
                 }
             }
         }
@@ -197,6 +207,7 @@ pub fn execute(source: String) -> Result<ImportGitResponse, crate::errors::LitEr
     }
 
     Ok(ImportGitResponse {
+        warnings,
         source: source.clone(),
         objects_imported,
         refs_imported,
@@ -659,6 +670,7 @@ const MAX_DELTA_ROUNDS: usize = 1024;
 /// Discover the objects held in a Git pack file, without converting them
 fn read_pack_entries(
     pack_path: &Path,
+    warnings: &mut Vec<String>,
 ) -> Result<HashMap<usize, PackEntry>, crate::errors::LitError> {
     let data = fs::read(pack_path).map_err(|e| format!("Failed to read pack: {}", e))?;
 
@@ -690,7 +702,19 @@ fn read_pack_entries(
                 entries.insert(start, entry);
             }
             Err(e) => {
-                eprintln!("Warning: skipping pack entry: {}", e);
+                // Not a skip. `pos` is only meaningful if every preceding
+                // entry decoded, so once one fails there is no next entry to
+                // move to and the rest of the pack is unreachable. Stopping
+                // is correct; describing it as skipping one entry was not.
+                warnings.push(format!(
+                    "Pack {} could not be read past entry {} of {}, so the remaining \
+                     {} object(s) in it were not imported: {}",
+                    pack_path.display(),
+                    entries.len() + 1,
+                    num_objects,
+                    num_objects as usize - entries.len(),
+                    e
+                ));
                 break;
             }
         }

@@ -41,7 +41,9 @@ pub fn execute(target: String) -> Result<RevertResponse, crate::errors::LitError
 
     // Read before anything replaces the index, so the restore below knows
     // which files to remove.
-    let prev_tracked = crate::core::worktree::tracked_paths(&repo_root, "this revert");
+    let mut warnings: Vec<String> = Vec::new();
+    let prev_tracked =
+        crate::core::worktree::tracked_paths(&repo_root, "this revert", &mut warnings);
 
     let mut new_tree = Tree::new();
     let mut reverted_files = Vec::new();
@@ -117,6 +119,7 @@ pub fn execute(target: String) -> Result<RevertResponse, crate::errors::LitError
     crate::core::worktree::restore_to_tree(&repo_root, &store, &tree_hash, &prev_tracked)?;
 
     Ok(RevertResponse {
+        warnings,
         reverted_commit: commit_hash[..16.min(commit_hash.len())].to_string(),
         new_commit: revert_hash.short(),
         files_changed: reverted_files.len(),

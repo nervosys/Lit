@@ -38,6 +38,7 @@ pub fn execute(
     crate::core::refs::advance_current_ref(&repo_root, commit_hash.as_str())?;
 
     Ok(CommitResponse {
+        warnings: Vec::new(),
         hash: commit_hash.to_string(),
         short_hash: commit_hash.short().to_string(),
         tree: tree_hash.to_string(),
