@@ -202,6 +202,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Amending, rewording, cherry-picking or rebasing a commit destroyed its
+  metadata.** `snapshot --metadata` writes agent annotations onto a commit and
+  `search --metadata` finds commits by them, so this is live data with a
+  producer and a consumer -- and any rewrite silently dropped it:
+
+  ```console
+  $ ironvcs snapshot -m x --metadata '{"team":"infra"}'
+  $ ironvcs search x --metadata team=infra
+  {"total":1,...}
+  $ ironvcs amend -m y
+  $ ironvcs search x --metadata team=infra
+  {"total":0,...}          # before this commit
+  {"total":1,...}          # after
+  ```
+
+  The cause was structural rather than four separate oversights. `Commit::new`
+  cannot express "like this commit, but with new content", so every command
+  that replaces a commit called it and then hand-copied the fields it
+  remembered -- `amend` message, author and parents; `reword` tree, parents and
+  author; `cherry-pick` message only; `rebase` message and author. Each
+  remembered a different subset and all four forgot `metadata`, which is what
+  happens when the preserved set is a thing to remember rather than the
+  default.
+
+  `Commit::rewriting` now carries provenance forward for all six rewrite call
+  sites, so there is one place to change when a field is added rather than
+  six to remember. Two fields are deliberately **not** carried, and the
+  reasons are on the constructor: a `pq_signature` covers contents that just
+  changed, so copying it would produce a commit claiming to be signed that
+  cannot verify; and `timezone` describes a particular instant, while a
+  rewrite stamps a fresh UTC `timestamp`, so pairing the source's `-0700`
+  with it would make `export-git` assert an offset that does not describe the
+  time beside it. The existing code already dropped both -- correctly, but by
+  accident rather than on purpose.
+
 - **`merge.default_strategy` could not take effect no matter what it said.**
   `--strategy` carried clap's `default_value = "recursive"`, so `merge` was
   handed `Some("recursive")` on every single invocation and the branch that

@@ -91,7 +91,8 @@ fn rebase_noninteractive(
         // Apply this commit's changes on top of current_parent
         let new_tree = apply_commit_onto(&store, commit, &new_parent_obj)?;
 
-        let new_commit = Commit::new(
+        let new_commit = Commit::rewriting(
+            commit,
             new_tree,
             vec![new_parent_obj],
             commit.author.clone(),
@@ -243,7 +244,8 @@ fn rebase_continue(repo_root: &std::path::Path) -> Result<RebaseResponse, crate:
                 let parent_obj = ObjectHash::from_hex(current_parent.clone());
                 let new_tree = apply_commit_onto(&store, &commit, &parent_obj)?;
 
-                let new_commit = Commit::new(
+                let new_commit = Commit::rewriting(
+                    &commit,
                     new_tree,
                     vec![parent_obj],
                     commit.author.clone(),
@@ -269,7 +271,8 @@ fn rebase_continue(repo_root: &std::path::Path) -> Result<RebaseResponse, crate:
                 let new_tree = apply_commit_onto(&store, &commit, &parent_obj)?;
 
                 // Use the message from the todo entry (agent may have modified it)
-                let new_commit = Commit::new(
+                let new_commit = Commit::rewriting(
+                    &commit,
                     new_tree,
                     vec![parent_obj],
                     commit.author.clone(),

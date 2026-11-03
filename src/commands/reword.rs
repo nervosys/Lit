@@ -24,7 +24,8 @@ pub fn execute(
     let tree_hash = old_commit.tree.clone();
 
     // Create new commit with updated message, same tree and parents
-    let commit = Commit::new(
+    let commit = Commit::rewriting(
+        &old_commit,
         tree_hash.clone(),
         parents,
         author_name.clone(),

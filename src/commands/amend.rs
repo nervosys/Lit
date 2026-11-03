@@ -41,7 +41,13 @@ pub fn execute(
     let parent_str = parents.first().map(|p| p.to_string());
 
     // Create amended commit
-    let commit = Commit::new(tree_hash.clone(), parents, author_name.clone(), msg.clone());
+    let commit = Commit::rewriting(
+        &old_commit,
+        tree_hash.clone(),
+        parents,
+        author_name.clone(),
+        msg.clone(),
+    );
     let timestamp = commit.timestamp;
     let commit_object = Object::Commit(commit);
     let commit_hash = store.write(&commit_object)?;

@@ -99,7 +99,8 @@ pub fn execute(target: String) -> Result<CherryPickResponse, crate::errors::LitE
         .or_else(|_| std::env::var("USERNAME"))
         .unwrap_or_else(|_| "Unknown".to_string());
 
-    let new_commit = Commit::new(
+    let new_commit = Commit::rewriting(
+        &commit,
         tree_hash.clone(),
         vec![ObjectHash::from_hex(head_hash_str)],
         author,

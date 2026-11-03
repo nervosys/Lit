@@ -248,6 +248,57 @@ impl Commit {
         }
     }
 
+    /// A commit that stands in for an earlier one: new content, same metadata.
+    ///
+    /// `amend`, `cherry-pick` and `rebase` each produce a commit that replaces
+    /// a source commit, and each used [`Commit::new`] and then hand-copied
+    /// whichever fields it remembered -- `amend` message, author and parents;
+    /// `cherry-pick` message only; `rebase` message and author. All three
+    /// forgot `metadata`, so an agent's annotations were destroyed by any
+    /// rewrite:
+    ///
+    /// ```text
+    /// ironvcs snapshot -m x --metadata '{"team":"infra"}'
+    /// ironvcs search x --metadata team=infra   -> 1 match
+    /// ironvcs amend -m y
+    /// ironvcs search x --metadata team=infra   -> 0 matches
+    /// ```
+    ///
+    /// A constructor that cannot say "like this one, but with new content"
+    /// forces every caller to enumerate the fields, and a field added later is
+    /// then dropped by all of them until someone remembers. This exists so the
+    /// default is to carry provenance forward, and so there is one place to
+    /// change when a field is added.
+    ///
+    /// Two things are deliberately **not** carried:
+    ///
+    /// - `pq_signature`, because it covers contents that just changed. Copying
+    ///   it would produce a commit that claims to be signed and cannot
+    ///   verify, which is worse than one that is honestly unsigned. The
+    ///   existing paths already dropped it, but by accident rather than on
+    ///   purpose.
+    /// - `timezone`, because [`Commit::new`] stamps `timestamp` with the
+    ///   current UTC time and no rewrite path preserves the original. An
+    ///   offset describes a particular instant, so pairing the source's
+    ///   `-0700` with a fresh UTC timestamp would make `export-git` assert an
+    ///   offset that does not describe the time beside it. That turns a silent
+    ///   loss into a false statement. Preserving Git's author date across a
+    ///   rewrite -- timestamp, timezone and `committer` together -- is a real
+    ///   gap, but it is one decision about Git fidelity and not three fields
+    ///   to fix one at a time.
+    pub fn rewriting(
+        source: &Commit,
+        tree: ObjectHash,
+        parents: Vec<ObjectHash>,
+        author: String,
+        message: String,
+    ) -> Self {
+        Commit {
+            metadata: source.metadata.clone(),
+            ..Commit::new(tree, parents, author, message)
+        }
+    }
+
     /// Sign this commit with post-quantum signature
     pub fn sign(&mut self, keypair: &crate::crypto::signatures::PQKeyPair) -> Result<(), String> {
         // Serialize commit data (excluding signature)
@@ -346,6 +397,108 @@ impl Tag {
             }
             None => Err("Tag is not signed".to_string()),
         }
+    }
+}
+
+#[cfg(test)]
+mod rewriting_tests {
+    use super::*;
+
+    fn source() -> Commit {
+        let mut c = Commit::new(
+            ObjectHash::from_bytes(b"old tree"),
+            vec![ObjectHash::from_bytes(b"parent")],
+            "author".to_string(),
+            "old message".to_string(),
+        );
+        c.metadata = Some(serde_json::json!({"team": "infra"}));
+        c.timezone = Some("-0700".to_string());
+        c
+    }
+
+    #[test]
+    fn metadata_is_carried_forward() {
+        let old = source();
+        let new = Commit::rewriting(
+            &old,
+            ObjectHash::from_bytes(b"new tree"),
+            vec![],
+            "author".to_string(),
+            "new message".to_string(),
+        );
+        assert_eq!(new.metadata, old.metadata);
+    }
+
+    #[test]
+    fn the_new_content_is_the_new_content() {
+        // Preserving provenance must not also preserve what changed.
+        let old = source();
+        let new = Commit::rewriting(
+            &old,
+            ObjectHash::from_bytes(b"new tree"),
+            vec![],
+            "author".to_string(),
+            "new message".to_string(),
+        );
+        assert_eq!(new.message, "new message");
+        assert_eq!(new.tree, ObjectHash::from_bytes(b"new tree"));
+        assert!(new.parents.is_empty());
+    }
+
+    #[test]
+    fn a_signature_is_not_carried_forward() {
+        // It covers contents that just changed. A commit that claims to be
+        // signed and cannot verify is worse than one that is honestly not.
+        let mut old = source();
+        old.pq_signature = Some(crate::crypto::signatures::PQSignature {
+            signature: vec![1, 2, 3],
+            public_key: vec![4, 5, 6],
+            algorithm: "ML-DSA-87".to_string(),
+        });
+        assert!(old.pq_signature.is_some(), "control: the source has one");
+        let new = Commit::rewriting(
+            &old,
+            ObjectHash::from_bytes(b"new tree"),
+            vec![],
+            "author".to_string(),
+            "new message".to_string(),
+        );
+        assert!(new.pq_signature.is_none());
+    }
+
+    #[test]
+    fn a_timezone_is_not_carried_forward() {
+        // Deliberate: the timestamp below is a fresh UTC one, so pairing it
+        // with the source's offset would assert an offset that does not
+        // describe it. See `Commit::rewriting`.
+        let old = source();
+        assert!(old.timezone.is_some(), "control: the source has one");
+        let new = Commit::rewriting(
+            &old,
+            ObjectHash::from_bytes(b"new tree"),
+            vec![],
+            "author".to_string(),
+            "new message".to_string(),
+        );
+        assert!(new.timezone.is_none());
+    }
+
+    #[test]
+    fn a_source_without_metadata_produces_one_without_metadata() {
+        let old = Commit::new(
+            ObjectHash::from_bytes(b"t"),
+            vec![],
+            "a".to_string(),
+            "m".to_string(),
+        );
+        let new = Commit::rewriting(
+            &old,
+            ObjectHash::from_bytes(b"t2"),
+            vec![],
+            "a".to_string(),
+            "m2".to_string(),
+        );
+        assert!(new.metadata.is_none(), "must not invent metadata");
     }
 }
 

@@ -2421,7 +2421,76 @@ release keeps closing, so `validate_value` calls
 check behind, and the load-time warning gets to list the valid strategies
 without `config.rs` knowing them.
 
+### A constructor that cannot say "like this one, but changed"
+
+Four commands rewrite a commit, and all four destroyed its metadata. The
+tempting reading is four oversights. It is one: `Commit::new` takes tree,
+parents, author and message, and a rewrite needs *those four plus whatever
+else the source carried*. With no way to say that, each caller enumerated the
+fields it remembered -- and they remembered different ones. `amend` kept
+message, author and parents; `cherry-pick` kept only the message.
+
+The fields they all forgot were the two added most recently. That is the
+shape: **a hand-copied field list is correct only on the day it is written,
+and every field added afterwards is silently dropped by all of them.** So the
+fix was not to add `metadata` in four places; it was to make preservation the
+default and give the next field one place to be added.
+
+Worth noting what `rewriting` refuses to carry, because "preserve everything"
+would have been wrong twice. A signature covers contents that just changed, so
+copying it manufactures a commit that claims to be signed and cannot verify.
+And `timezone` describes an instant; a rewrite stamps a fresh UTC timestamp,
+so carrying `-0700` onto it would make `export-git` write an offset that does
+not describe the time beside it. Preserving timezone looked like more of the
+same fix and would have replaced a silent loss with a false statement.
+Timestamp, timezone and `committer` are one decision about Git fidelity on
+rewrite, not three fields to patch one at a time.
+
+### My survey was incomplete, and the compiler found the rest
+
+I classified the `Commit::new` call sites by reading them, concluded there
+were ten, and listed five as rewrites. Building after the change surfaced
+three I had never seen -- `reword`, `squash` and `resolve` -- and `reword` was
+a rewrite with exactly the same live data loss as `amend`.
+
+The lesson is not "read harder". It is that a grep for a constructor name
+plus a judgement about each hit is a hand-maintained list of the same kind I
+had just finished criticising. Enumerating the call sites again *after*
+changing the constructor, and justifying each remaining `Commit::new` as a
+genuinely new commit, is what closed it: `commit`, `merge`, `resolve`'s
+merge-continue, `converge` (three), `revert` and `snapshot` all create a
+commit that stands in for nothing.
+
+`squash` is left alone on purpose. It folds N commits into one, so there is no
+single source to inherit from, and picking the newest or unioning them are
+both defensible and both write provenance nobody asked for. Recorded as a
+decision rather than guessed at.
+
 ### Loose ends
+
+Found while connecting the configuration and fixing the rewrite paths, none
+of them fixed:
+
+- **`reword --target <commit>` is accepted and ignored.** The parameter is
+  `_target` in `reword::execute`, so the command rewords HEAD whatever is
+  passed and reports success. A flag that silently does nothing is worse
+  than one that errors.
+- **`squash` discards the metadata of every commit it folds in.** Unlike the
+  rewrite paths this is not an oversight to patch: there is no single source
+  commit, so taking the newest, the oldest or the union are all defensible.
+  Needs a decision, not a fix.
+- **Timestamp, timezone and `committer` are not preserved across a rewrite.**
+  `Commit::new` stamps a fresh UTC time, so an imported Git commit that is
+  rebased or amended can no longer re-export to the same Git hash, which is
+  the one thing `timezone` exists for. These three are one decision about Git
+  fidelity and have to move together; see `Commit::rewriting`.
+- **The MCP server exposes 31 tools against 55 ontology commands.** `lfs` is
+  among the missing, so `ai` describes commands no MCP client can call. The
+  exact size of the gap has not been verified -- the two lists need
+  reconciling the way the config key spaces now are, with a test.
+- **`content_type.rs` carries a per-content-type `lfs_threshold`** written in
+  dozens of literals (256 KiB to 50 MiB, `None` for many types) and read
+  nowhere. Dead data that reads as authoritative.
 
 Two things found while closing the `checkout` item, both worth keeping in mind
 as patterns rather than as fixed bugs:

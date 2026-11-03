@@ -25,6 +25,7 @@ mod lit_transport;
 mod log;
 mod mcp_serve;
 mod merge;
+mod metadata_preservation;
 mod nested_paths;
 mod pull;
 mod push;
