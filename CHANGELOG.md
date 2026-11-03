@@ -200,7 +200,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`.ironvcsignore` and `~/.ironvcsconfig.toml`**, with `.litignore` and
   `~/.litconfig.toml` still read; the new name wins if both exist.
 
+### Security
+
+- **An identity's private key was written at default permissions.**
+  `did.json` holds `private_key` as plaintext hex, and `save_identity` was a
+  plain `fs::write`, so on a shared machine every other local account could
+  read it. This is the same finding (I-1) that `restrict_to_owner` exists to
+  close for encryption keys, in a file that had simply never been connected
+  to it.
+
+  The identity file is now written to a temporary path, restricted, then
+  renamed, so the key never exists at its final name unprotected. Failing to
+  restrict the file is **fatal** -- the alternative is reporting success after
+  writing a world-readable private key -- while the directory is best-effort,
+  matching `EncryptionKey::save` and `AgentEndpoint::save_to`. Verified
+  against a control in the same repository:
+
+  ```text
+  did.json      Protected=True   HEIMDALL\adamm FullControl (inherited=False)
+  identity/     Protected=True
+  config.toml   Protected=False  HEIMDALL\adamm FullControl (inherited=True)
+  ```
+
+  Encrypting the key at rest is still outstanding; this is a mitigation.
+
 ### Fixed
+
+- **`identity::did` carried no warning that its signatures do not work,
+  while `identity::ucan` documented the identical defect in thirty lines.**
+  One half of the identity system disclosed the problem and the other was
+  silent, so a reader of `did.rs` would reasonably believe
+  `DidKeyPair::verify` worked. It does not, and cannot: `sign` computes
+  `SHA3-256(private_key ‖ data)` while `verify` computes
+  `SHA3-256(public_key ‖ data)`, and the public key *is* the hash of the
+  private one, so verification fails for every genuine signature.
+
+  Nothing is changed about the scheme here, deliberately. The one-character
+  fix is the dangerous one: making `verify` hash the private key would make
+  it succeed and would make this a MAC, where anyone able to verify can also
+  forge. There is no asymmetry in a hash chain, and ML-DSA-87 already exists
+  in `crypto::signatures` for whoever replaces it. `verify` has no callers at
+  all, which is the only reason this is latent.
+
+- **`test_sign_verify` never called verify.** It signed, asserted the result
+  was non-empty, and carried a comment conceding that verification does not
+  work -- a test whose name is the only thing claiming the round trip holds.
+  Replaced by three tests that pin what is actually true, including one that
+  asserts `verify` *rejects* a genuine signature and says in its failure
+  message that whoever fixes the scheme must delete it deliberately.
+
+- **`DidMethod` is a label that selects nothing**, now documented and pinned
+  by a test. `generate` stores the method and derives the key identically
+  whichever is passed; there is no Ed25519 implementation anywhere in the
+  crate. Since `--method ed25519` is the CLI default, `did generate` reported
+  an `Ed25519` key that is a SHA3 hash chain. The variants are kept because
+  they are serialized into `did.json` files that already exist.
+
+- **The DID document advertised a context URL that does not exist, and the
+  wrong suite for post-quantum keys.** The JSON-LD context was spelled
+  `ed2519-2020` rather than `ed25519-2020`, so a consumer resolving it got
+  nothing; and the list was fixed, so an ML-DSA document declared the Ed25519
+  suite. The context now follows the method, and the ML-DSA arm carries only
+  the base DID context -- there is no registered suite URI for ML-DSA
+  verification keys, and inventing a plausible one would be a new false claim
+  rather than a fix for this one.
 
 - **`agent.default_metadata` is now stamped on every commit this tool
   creates.** It had been accepted, validated and read by nothing, so an agent

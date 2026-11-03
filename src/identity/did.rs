@@ -8,6 +8,46 @@
 //! Identities issued through 2.0.0 read `did:lit:<same-key>`. Both spellings
 //! name the same key and compare equal through [`same_did`]; nothing rewrites
 //! a stored DID, because the stored string is what a peer signed over.
+//!
+//! # Do not authenticate anything on these keys yet
+//!
+//! `identity::ucan` carries this warning and this module did not, which is
+//! how the same defect came to be documented in one half of the identity
+//! system and silent in the other. The scheme here is the same scheme, with
+//! the same three problems.
+//!
+//! 1. **[`DidKeyPair::sign`] and [`DidKeyPair::verify`] are not a signature
+//!    scheme.** `sign` computes `SHA3-256(private_key ‖ data)` and `verify`
+//!    computes `SHA3-256(public_key ‖ data)`. Since `public_key` is
+//!    `SHA3-256(private_key)`, those never agree, so `verify` returns `false`
+//!    for every genuine signature -- see
+//!    [`verify_rejects_a_signature_this_module_just_produced`].
+//!
+//!    The tempting one-character fix is the dangerous one. Making `verify`
+//!    hash the private key would make it *work* and would make this a MAC:
+//!    anyone able to verify could also forge, because verification would need
+//!    the signing secret. There is no asymmetry in a hash chain. Real
+//!    post-quantum signing already exists in [`crate::crypto::signatures`]
+//!    (ML-DSA-87) and is what this should use.
+//!
+//! 2. **[`DidMethod`] is a label that selects nothing.** [`DidKeyPair::generate`]
+//!    takes a method, stores it, and derives the key the same way whichever
+//!    is passed -- there is no Ed25519 anywhere in this crate, and `MlDsa87`
+//!    here does not reach ML-DSA either. So `did generate --method ed25519`,
+//!    which is the CLI default, reports an `Ed25519` key that is a SHA3 hash
+//!    chain. The variants are kept because they are serialized into existing
+//!    `did.json` files, and dropping them would fail to deserialize an
+//!    identity a user already has.
+//!
+//! 3. **The private key is stored as plaintext hex** in `did.json`. The file
+//!    is now restricted to its owner (see [`save_identity`]), which is a
+//!    mitigation and not a fix; encrypting it at rest is outstanding.
+//!
+//! Nothing in IronVCS authenticates a peer or checks a signature through this
+//! module today -- `verify` has no callers at all -- which is the only reason
+//! these are latent rather than exploitable. Fixing them is one coherent
+//! piece of work on the identity model, not three patches. See
+//! `docs/HANDOFF.md`.
 
 use crate::errors::LitError;
 use ic_core::traits::Digest;
@@ -226,16 +266,31 @@ pub struct Service {
 impl DidDocument {
     /// Create a DID Document from a keypair
     pub fn from_keypair(keypair: &DidKeyPair) -> Self {
+        // These type names are not yet true of the key material -- see the
+        // module-level warning: both methods derive a SHA3 hash chain. The
+        // honest value depends on which real scheme replaces it, so the
+        // strings are left as the stated intent rather than changed to
+        // something equally unverifiable.
         let vm_type = match keypair.method {
             DidMethod::Ed25519 => "Ed25519VerificationKey2020",
             DidMethod::MlDsa87 => "MlDsa87VerificationKey2024",
         };
 
+        // The suite context has to follow the method. This list was fixed,
+        // so an ML-DSA document declared the Ed25519 suite, and the Ed25519
+        // URL was misspelled `ed2519-2020` -- a context a consumer resolves,
+        // pointing at nothing.
+        //
+        // There is no registered suite URI for ML-DSA verification keys, so
+        // that arm carries only the base context. Inventing a plausible URL
+        // would be a new false claim rather than a fix for this one.
+        let mut context = vec!["https://www.w3.org/ns/did/v1".to_string()];
+        if matches!(keypair.method, DidMethod::Ed25519) {
+            context.push("https://w3id.org/security/suites/ed25519-2020/v1".to_string());
+        }
+
         DidDocument {
-            context: vec![
-                "https://www.w3.org/ns/did/v1".to_string(),
-                "https://w3id.org/security/suites/ed2519-2020/v1".to_string(),
-            ],
+            context,
             id: keypair.did.clone(),
             verification_method: vec![VerificationMethod {
                 id: format!("{}#key-1", keypair.did),
@@ -257,16 +312,48 @@ pub fn identity_dir(repo_root: &Path) -> PathBuf {
     crate::core::layout::metadata_dir(repo_root).join("identity")
 }
 
-/// Save a DID keypair to the repo's identity store
+/// Save a DID keypair to the repo's identity store.
+///
+/// `did.json` holds `private_key` as plaintext hex, so it is written the way
+/// the other secret-bearing files in this crate are: to a temporary file,
+/// restricted to the owner, then renamed into place. It used to be a plain
+/// `fs::write` at default permissions, which on a shared machine left an
+/// identity's private key readable by every other account -- the same finding
+/// (I-1) that `restrict_to_owner` exists to close for encryption keys, in a
+/// file that was simply never connected to it.
+///
+/// Restricting the *file* is fatal, because the alternative is reporting
+/// success after writing a world-readable private key. Restricting the
+/// directory is best-effort, matching `EncryptionKey::save` and
+/// `AgentEndpoint::save_to`: the names inside it leak which repositories
+/// exist, which is worth closing but not worth refusing to save over.
+///
+/// The temporary file is restricted *before* the rename, so the key never
+/// exists at its final path with default permissions.
 pub fn save_identity(repo_root: &Path, keypair: &DidKeyPair) -> Result<(), LitError> {
     let dir = identity_dir(repo_root);
     fs::create_dir_all(&dir)
         .map_err(|e| LitError::io(format!("Failed to create identity dir: {}", e)))?;
+    let _ = crate::crypto::encryption::restrict_dir_to_owner(&dir);
 
     let path = dir.join("did.json");
     let json = serde_json::to_string_pretty(keypair)
         .map_err(|e| LitError::general(format!("Failed to serialize identity: {}", e)))?;
-    fs::write(&path, json).map_err(|e| LitError::io(format!("Failed to write identity: {}", e)))?;
+
+    let temp = path.with_extension("json.tmp");
+    fs::write(&temp, json).map_err(|e| LitError::io(format!("Failed to write identity: {}", e)))?;
+    crate::crypto::encryption::restrict_to_owner(&temp).map_err(|e| {
+        let _ = fs::remove_file(&temp);
+        LitError::io(format!(
+            "Refusing to store an identity whose private key could not be protected: {}",
+            e
+        ))
+    })?;
+
+    fs::rename(&temp, &path).map_err(|e| {
+        let _ = fs::remove_file(&temp);
+        LitError::io(format!("Failed to write identity: {}", e))
+    })?;
     Ok(())
 }
 
@@ -378,13 +465,62 @@ mod tests {
     }
 
     #[test]
-    fn test_sign_verify() {
+    fn sign_produces_a_digest_sized_tag() {
+        // Renamed from `test_sign_verify`, which never called `verify`: it
+        // signed, asserted the result was non-empty, and carried a comment
+        // conceding that verification does not work. A test named for a round
+        // trip it does not perform is worse than no test, because the name is
+        // what a reader checks.
         let keypair = DidKeyPair::generate(DidMethod::Ed25519).unwrap();
+        let sig = keypair.sign(b"test message").unwrap();
+        assert_eq!(sig.len(), 32, "SHA3-256 output");
+    }
+
+    #[test]
+    fn verify_rejects_a_signature_this_module_just_produced() {
+        // Pins the defect rather than hiding it. `sign` keys the hash with the
+        // private key and `verify` keys it with the public key, and the public
+        // key is the hash of the private one, so they never agree.
+        //
+        // This test is expected to FAIL when the scheme is replaced with real
+        // asymmetric signing, and that is the point: whoever does that work
+        // has to delete this test deliberately rather than discover later that
+        // nothing was checking either behaviour.
+        let keypair = DidKeyPair::generate(DidMethod::MlDsa87).unwrap();
         let data = b"test message";
         let sig = keypair.sign(data).unwrap();
-        // Note: verify uses public-key based derivation, not private key
-        // In production, use proper asymmetric crypto
-        assert!(!sig.is_empty());
+
+        assert!(
+            !keypair.verify(data, &sig).unwrap(),
+            "verify now accepts a genuine signature -- if this module was given \
+             real asymmetric signing, delete this test and the module-level \
+             warning it documents"
+        );
+    }
+
+    #[test]
+    fn the_method_does_not_change_the_key_derivation() {
+        // Pins defect 2 from the module docs: `DidMethod` is a stored label.
+        // Two keypairs generated with different methods from the same seed
+        // would be identical; since the seed is random, what is checked is
+        // the shape -- both produce a 32-byte SHA3 chain where the public key
+        // is the hash of the private key.
+        for method in [DidMethod::Ed25519, DidMethod::MlDsa87] {
+            let label = method.to_string();
+            let kp = DidKeyPair::generate(method).unwrap();
+            let private = hex::decode(kp.private_key.as_ref().unwrap()).unwrap();
+            let public = hex::decode(&kp.public_key).unwrap();
+
+            let mut hasher = Sha3_256::new();
+            hasher.update(&private);
+            let expected_public = hasher.finalize();
+
+            assert_eq!(
+                public,
+                expected_public.as_slice(),
+                "{label} derives a SHA3 hash chain, not {label} keys"
+            );
+        }
     }
 
     #[test]
@@ -450,5 +586,56 @@ mod rename_compat_tests {
         let keypair = DidKeyPair::generate(DidMethod::Ed25519).unwrap();
         assert!(keypair.did.starts_with("did:ironvcs:"));
         assert!(did_suffix(&keypair.did).is_some());
+    }
+}
+
+#[cfg(test)]
+mod document_tests {
+    use super::*;
+
+    #[test]
+    fn the_suite_context_follows_the_method() {
+        // The list used to be fixed, so an ML-DSA document advertised the
+        // Ed25519 suite.
+        let ed = DidDocument::from_keypair(&DidKeyPair::generate(DidMethod::Ed25519).unwrap());
+        assert!(
+            ed.context
+                .iter()
+                .any(|c| c == "https://w3id.org/security/suites/ed25519-2020/v1"),
+            "an Ed25519 document carries the Ed25519 suite: {:?}",
+            ed.context
+        );
+
+        let pq = DidDocument::from_keypair(&DidKeyPair::generate(DidMethod::MlDsa87).unwrap());
+        assert!(
+            !pq.context.iter().any(|c| c.contains("ed25519")),
+            "an ML-DSA document must not claim the Ed25519 suite: {:?}",
+            pq.context
+        );
+    }
+
+    #[test]
+    fn no_context_url_is_misspelled() {
+        // `ed2519-2020` shipped for some time. A context a consumer resolves
+        // is not a place for a typo, and nothing was checking these strings.
+        for method in [DidMethod::Ed25519, DidMethod::MlDsa87] {
+            let doc = DidDocument::from_keypair(&DidKeyPair::generate(method).unwrap());
+            for c in &doc.context {
+                assert!(
+                    !c.contains("ed2519"),
+                    "misspelled context URL still present: {c}"
+                );
+                assert!(c.starts_with("https://"), "not a resolvable context: {c}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_base_did_context_is_always_first() {
+        // Required by DID Core: the base context must lead the array.
+        for method in [DidMethod::Ed25519, DidMethod::MlDsa87] {
+            let doc = DidDocument::from_keypair(&DidKeyPair::generate(method).unwrap());
+            assert_eq!(doc.context.first().unwrap(), "https://www.w3.org/ns/did/v1");
+        }
     }
 }

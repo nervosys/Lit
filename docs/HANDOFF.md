@@ -2524,6 +2524,63 @@ same harness. Appending one invented key to the rewritten block and watching
 the parse error appear is what turned "warnings: 0" from an assumption into
 evidence.
 
+### The same defect, documented in one module and silent in its twin
+
+`identity::ucan` opens with thirty lines explaining that its `sign`/`verify`
+pair is not a signature scheme, why the obvious fix makes it worse, and that
+the defects are latent only because nothing calls them. `identity::did` has
+the same scheme, the same three defects, and said nothing at all.
+
+So the drift this release keeps finding between two pieces of code deriving
+one contract has a documentation form too: **a warning that applies to two
+modules and lives in one is a warning that half the readers will not see.**
+A reader who started at `did.rs` -- the module whose name suggests it owns
+identity -- would have found a `verify` method, no caveats, and no reason to
+look at `ucan.rs` first.
+
+Nothing about the crypto changed here. Writing the disclosure was the work,
+and it is worth more than a partial fix would have been: the tempting
+one-character change to `verify` turns a function that always fails into a
+MAC that anyone holding the public key can forge with. A broken primitive
+that refuses everything is strictly safer than a working-looking one with no
+asymmetry.
+
+### A test whose name was the only thing asserting the behaviour
+
+`test_sign_verify` signed, checked the signature was non-empty, and carried a
+comment admitting verification does not work. It had been green for the
+entire life of the defect.
+
+The replacement asserts that `verify` *rejects* a signature the module just
+produced, and its failure message tells whoever fixes the scheme to delete it
+on purpose. That is the useful shape for a known defect: pin it, name it for
+what it does, and make the eventual fix fail loudly rather than quietly
+making the test meaningless.
+
+### A stale binary is a control that proves nothing, three times running
+
+Checking the new permissions on `did.json` showed an ACL identical to an
+unrestricted control, and `AreAccessRulesProtected = False`. That reads
+exactly like `restrict_to_owner` being a no-op on Windows -- a far more
+serious finding than the one I was working on.
+
+It was a stale executable. The edit was to `save_identity`, and the last
+`cargo build` predated it; `cargo test --lib` rebuilds the lib, not the
+binary, so `ironvcs did generate` ran the previous build. Rebuilding showed
+`Protected=True` with a non-inherited owner-only ACE, against a control
+file in the same repository still showing `Protected=False, inherited=True`.
+
+This is the third check in this session that came back clean and meant
+nothing -- after a shell-mangled path that never wrote its file, and a field
+count of 102 that no reading of the code could produce. The pattern is worth
+naming: **a check is only evidence once something in the same harness has
+been made to fail.** Each time, that was the step that separated a broken
+probe from the bug it was imitating. It costs one extra command.
+
+Worth adding: before trusting a result from the binary, confirm the binary is
+newer than the edit. `cargo test` and `cargo build` do not build the same
+artifacts.
+
 ### Loose ends
 
 Found while connecting the configuration and fixing the rewrite paths, none
