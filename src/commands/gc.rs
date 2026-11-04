@@ -71,8 +71,41 @@ pub fn execute() -> Result<GcResponse, crate::errors::LitError> {
     let pack_bytes = fs::metadata(&pack_path).map(|m| m.len()).unwrap_or(0);
     let index_bytes = fs::metadata(&index_path).map(|m| m.len()).unwrap_or(0);
 
+    // Read the pack back before deleting anything.
+    //
+    // Everything below this point destroys the only other copy of these
+    // objects. `write_pack` is `fs::write` followed by `Ok`, so until now
+    // nothing has established that the file on disk is the file that was
+    // meant to be written -- and the loose objects were being deleted on the
+    // strength of that unexamined assumption.
+    //
+    // The checksums the index already records make this cheap: they cover the
+    // stored bytes, so this needs no key, no decompression and not the
+    // encryption lock held above. On any mismatch, delete NOTHING. A partial
+    // cleanup would leave the repository holding a pack known to be wrong and
+    // missing the loose objects that still had the content, which is strictly
+    // worse than leaving the pack unused.
+    let report = crate::storage::pack::verify_pack_crcs(&index_path).map_err(|e| {
+        format!(
+            "Packed objects could not be read back from {}, so no loose object was deleted: {}",
+            pack_path.display(),
+            e
+        )
+    })?;
+    if !report.is_intact() {
+        return Err(format!(
+            "{} of {} objects in the new pack {} do not match the checksums just recorded for them, so the pack is not a usable copy and no loose object was deleted. The repository is unchanged apart from the unused pack, which is safe to remove. First mismatched object: {}",
+            report.mismatched.len(),
+            report.mismatched.len() + report.verified,
+            pack_path.display(),
+            report.mismatched.first().map(|h| h.as_str()).unwrap_or("none")
+        )
+        .into());
+    }
+
     // Remove loose objects
     let mut loose_removed = 0u64;
+    let mut loose_failed = 0u64;
     for hash in &all_hashes {
         let dir = hash.as_str()[..4].to_string();
         let file = hash.as_str()[4..].to_string();
@@ -81,8 +114,21 @@ pub fn execute() -> Result<GcResponse, crate::errors::LitError> {
             .join(&dir)
             .join(&file);
         if loose_path.exists() {
-            if fs::remove_file(&loose_path).is_ok() {
-                loose_removed += 1;
+            match fs::remove_file(&loose_path) {
+                Ok(()) => loose_removed += 1,
+                // A delete that fails is not nothing. The object is safely in
+                // the pack, so the repository is intact and this is not worth
+                // failing the command over -- but `is_ok()` discarded the
+                // reason entirely, and the loose file then sat there counting
+                // against the disk space the summary claimed to have freed.
+                Err(e) => {
+                    eprintln!(
+                        "gc: {} is packed but its loose copy could not be removed: {}",
+                        hash.short(),
+                        e
+                    );
+                    loose_failed += 1;
+                }
             }
             // Clean up empty shard dirs
             let shard_dir = crate::core::layout::metadata_dir(&repo_root)
@@ -96,11 +142,14 @@ pub fn execute() -> Result<GcResponse, crate::errors::LitError> {
         }
     }
 
-    let bytes_saved = if total_loose_bytes > (pack_bytes + index_bytes) {
-        total_loose_bytes - pack_bytes - index_bytes
-    } else {
-        0
-    };
+    // `bytes_saved` is the difference between the loose files that were removed
+    // and the pack written in their place. It is NOT the change in the
+    // repository's size, and the field has been read as if it were: nothing
+    // here deletes the packs from previous runs, and `store.list()` returns
+    // packed objects as well as loose ones, so a second `gc` re-packs the whole
+    // repository and leaves the earlier pack on disk. The message below says
+    // which of the two it is reporting.
+    let bytes_saved = total_loose_bytes.saturating_sub(pack_bytes + index_bytes);
 
     Ok(GcResponse {
         objects_packed: objects.len() as u64,
@@ -108,10 +157,19 @@ pub fn execute() -> Result<GcResponse, crate::errors::LitError> {
         loose_removed,
         bytes_saved,
         message: format!(
-            "Packed {} objects into {} ({} bytes saved)",
+            "Packed {} objects into {} and verified the stored bytes against their recorded checksums. {} bytes of loose objects replaced by {} bytes of pack and index{}",
             objects.len(),
             pack_path.display(),
-            bytes_saved
+            total_loose_bytes,
+            pack_bytes + index_bytes,
+            if loose_failed > 0 {
+                format!(
+                    "; {} loose file(s) are packed but could not be deleted and still occupy disk, see the server log",
+                    loose_failed
+                )
+            } else {
+                String::new()
+            }
         ),
     })
 }

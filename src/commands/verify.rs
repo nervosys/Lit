@@ -87,8 +87,45 @@ pub fn execute_at(
         }
     }
 
+    // 5. Verify the checksums recorded for packed objects
+    //
+    // Without this, a fully packed repository -- every loose object removed by
+    // `gc` -- passed verify with nothing examined at all, because the object
+    // walk reads `objects/` and packs live in the sibling `packs/`.
+    let mut packed_checked = 0usize;
+    match verify_packs(&repo_root) {
+        Ok((count, results)) => {
+            packed_checked = count;
+            for r in results {
+                if r.status != "ok" {
+                    all_valid = false;
+                }
+                checks.push(r);
+            }
+        }
+        Err(e) => {
+            all_valid = false;
+            checks.push(unreadable("packs", "the pack directory", &e));
+        }
+    }
+    objects_checked += packed_checked;
+
+    // Say what passed rather than pronouncing on the repository.
+    //
+    // This used to be an unqualified "Repository is valid", which claimed more
+    // than any of the checks above establish: trees and blobs are reached
+    // through refs, the DAG and the index, but their content is only re-hashed
+    // where it is loose, and a pack is checked against the checksums recorded
+    // when it was written -- not against the objects a repository needs. A
+    // caller deciding whether to trust a backup needs to know which of those
+    // it is getting.
     let message = if all_valid {
-        "Repository is valid".to_string()
+        format!(
+            "Every check passed: {} object(s) examined ({} loose, {} packed) plus refs, DAG reachability and the index. Packed objects are checked against the checksums recorded with them, which shows the bytes on disk are the bytes that were written, not that the pack holds everything this repository needs",
+            objects_checked,
+            objects_checked - packed_checked,
+            packed_checked
+        )
     } else {
         "Repository has errors".to_string()
     };
@@ -180,7 +217,33 @@ fn verify_objects(
 
             let hash = ObjectHash::from_hex(hash_str.clone());
             match store.read(&hash) {
-                Ok(_) => count += 1,
+                Ok(object) => {
+                    count += 1;
+                    // The check below is called `object_hashes`, and until now
+                    // nothing in it hashed anything: a successful `read` means
+                    // the bytes decrypted, decompressed and parsed, not that
+                    // they are the object this filename claims. The name under
+                    // which an object is stored IS its hash, so the comparison
+                    // was always available -- and `object.hash()` is the same
+                    // function `ObjectStore::write` names it by, so a mismatch
+                    // means the content and the name genuinely disagree rather
+                    // than that two hashers differ.
+                    let recomputed = object.hash();
+                    if recomputed.as_str() != hash_str {
+                        corrupt += 1;
+                        eprintln!(
+                            "verify: object {} contains data that hashes to {}",
+                            hash_str, recomputed
+                        );
+                        results.push(VerifyResult {
+                            check: format!("object:{}", &hash_str[..16.min(hash_str.len())]),
+                            status: "error".to_string(),
+                            details: Some(
+                                "This object reads back but its content hashes to a different value than the name it is stored under, so it is not the object the repository refers to. Content addressing is what makes a hash a name; restore or refetch it.".to_string(),
+                            ),
+                        });
+                    }
+                }
                 Err(e) => {
                     corrupt += 1;
                     count += 1;
@@ -222,11 +285,145 @@ fn verify_objects(
             // `objects/` and nothing else, so a packed object is neither
             // checked nor counted. Saying so costs one clause and stops a
             // caller reading this as a whole-repository guarantee.
-            details: Some(format!("All {} loose objects verified", count)),
+            //
+            // The count can legitimately be 0 -- `gc` removes every loose
+            // object and the empty shard directories but leaves `objects/`
+            // behind, so a fully packed repository reaches here with nothing
+            // to walk. "All 0 loose objects verified" was then the only thing
+            // verify said about a repository whose entire contents it had not
+            // looked at. Packs are checked separately now, but this string
+            // still has to not sound like a whole-repository result.
+            details: Some(if count == 0 {
+                "No loose objects to check; every object in this repository is packed, and the pack checksums are reported separately".to_string()
+            } else {
+                format!("All {} loose object(s) read back and hashed to the name they are stored under", count)
+            }),
         });
     }
 
     Ok((count, results))
+}
+
+/// Check every pack against the checksums its index recorded.
+///
+/// Returns the number of packed objects whose stored bytes matched, so the
+/// caller can report a count that includes them. A missing `packs/` directory
+/// is not an error: a repository that has never run `gc` has no packs, which is
+/// not the same as having damaged ones.
+///
+/// This deliberately does not decrypt or decompress. The checksum covers the
+/// bytes on disk, so the check works for a caller who does not hold the
+/// repository's passphrase -- and a `verify` that demanded the key would be a
+/// gate rather than a diagnostic, failing for a reason that has nothing to do
+/// with whether the repository is intact.
+fn verify_packs(repo_root: &std::path::Path) -> Result<(usize, Vec<VerifyResult>), String> {
+    let packs_dir = crate::storage::pack::packs_dir(repo_root);
+    let mut results = Vec::new();
+
+    let entries = match std::fs::read_dir(&packs_dir) {
+        Ok(entries) => entries,
+        Err(_) => {
+            results.push(VerifyResult {
+                check: "pack_checksums".to_string(),
+                status: "ok".to_string(),
+                details: Some(
+                    "No packs in this repository, so there are no pack checksums to check"
+                        .to_string(),
+                ),
+            });
+            return Ok((0, results));
+        }
+    };
+
+    let mut index_paths: Vec<std::path::PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("idx"))
+        .collect();
+    index_paths.sort();
+
+    if index_paths.is_empty() {
+        results.push(VerifyResult {
+            check: "pack_checksums".to_string(),
+            status: "ok".to_string(),
+            details: Some(
+                "No packs in this repository, so there are no pack checksums to check".to_string(),
+            ),
+        });
+        return Ok((0, results));
+    }
+
+    let mut total_verified = 0usize;
+    let mut total_mismatched = 0usize;
+
+    for index_path in &index_paths {
+        let name = index_path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| index_path.display().to_string());
+
+        match crate::storage::pack::verify_pack_crcs(index_path) {
+            Ok(report) => {
+                total_verified += report.verified;
+                if !report.is_intact() {
+                    total_mismatched += report.mismatched.len();
+                    // One result per damaged pack, naming it. A caller whose
+                    // repository has several packs needs to know which file to
+                    // replace, and the first mismatched object gives them
+                    // something to look up.
+                    results.push(VerifyResult {
+                        check: format!("pack:{}", name),
+                        status: "error".to_string(),
+                        details: Some(format!(
+                            "{} of {} object(s) in this pack do not match the checksums recorded with them, so the pack is not the file that was written. The objects are listed in the server log; the first is {}.",
+                            report.mismatched.len(),
+                            report.mismatched.len() + report.verified,
+                            report
+                                .mismatched
+                                .first()
+                                .map(|h| h[..16.min(h.len())].to_string())
+                                .unwrap_or_else(|| "none".to_string())
+                        )),
+                    });
+                    for hash in &report.mismatched {
+                        eprintln!(
+                            "verify: object {} in pack {} does not match its recorded checksum",
+                            hash, name
+                        );
+                    }
+                }
+            }
+            Err(e) => {
+                // An index that will not parse is a damaged pack, not a
+                // missing one. `load_all` deliberately skips such a pack so
+                // that one bad file does not make the others unreachable --
+                // which means a lookup stays quietly incomplete, and verify is
+                // the place that has to say so out loud.
+                eprintln!("verify: pack index {} could not be read: {}", name, e);
+                results.push(VerifyResult {
+                    check: format!("pack:{}", name),
+                    status: "error".to_string(),
+                    details: Some(
+                        "This pack's index could not be read, so the objects it holds cannot be located or checked. Object lookups skip an unreadable index rather than failing, so they will report these objects as absent; the reason is in the server log.".to_string(),
+                    ),
+                });
+            }
+        }
+    }
+
+    if total_mismatched == 0 {
+        results.push(VerifyResult {
+            check: "pack_checksums".to_string(),
+            status: "ok".to_string(),
+            details: Some(format!(
+                "All {} packed object(s) across {} pack(s) match the checksums recorded with them",
+                total_verified,
+                index_paths.len()
+            )),
+        });
+    }
+
+    Ok((total_verified, results))
 }
 
 fn verify_refs(

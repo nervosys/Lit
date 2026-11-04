@@ -9,10 +9,15 @@
 //!
 //! ```text
 //! pack:  "LITP" version:u32 count:u32
-//!        then per object: type:u8 uncompressed_len:u64 compressed_len:u64 zlib-data
+//!        then per object: type:u8 uncompressed_len:u64 stored_len:u64 stored-bytes
 //! index: "LITI" version:u32 count:u32
 //!        then per object, sorted by hash: hash_len:u32 hash offset:u64 crc32:u32
 //! ```
+//!
+//! `stored_len` and the bytes it counts are compressed *and then encrypted*,
+//! which is why this says `stored` and not `compressed`: in an encrypted
+//! repository the two differ, and the `crc32` in the index covers the stored
+//! bytes — what is actually on disk — so it can be checked without the key.
 //!
 //! [`ObjectStore`]: crate::storage::ObjectStore
 
@@ -200,8 +205,18 @@ pub fn read_pack_object(
     Object::from_bytes(&raw).map_err(Into::into)
 }
 
-/// Load a pack index and build a hash→(pack_path, offset) map
-pub fn load_pack_index(index_path: &Path) -> Result<HashMap<String, (PathBuf, u64)>, String> {
+/// Bytes of per-entry header in a pack: type(1) + uncompressed_len(8) + stored_len(8).
+///
+/// The `offset` an index records points at the type byte, so an entry's stored
+/// bytes begin at `offset + ENTRY_HEADER_LEN`.
+const ENTRY_HEADER_LEN: usize = 17;
+
+/// Parse a pack index into its entries, with the path of the pack they index.
+///
+/// Both the hash→offset lookup and the checksum check are built from this, so
+/// there is one parser for the index format rather than two that can drift
+/// apart — the same reason the reader and writer live in this one file.
+fn read_index_entries(index_path: &Path) -> Result<(PathBuf, Vec<PackIndexEntry>), String> {
     let data = fs::read(index_path).map_err(|e| format!("Failed to read index: {}", e))?;
     let mut cursor = Cursor::new(&data);
 
@@ -222,7 +237,7 @@ pub fn load_pack_index(index_path: &Path) -> Result<HashMap<String, (PathBuf, u6
         .map_err(|e| format!("Read error: {}", e))?;
 
     let pack_path = index_path.with_extension("pack");
-    let mut map = HashMap::new();
+    let mut entries = Vec::with_capacity(count as usize);
 
     for _ in 0..count {
         let hash_len = cursor
@@ -230,24 +245,137 @@ pub fn load_pack_index(index_path: &Path) -> Result<HashMap<String, (PathBuf, u6
             .map_err(|e| format!("Read error: {}", e))? as usize;
 
         let pos = cursor.position() as usize;
-        if pos + hash_len > data.len() {
+        let hash_end = pos
+            .checked_add(hash_len)
+            .ok_or("Index hash length overflows")?;
+        if hash_end > data.len() {
             return Err("Index data truncated".into());
         }
-        let hash_str = String::from_utf8(data[pos..pos + hash_len].to_vec())
+        let hash_str = String::from_utf8(data[pos..hash_end].to_vec())
             .map_err(|e| format!("Invalid hash UTF-8: {}", e))?;
-        cursor.set_position((pos + hash_len) as u64);
+        cursor.set_position(hash_end as u64);
 
         let offset = cursor
             .read_u64::<BigEndian>()
             .map_err(|e| format!("Read error: {}", e))?;
-        let _crc32 = cursor
+        let crc32 = cursor
             .read_u32::<BigEndian>()
             .map_err(|e| format!("Read error: {}", e))?;
 
-        map.insert(hash_str, (pack_path.clone(), offset));
+        entries.push(PackIndexEntry {
+            hash: ObjectHash::from_hex(hash_str),
+            offset,
+            crc32,
+        });
     }
 
-    Ok(map)
+    Ok((pack_path, entries))
+}
+
+/// What checking one pack's recorded checksums found.
+#[derive(Debug, Clone)]
+pub struct PackCrcReport {
+    /// Entries whose stored bytes matched the checksum the index recorded.
+    pub verified: usize,
+    /// Hashes whose stored bytes did not match, or could not be read at all.
+    ///
+    /// An unreadable entry is reported here rather than as an `Err`: the
+    /// question a caller asks is "which objects in this pack are not what was
+    /// written", and a truncated pack fails that for a specific object just as
+    /// a flipped byte does.
+    pub mismatched: Vec<String>,
+}
+
+impl PackCrcReport {
+    /// Whether every entry matched.
+    pub fn is_intact(&self) -> bool {
+        self.mismatched.is_empty()
+    }
+}
+
+/// Check that every entry's stored bytes still match the CRC32 its index recorded.
+///
+/// This needs no encryption key, and that is the point of it rather than an
+/// accident. The checksum is computed over `stored` — post-compression and
+/// post-encryption, exactly the bytes [`write_pack`] puts on disk — so the
+/// check reads the file and hashes it without decrypting, decompressing, or
+/// taking the encryption lock. Two callers depend on that:
+///
+///   - `gc` verifies the pack it has just written *before* deleting the loose
+///     objects, which are the only other copy at that moment. It already holds
+///     the encryption lock while packing, and a check that needed the lock
+///     again would have to be sequenced around that scope.
+///   - `verify` can report on a repository whose passphrase the caller does not
+///     hold. A full decrypt-and-decompress round trip would be the wrong
+///     instrument there: it would turn a diagnostic into a gate, failing for
+///     anyone without the key rather than reporting what it could establish.
+///
+/// What this does NOT establish: that an object's content hashes to the name it
+/// is stored under, or that a pack holds the objects a repository needs. It
+/// establishes that the bytes on disk are the bytes that were written.
+pub fn verify_pack_crcs(index_path: &Path) -> Result<PackCrcReport, String> {
+    let (pack_path, entries) = read_index_entries(index_path)?;
+    let pack_data = fs::read(&pack_path)
+        .map_err(|e| format!("Failed to read pack {}: {}", pack_path.display(), e))?;
+
+    let mut verified = 0usize;
+    let mut mismatched = Vec::new();
+
+    for entry in &entries {
+        let start = entry.offset as usize;
+
+        // The stored length is the header's third field. Read it from the pack
+        // rather than trusting the index: the index records the offset and the
+        // checksum, and nothing else about the entry's shape.
+        let data_at = match start.checked_add(ENTRY_HEADER_LEN) {
+            Some(n) if n <= pack_data.len() => n,
+            _ => {
+                mismatched.push(entry.hash.as_str().to_string());
+                continue;
+            }
+        };
+        let mut len_bytes = [0u8; 8];
+        len_bytes.copy_from_slice(&pack_data[start + 9..data_at]);
+        let stored_len = u64::from_be_bytes(len_bytes) as usize;
+
+        let end = match data_at.checked_add(stored_len) {
+            Some(n) if n <= pack_data.len() => n,
+            _ => {
+                mismatched.push(entry.hash.as_str().to_string());
+                continue;
+            }
+        };
+
+        let mut crc32 = Crc32Hasher::new();
+        crc32.update(&pack_data[data_at..end]);
+        if crc32.finalize() == entry.crc32 {
+            verified += 1;
+        } else {
+            mismatched.push(entry.hash.as_str().to_string());
+        }
+    }
+
+    Ok(PackCrcReport {
+        verified,
+        mismatched,
+    })
+}
+
+/// Load a pack index and build a hash→(pack_path, offset) map
+///
+/// The recorded checksums are dropped here because a lookup has no use for
+/// them; [`verify_pack_crcs`] is what reads them.
+pub fn load_pack_index(index_path: &Path) -> Result<HashMap<String, (PathBuf, u64)>, String> {
+    let (pack_path, entries) = read_index_entries(index_path)?;
+    Ok(entries
+        .into_iter()
+        .map(|entry| {
+            (
+                entry.hash.as_str().to_string(),
+                (pack_path.clone(), entry.offset),
+            )
+        })
+        .collect())
 }
 
 /// Merge every pack index in `packs_dir` into one hash→(pack, offset) map.

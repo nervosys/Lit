@@ -271,6 +271,88 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`gc` deleted the only readable copy of every object without ever reading
+  the pack it wrote.** `write_pack` is `fs::write` followed by `Ok`, and
+  nothing between it and the deletion loop established that the file on disk
+  was the file intended -- so a short write, a full disk or a bad sector was
+  enough to destroy the loose objects and leave a pack that could not be read
+  back. The pack's own checksums now gate the deletion: on any mismatch `gc`
+  deletes nothing and says the repository is unchanged apart from an unused
+  pack, which is safe to remove.
+
+  The checksums already existed. `write_pack` computed a CRC32 per object and
+  `write_pack_index` wrote it into the `.idx`, and then `load_pack_index` read
+  it into `_crc32` and threw it away. A grep for `crc32` across `src/` found
+  ten hits, all in `storage/pack.rs`, and not one of them was a comparison.
+  The "CRC32 integrity" the ontology advertised for the pack format and for
+  `gc` had never been checked once, in any code path, since the format was
+  written.
+
+  The check is a CRC over the stored bytes rather than a decode-and-compare,
+  and that is a decision rather than a shortcut. The checksum covers the bytes
+  after compression *and* encryption -- exactly what lands on disk -- so it
+  needs no passphrase, no decompression, and not the encryption lock `gc`
+  holds while packing. That is what lets `verify` use the identical check: a
+  round trip through decryption would have made `verify` fail for any caller
+  who does not hold the repository's key, turning a diagnostic into a gate.
+
+- **`verify` called a fully packed repository valid after examining nothing.**
+  `verify_objects` walks `objects/`; packs live in the sibling `packs/`. `gc`
+  removes every loose object and the empty shard directories but leaves
+  `objects/` itself, so a packed repository reached the end of verify with a
+  count of zero, reported "All 0 loose objects verified", and was pronounced
+  "Repository is valid" without a single object having been opened. Packs are
+  now checked against their recorded checksums, a damaged pack is named, and
+  packed objects are counted in `objects_checked`.
+
+- **The check named `object_hashes` did not hash anything.** A successful
+  `store.read` means the bytes decrypted, decompressed and parsed -- not that
+  they are the object the name claims. The name an object is stored under *is*
+  its hash, so the comparison was always available; `verify` now recomputes it
+  with the same `Object::hash()` that `ObjectStore::write` names objects by.
+  This catches the case content addressing exists for and the old code could
+  not see at all: a *valid* object filed under a different object's name,
+  which reads back without complaint and is simply the wrong object.
+
+- **`verify` no longer claims more than it checked.** "Repository is valid"
+  became a message that names what was examined and says what matching
+  checksums do and do not establish -- that the bytes on disk are the bytes
+  that were written, not that a pack holds everything the repository needs.
+  Trees and blobs are reachability-checked through refs, the DAG and the
+  index; their content is re-hashed only where it is loose. Five descriptions
+  that called this a "full integrity check" are scoped to match: the ontology
+  capability and command entries, the `verify-and-fix` workflow step, the
+  `--help` text, and the MCP tool description an agent reads before choosing
+  it.
+
+- **The same overstatement in the documentation, including a compliance
+  claim.** `docs/NIST_800-171.md` credited control 03.14.08 to "`ironvcs
+  verify` checks the object graph and the audit chain" -- verify has never
+  touched the audit chain, which is a separate command, `verify-audit`. The
+  row now says what each command covers and states plainly that `verify`
+  checks neither the audit chain nor signatures. `docs/DESIGN.md` listed
+  verify as checking "all hashes, signatures, refs"; it checks no signatures
+  at all, and `tag --verify` is what does. Also scoped: two rows and the LITP
+  glossary entry in `docs/ONTOLOGY.md`, and the completed roadmap item in
+  `docs/ROADMAP.md`.
+
+  Worth stating because it is the reason this class of defect persists: the
+  code claims and the documentation claims are written at different times by
+  different passes, and fixing one half leaves the other half asserting the
+  original. No `.md` file in this repository is compiled into the crate
+  (`grep -rn "include_str" src/` finds only source files reading themselves),
+  so nothing in the test suite could ever have caught the divergence.
+
+- **`gc` reported a disk saving it could not know, and swallowed the failures
+  that made it wrong.** Nothing removes the packs from earlier runs, and
+  `store.list()` returns packed objects as well as loose ones, so a second
+  `gc` re-packs the whole repository and leaves the previous pack in place;
+  `bytes_saved` was never the change in repository size. It now reports loose
+  bytes replaced by pack bytes, and says so in those words. A `remove_file`
+  that failed was discarded by `.is_ok()`, leaving the file on disk counting
+  against the saving just claimed -- those are now reported, with the reason
+  in the server log.
+
 - **`merge` and `converge` reverted every deletion on either side, cleanly and
   silently, whenever the merge base could not be found.** `find_merge_base`
   answers `Option`, and both commands wrote `None => None` and merged with no

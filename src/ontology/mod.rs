@@ -303,7 +303,7 @@ fn build_capabilities() -> Vec<Capability> {
         cap("agent-metadata", "Agent Metadata", "First-class metadata field on commits for agent_id, task_id, confidence, intent, tool_versions"),
         cap("search", "Full-Text Search", "Search file contents, commit messages, and agent metadata"),
         cap("snapshot", "Atomic Snapshots", "Single-command add-all + commit for agent workflows"),
-        cap("integrity-verification", "Repository Verification", "Full integrity check of objects, refs, DAG connectivity, and index"),
+        cap("integrity-verification", "Repository Verification", "Checks objects, refs, DAG reachability, the index, and packed-object checksums. Loose objects are re-hashed against their names; packed objects are checked against the checksums recorded when they were written. Not a content audit of every tree and blob"),
         cap("mcp-server", "MCP Tool Server", "Model Context Protocol server for LLM agent integration (stdio and HTTP transports)"),
         cap("rest-api", "REST API Server", "HTTP API for remote repository operations with bearer token authentication"),
         cap(
@@ -780,7 +780,7 @@ fn build_commands() -> Vec<CommandDef> {
             "SearchResponse", vec![], vec![],
             vec![ex("Search files", "ironvcs search 'TODO'", serde_json::json!({"query": "TODO"}))],
             vec![], vec![], true, true),
-        cmd("verify", "Verify Integrity", "agent", "Run full repository integrity check — objects, refs, DAG, index",
+        cmd("verify", "Verify Integrity", "agent", "Check objects, refs, DAG reachability, the index, and packed-object checksums. Reports what it could not check rather than passing over it",
             vec![],
             "VerifyResponse", vec![], vec!["Repository must be initialized"],
             vec![ex("Verify", "ironvcs verify", serde_json::json!({}))],
@@ -1132,7 +1132,7 @@ fn build_commands() -> Vec<CommandDef> {
             vec![ex("Export", "ironvcs export-git /path/to/output", serde_json::json!({"destination": "/path/to/output"}))],
             vec![], vec!["commit"], false, false),
         // Performance
-        cmd("gc", "Garbage Collection", "performance", "Pack loose objects into pack files (LITP format) with CRC32 integrity, reducing disk usage and improving read performance",
+        cmd("gc", "Garbage Collection", "performance", "Pack loose objects into pack files (LITP format), reducing disk usage and improving read performance. The new pack is checked against its recorded CRC32 checksums before any loose object is deleted, and nothing is deleted if that check fails",
             vec![],
             "GcResponse", vec!["Creates pack files", "Removes packed loose objects"], vec!["Repository must be initialized"],
             vec![ex("Run GC", "ironvcs gc", serde_json::json!({}))],
@@ -1293,7 +1293,7 @@ fn build_workflows() -> Vec<Workflow> {
                 .to_string(),
             agent_optimized: true,
             steps: vec![
-                wstep(1, "verify", "Run full integrity check", false),
+                wstep(1, "verify", "Check objects, refs, DAG, index and pack checksums", false),
                 wstep(
                     2,
                     "search",

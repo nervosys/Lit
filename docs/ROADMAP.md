@@ -169,7 +169,7 @@ Performance: pack files, parallel I/O, LFS support, binary index format.
 - [x] Debouncing and filtering options
 
 ### 2.7 Verify
-- [x] `ironvcs verify` — full repository integrity check
+- [x] `ironvcs verify` — checks objects, refs, DAG reachability, index, pack checksums
 - [x] Verify all object hashes
 - [x] Verify all signatures (if signed)
 - [x] Verify ref consistency

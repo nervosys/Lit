@@ -1627,7 +1627,7 @@ impl LitError {
             LitError::General(msg) | LitError::Repository(msg) if msg == "HEAD not found" => {
                 vec![
                     "This repository's HEAD is missing, so it has no current branch or commit",
-                    "`verify` checks the repository's integrity",
+                    "`verify` reports which of the objects, refs, DAG, index and pack checksums can be read, which is how to tell a missing HEAD from a damaged store",
                     "Do not run `init` over it -- HEAD is data, not configuration; restore from \
                      a backup",
                 ]
@@ -1925,7 +1925,7 @@ impl LitError {
             LitError::Object(_) => {
                 vec![
                     "Verify the object hash is correct",
-                    hint!("Run `{} verify` to check repository integrity"),
+                    hint!("`{} verify` reports whether the objects, refs, DAG, index and pack checksums read back"),
                 ]
             }
             LitError::Network(_) => {

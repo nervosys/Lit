@@ -859,12 +859,12 @@ Three things worth knowing:
 
 ## Testing
 
-`cargo test` runs 831 tests across unit, integration, and performance suites:
+`cargo test` runs 837 tests across unit, integration, and performance suites:
 
 ```shell
 cargo test                                                       # everything
 cargo test --lib -- --test-threads=1                             # 363 unit tests (1 ignored)
-cargo test --test command_tests -- --test-threads=1              # 391 command tests
+cargo test --test command_tests -- --test-threads=1              # 397 command tests
 cargo test --test feature_integration_test                       # 38 integration tests
 cargo test --test performance_benchmarks --release               # 9 benchmarks
 cargo test --test adversarial_test -- --test-threads=1           # 6 security tests

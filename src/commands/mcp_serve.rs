@@ -638,7 +638,7 @@ pub(crate) const TOOL_COMMANDS: &[(&str, &str, &str)] = &[
     (
         "ironvcs_verify",
         "verify",
-        "Run full repository integrity check",
+        "Check objects, refs, DAG reachability, the index, and packed-object checksums. Loose objects are re-hashed against their names; packed objects are checked against the checksums recorded with them. Not a content audit of every tree and blob",
     ),
     (
         "ironvcs_gc",

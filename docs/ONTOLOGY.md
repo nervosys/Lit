@@ -60,7 +60,7 @@ Capabilities are top-level functional axes. Each maps to one or more command cat
 | `agent-metadata`         | Agent Metadata              | First-class metadata field on commits for agent_id, task_id, confidence, intent         |
 | `search`                 | Full-Text Search            | Search file contents, commit messages, and agent metadata                               |
 | `snapshot`               | Atomic Snapshots            | Single-command add-all + commit for agent workflows                                     |
-| `integrity-verification` | Repository Verification     | Full integrity check of objects, refs, DAG connectivity, and index                      |
+| `integrity-verification` | Repository Verification     | Checks objects, refs, DAG reachability, the index, and packed-object checksums          |
 | `mcp-server`             | MCP Tool Server             | Model Context Protocol server for LLM agent integration (stdio and HTTP)                |
 | `rest-api`               | REST API Server             | HTTP API for remote repository operations with bearer token authentication              |
 | `swarm-coordination`     | Multi-Agent Swarm           | Agent registration, branch namespacing, and file lease system                           |
@@ -311,7 +311,7 @@ sequencing relationships (preceded_by / follows).
 | `snapshot` | Atomic stage-all + commit                                | ❌    | ❌          |
 | `batch`    | Execute JSONL operations (atomic/dry-run modes)          | ❌    | ❌          |
 | `search`   | Full-text search (files, messages, metadata)             | ✅    | ✅          |
-| `verify`   | Full repository integrity check                          | ✅    | ✅          |
+| `verify`   | Checks objects, refs, DAG, index, pack checksums         | ✅    | ✅          |
 | `watch`    | Monitor filesystem for changes (continuous JSONL stream) | ✅    | ✅          |
 | `ontology` | Output the machine-readable ontology as JSON             | ✅    | ✅          |
 
@@ -870,7 +870,7 @@ init ──→ add ──→ commit ──→ push
 | **DAG**            | Directed acyclic graph of commit objects (same structure as Git)                                                                      |
 | **FIPS mode**      | Restricts to NIST-approved algorithms only (no BLAKE3, no non-FIPS features)                                                          |
 | **Index**          | Staging area mapping file paths to object hashes (`.ironvcs/index`)                                                                       |
-| **LITP**           | IronVCS Pack format — binary container for multiple compressed objects with CRC32                                                         |
+| **LITP**           | IronVCS Pack format — binary container for stored objects, with a CRC32 per object in the `.idx`, checked by `gc` before it deletes loose copies and by `verify` |
 | **ML-DSA-87**      | Module-Lattice Digital Signature Algorithm, parameter set 87 (NIST FIPS 204, Security Level 5). Formerly known as CRYSTALS-Dilithium5 |
 | **MCP**            | Model Context Protocol — JSON-RPC 2.0 interface for LLM tool integration                                                              |
 | **Object hash**    | Content address: 192-hex-char fingerprint used to identify any IronVCS object                                                             |

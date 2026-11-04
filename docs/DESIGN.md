@@ -342,7 +342,7 @@ println!("Committed: {}", commit.hash.short());
 | `snapshot`   | Atomic add-and-commit in one step (common agent workflow)           |
 | `resolve`    | Auto-resolve merge conflicts using configurable strategies          |
 | `watch`      | Watch for filesystem changes and emit events (for agent reactivity) |
-| `verify`     | Verify repository integrity (all hashes, signatures, refs)          |
+| `verify`     | Check objects, refs, DAG reachability, index, pack checksums         |
 
 ---
 

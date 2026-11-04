@@ -665,7 +665,7 @@ enum Commands {
         filter: Option<String>,
     },
 
-    /// Run full repository integrity check
+    /// Check objects, refs, DAG reachability, the index, and pack checksums
     Verify,
 
     // --- Phase 3: API Server & MCP ---

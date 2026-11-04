@@ -11,6 +11,136 @@ carries the one blocking item in this document.
 §-2 was added **2026-10-30** for the rename to IronVCS. It is before §-1
 because the compatibility contract in it is the thing another project is most
 likely to need, and because §-1's blocker is still open underneath it.
+§-3 (**2026-11-03**) and §-4 (**2026-11-04**) came out of a pass over the
+places this tool states something it has not checked. Both describe a *shape*
+rather than a single bug, and each gives the grep that enumerates it, so they
+are first: they are the two patterns most likely to still be present somewhere
+nobody has looked.
+
+---
+
+## -4. A checksum written for eight months and never once compared (2026-11-04, 3.0.0)
+
+`grep -rn "crc32\|Crc32" src/` returns ten hits. All ten are in
+`src/storage/pack.rs`. The tenth is line 243:
+
+```rust
+let _crc32 = cursor
+    .read_u32::<BigEndian>()
+    .map_err(|e| format!("Read error: {}", e))?;
+```
+
+That underscore is the whole finding. `write_pack` computed a CRC32 over every
+object's stored bytes, `write_pack_index` wrote each one into the `.idx`, and
+`load_pack_index` -- the only reader of that field in the crate -- parsed it
+and dropped it. No code anywhere compared a CRC to anything. Meanwhile
+`ontology/mod.rs` advertised "CRC32 integrity" twice, once for the pack format
+and once as a feature of `gc`, to the agents that read the ontology to decide
+what this tool can do.
+
+**This is the most expensive shape in the codebase and it is not a swallowed
+error (§-3).** It is a value that is computed, persisted, and never read. A
+swallowed error at least has a failure path you can grep for; an unread field
+has no failure path at all, because nothing ever asks it a question. The
+greppable form of this one is a bound name that starts with an underscore in a
+parser:
+
+```bash
+grep -rn "let _[a-z_]* = cursor" src/
+grep -rn "let _[a-z_]* = .*read_u" src/
+```
+
+### Why it mattered rather than being merely untidy
+
+`gc`'s order of operations was: write the pack, write the index, stat both for
+sizes, then delete every loose object. `write_pack` is `fs::write` followed by
+`Ok(index_entries)` -- so between writing the only new copy and destroying the
+only old copy, nothing read the new file back. A short write, a full disk, or a
+bad sector was sufficient to lose objects, and the one instrument that would
+have caught it was being computed and discarded in the same module.
+
+Then `verify` could not see the result either, for a reason that is pure
+directory layout: `verify_objects` walks `metadata_dir/objects`, and packs live
+in `metadata_dir/packs`, a sibling. `gc` deletes the loose objects and the empty
+shard directories but leaves `objects/` itself, so a fully packed repository
+arrived at verify with an empty directory to walk, counted zero, reported
+"All 0 loose objects verified", and was pronounced "Repository is valid" having
+opened nothing. The two defects composed: `gc` destroyed the originals without
+reading the copy, and `verify` then certified the result without looking at it.
+
+### Why the check is a CRC and not a round trip
+
+The checksum covers `stored` -- compressed **and then encrypted**, exactly the
+bytes on disk (`pack.rs:98-104`). That makes it checkable with no passphrase,
+no decompression, and without the encryption lock `gc` already holds while
+packing. Both callers need that property for different reasons:
+
+- `gc` is inside the lock scope at the point of the check.
+- `verify` must work for a caller who does not hold the repository's key. A
+  decrypt-and-compare would have made `verify` fail on an encrypted repository
+  for want of a passphrase -- turning a diagnostic into a gate, and failing for
+  a reason that has nothing to do with whether the repository is intact.
+
+So the message says "stored bytes match their recorded checksums" and not
+"integrity verified". It establishes that the bytes on disk are the bytes that
+were written. It does **not** establish that a pack holds the objects the
+repository needs, and nothing in this commit claims otherwise.
+
+### The reason it survived: there was no door
+
+There is no pack fixture anywhere in this repository. `find tests src -iname
+"*.pack" -o -iname "*.idx"` returns nothing, the only call site of `write_pack`
+in the whole crate is `gc.rs:67`, and no test calls `write_pack` or
+`write_pack_index` directly. **Every lit pack in the suite is a by-product of
+running `gc`** -- which means no test could produce a pack that was wrong,
+because the only available pack generator was the thing under test. Three gc
+tests existed and all three asserted on counts and readability, which a
+correctly-written pack satisfies trivially.
+
+This commit adds the first direct pack manipulation in the suite
+(`tests/commands/gc.rs`, helpers `sole_pack` and `flip_last_byte`).
+
+### One guarantee is not covered by a test, deliberately
+
+That a *failed* read-back deletes nothing cannot be driven through
+`gc::execute` from outside: the window between writing the pack and deleting
+the loose objects is internal, and a test has no way to corrupt the pack inside
+it. That is the argument for making the check a shared function rather than an
+inline block -- `verify_pack_crcs` is tested directly against an intact pack
+and a byte-flipped one, and `gc` returning `Err` before its deletion loop is a
+two-line consequence. The test file says this in as many words. Asserting a
+promise the suite cannot keep would be a smaller lie than the one being fixed,
+but it would be the same kind.
+
+### Also in this commit
+
+- The check named `object_hashes` now hashes. A successful `store.read` means
+  the bytes decrypted, decompressed and parsed -- not that they are the object
+  the name claims. The name an object is stored under *is* its hash, and the
+  object is already in hand, so `object.hash()` (the same function
+  `ObjectStore::write` names objects by) makes the existing name true. It
+  catches a *valid* object filed under another object's name, which reads back
+  without complaint.
+- Five "full integrity check" descriptions scoped to what verify does, across
+  the ontology capability and command entries, the `verify-and-fix` workflow
+  step, `--help`, and the MCP tool description. Two `errors.rs` hints too
+  (`:1630`, `:1928`). **`errors.rs:1007` was left alone** -- it already
+  enumerates "objects, refs, DAG and index" and claims no completeness.
+- `bytes_saved` is not a disk saving and never was: nothing deletes earlier
+  packs, and `store.list()` returns packed objects as well as loose ones, so
+  every `gc` re-packs the entire repository and leaves the previous pack. It
+  now reports loose bytes replaced by pack bytes.
+
+### Still open, deliberately out of scope here
+
+`objects_packed` counts the whole repository on every run, and old packs are
+never removed. Both follow from `store.list()` including packed objects
+(`storage/objects.rs:187-189`). They are packing-strategy changes --
+incremental packing and pack retirement -- and do not belong in a commit about
+not losing data. Note also that pack names are second-resolution
+(`pack-%Y%m%d%H%M%S`, `gc.rs:55`), so two runs inside one second write the same
+filename and `fs::write` overwrites; fixing that means changing the naming
+scheme.
 
 ---
 
