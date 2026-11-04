@@ -654,7 +654,7 @@ IronVCS follows a 7-layer architecture from CLI entry point to disk I/O:
 .ironvcs/
 ├── HEAD                          # Current branch reference
 ├── config.toml                   # Repository configuration
-├── encryption.toml               # Encryption settings (key file lives in ~/.lit/keys/)
+├── encryption.toml               # Encryption settings (key file lives in ~/.ironvcs/keys/)
 ├── index                         # Staging area (binary)
 ├── audit.log                     # HMAC-signed audit log
 ├── audit.key                     # Audit log HMAC key (read-only)

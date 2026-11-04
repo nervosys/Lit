@@ -34,7 +34,7 @@ system at all. Do not put it behind a proxy and call it hosted.
 The server refuses to start with no accounts, and tells you this:
 
 ```
-No accounts exist in C:\Users\you\.lit\server\users.json.
+No accounts exist in C:\Users\you\.ironvcs\server\users.json.
 Create the first administrator with:  ironvcs server user add <name> --role admin
 ```
 
@@ -364,7 +364,7 @@ curl -s -X POST localhost:3000/api/v1/auth/login \
 # 423 Account locked
 
 # 10. Every one of those decisions is in the log, attributed
-tail -20 ~/.lit/audit.log
+tail -20 ~/.ironvcs/audit.log
 ironvcs verify
 
 # 11. Revocation reaches a session that is already open   (03.01.01, 03.09.02)
@@ -401,7 +401,7 @@ Before a server handles CUI:
 - [ ] Audit log forwarded off-host and reviewed
 - [ ] Session idle and lifetime timeouts set to your policy
 - [ ] Lockout threshold set to your policy
-- [ ] `~/.lit/server/users.json`, the audit log, and the TLS key confirmed owner-only
+- [ ] `~/.ironvcs/server/users.json`, the audit log, and the TLS key confirmed owner-only
 - [ ] Repository encryption configured, and `.ironvcs/HEAD` disclosure (§5.4 of the mapping) accepted or mitigated
 - [ ] `ironvcs verify` runs clean and is scheduled
 - [ ] Personnel-termination runbook uses `DELETE /api/v1/admin/users/<name>`, or restarts the server after a CLI revocation — a CLI change alone leaves open sessions alive (`docs/NIST_800-171.md` §5.0)

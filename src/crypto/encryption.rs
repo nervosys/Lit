@@ -742,13 +742,41 @@ impl EncryptionKey {
             return Err(format!("Unsupported key file version: {}", version));
         }
 
-        // Check if old format (no verification hash) or new format
+        // A key file written before verification hashes existed: salt + version
+        // and nothing else, so there is no stored material to compare a derived
+        // key against. This branch therefore cannot tell a correct passphrase
+        // from an incorrect one, and it never could -- the only check any
+        // passphrase meets here is `from_passphrase`'s STRENGTH policy, which is
+        // about the passphrase's shape and not about whether it is this
+        // repository's.
+        //
+        // It is kept rather than refused, and that is deliberate. `initialize`
+        // (below) is the unlock path for every command, and it reaches
+        // `EncryptionKey::load` for any key file that exists; `rotate-key` --
+        // the one command that could rewrite this file in the current format --
+        // goes through `initialize` with the OLD passphrase first; and
+        // `refuse_to_replace_a_lost_key` stops a fresh key being written over
+        // existing data. Refusing by length would therefore make every command
+        // fail on such a repository, including the only one that could upgrade
+        // it, with no recovery path inside the tool. With the correct passphrase
+        // these repositories work today: the derived key is the one the data was
+        // written with. Bricking them to improve an error message would be the
+        // worse trade.
+        //
+        // What is fixed is the throttle. This used to call
+        // `clear_failed_attempts` here, under a comment reading "on successful
+        // load" -- but this branch has no notion of a successful load, because
+        // there is nothing it could have succeeded against. Every attempt
+        // reached that line, so each guess against a legacy key file DELETED the
+        // failed-attempt record that `check_rate_limit` reads, and the
+        // rate limiter it is supposed to trip got cleaner the more an attacker
+        // guessed. Nothing was verified, so nothing is cleared.
         if encrypted_data.len() == SALT_SIZE + 1 {
-            // Old format - just derive key (backward compatibility)
-            let key = Self::from_passphrase(passphrase, salt)?;
-            // Clear failed attempts on successful load
-            clear_failed_attempts(&key_file_str);
-            return Ok(key);
+            eprintln!(
+                "encryption: {} predates passphrase verification hashes, so a wrong passphrase cannot be detected when the key is loaded and will instead surface later as data that will not decrypt. `rotate-key` rewrites it in the current format.",
+                key_file.display()
+            );
+            return Self::from_passphrase(passphrase, salt);
         }
 
         if encrypted_data.len() < SALT_SIZE + 1 + 32 {
@@ -1316,10 +1344,17 @@ impl EncryptionManager {
 
     /// Whether `data` carries our encryption header.
     ///
-    /// Lets a reader tell ciphertext from content written before encryption
-    /// was switched on, so a repository part-way through migration stays
-    /// readable. Nothing we write in the clear begins with this byte: refs hold
-    /// hex or `ref: `, the index holds JSON.
+    /// Lets a reader tell ciphertext from content written before encryption was
+    /// switched on, so a repository part-way through migration keeps its REFS
+    /// and INDEX readable. Nothing we write in the clear begins with this byte:
+    /// refs hold hex or `ref: `, the index holds JSON.
+    ///
+    /// Scoped to those two deliberately. This used to say a part-migrated
+    /// repository "stays readable", which overstated what the helper reaches:
+    /// `ObjectStore::read` decrypts unconditionally, so a not-yet-converted
+    /// OBJECT is unreadable mid-migration regardless of this check. The next
+    /// sentence always named only refs and the index, which is the clue that
+    /// the broader claim was never what the code did.
     pub fn is_encrypted_payload(data: &[u8]) -> bool {
         data.first() == Some(&ENCRYPTION_VERSION)
     }
@@ -1415,11 +1450,16 @@ impl EncryptionManager {
             return Ok(());
         }
 
+        // `.ironvcs/encryption.toml`, not `.lit/`: the config is loaded through
+        // `metadata_dir`, which prefers `.ironvcs` and falls back to `.lit` only
+        // where one already exists. Naming the legacy directory sent a caller
+        // with a current repository to a path that is not there.
         Err(format!(
             "This repository is encrypted, but its key file is missing: {}. \
              A new key would not open the existing data. Restore the key file \
-             from backup, or point key_file in .lit/encryption.toml at wherever \
-             it now lives.",
+             from backup, or point key_file in the repository's encryption.toml \
+             (`.ironvcs/encryption.toml`, or `.lit/encryption.toml` in a \
+             repository created before the rename) at wherever it now lives.",
             key_file.display()
         ))
     }
@@ -1788,6 +1828,108 @@ mod tests {
         clear_failed_attempts(&key);
         assert_eq!(load_throttle(&key).count, 0);
         assert!(check_rate_limit(&key).is_ok());
+    }
+
+    /// A legacy key file must not reset the guessing counter.
+    ///
+    /// The 17-byte format (salt + version, no verification hash) cannot compare
+    /// a derived key against anything, so it cannot tell a correct passphrase
+    /// from an incorrect one. It nonetheless called `clear_failed_attempts`,
+    /// under a comment reading "on successful load" -- and since every attempt
+    /// reaches that line, every guess DELETED the record `check_rate_limit`
+    /// reads. The throttle was not merely absent on this path, it was reversed:
+    /// an attacker's record got cleaner the more they guessed.
+    ///
+    /// The passphrase here must not start with `test-`. That prefix skips the
+    /// strength check AND the rate limiter in test builds, so a `test-`
+    /// passphrase would make this test pass without exercising anything.
+    #[test]
+    fn a_legacy_key_file_does_not_clear_the_failed_attempt_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("legacy.key");
+        let key = key_path.to_string_lossy().into_owned();
+
+        // Salt + version and nothing else: exactly what a pre-verification-hash
+        // key file held. Built by hand because no current writer produces one --
+        // `EncryptionKey::save` writes 49 bytes.
+        let mut legacy = Vec::new();
+        legacy.extend_from_slice(&[7u8; SALT_SIZE]);
+        legacy.push(ENCRYPTION_VERSION);
+        assert_eq!(legacy.len(), SALT_SIZE + 1, "this fixture must be 17 bytes");
+        fs::write(&key_path, &legacy).unwrap();
+
+        // Three failures already on record against this key file, with the last
+        // of them far enough in the past that the backoff has elapsed.
+        //
+        // Backdating is the point of doing this by hand rather than calling
+        // `record_failed_attempt` three times: that sets `last_attempt` to now,
+        // and `check_rate_limit` applies 2^count seconds of backoff since the
+        // last attempt -- so the load below would be refused with "Please wait 8
+        // seconds", by the throttle working correctly, and the test would never
+        // reach the branch it is about. A test that cannot fail for the reason
+        // it names is worse than no test.
+        store_throttle(
+            &key,
+            &FailedAttemptTracker {
+                count: 3,
+                last_attempt: SystemTime::now() - Duration::from_secs(600),
+                lockout_until: None,
+            },
+        );
+        assert_eq!(load_throttle(&key).count, 3, "fixture setup");
+        assert!(
+            check_rate_limit(&key).is_ok(),
+            "the fixture must not itself be throttled, or the load below proves nothing"
+        );
+
+        // A legacy file still opens -- refusing it would strand the repository,
+        // since `initialize` is the unlock path for every command and
+        // `rotate-key` goes through it with the old passphrase.
+        let loaded = EncryptionKey::load(&key_path, "correct-passphrase-1234567890");
+        assert!(
+            loaded.is_ok(),
+            "a legacy key file must still load, or there is no way to rotate away from one: {:?}",
+            loaded.err()
+        );
+
+        // The point of the test.
+        assert_eq!(
+            load_throttle(&key).count,
+            3,
+            "loading a legacy key file cleared the failed-attempt record, so each guess resets the throttle that is supposed to slow it"
+        );
+    }
+
+    /// The same file loads under a DIFFERENT passphrase, which is the defect
+    /// this format cannot fix and the reason the throttle has to survive.
+    ///
+    /// Both passphrases pass the strength policy, and strength is the only
+    /// thing checked here -- there is no stored material to compare against. So
+    /// this is not a bug to fix in this branch; it is the property that makes
+    /// the branch dangerous, and it is asserted so that nobody later reads the
+    /// successful load above as evidence that the passphrase was verified.
+    #[test]
+    fn a_legacy_key_file_cannot_tell_two_passphrases_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("indistinguishable.key");
+
+        let mut legacy = Vec::new();
+        legacy.extend_from_slice(&[9u8; SALT_SIZE]);
+        legacy.push(ENCRYPTION_VERSION);
+        fs::write(&key_path, &legacy).unwrap();
+
+        let first = EncryptionKey::load(&key_path, "correct-passphrase-1234567890")
+            .expect("legacy load with one passphrase");
+        let second = EncryptionKey::load(&key_path, "a-completely-different-one-99")
+            .expect("legacy load with another passphrase");
+
+        // Both "succeed", and they derive different keys -- so the second would
+        // produce unreadable data rather than an "Invalid passphrase" error.
+        // That asymmetry is what the log line at the branch warns about.
+        assert_ne!(
+            first.key_bytes, second.key_bytes,
+            "two different passphrases derived the same key, which would mean the salt was not used"
+        );
     }
 
     /// Corrupt or unreadable state must not lock the owner out of their own

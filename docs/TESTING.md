@@ -141,7 +141,7 @@ cargo test --test performance_benchmarks --release -- --nocapture
 
 4. **Check audit log (if enabled):**
    ```bash
-   cat ~/.lit/audit.log
+   cat ~/.ironvcs/audit.log
    ```
 
    Expected: Shows logged network operations

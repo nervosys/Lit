@@ -11,13 +11,82 @@ carries the one blocking item in this document.
 §-2 was added **2026-10-30** for the rename to IronVCS. It is before §-1
 because the compatibility contract in it is the thing another project is most
 likely to need, and because §-1's blocker is still open underneath it.
-§-3 (**2026-11-03**) and §-4 (**2026-11-04**) came out of a pass over the
-places this tool states something it has not checked. Both describe a *shape*
-rather than a single bug, and each gives the grep that enumerates it, so they
-are first: they are the two patterns most likely to still be present somewhere
-nobody has looked.
+§-3 (**2026-11-03**), §-4 and §-5 (both **2026-11-04**) came out of a pass
+over the places this tool states something it has not checked. Each describes
+a *shape* rather than a single bug, and gives the grep that enumerates it, so
+they are first: they are the three patterns most likely to still be present
+somewhere nobody has looked.
 
 ---
+
+## -5. A security control that ran backwards on the one path it was needed on (2026-11-04, 3.0.0)
+
+`EncryptionKey::load` handles a key file of 17 bytes -- a 16-byte salt and a
+version byte, the layout before passphrase verification hashes existed -- by
+deriving a key and returning it. There is nothing in such a file to compare a
+derived key against, so that branch cannot tell a correct passphrase from an
+incorrect one. It nonetheless ended with:
+
+```rust
+// Clear failed attempts on successful load
+clear_failed_attempts(&key_file_str);
+```
+
+`clear_failed_attempts` is `fs::remove_file(throttle_state_path(..))`, and
+`throttle_state_path` is `format!("{}.throttle", key_file)` -- the file
+`check_rate_limit` reads to decide whether to apply the five-attempt lockout
+and the `2^min(count,5)`-second backoff. Every attempt against a legacy key
+file reached that line, because derivation succeeds for any passphrase that
+clears the strength filter. So the throttle was not missing on that path, it
+was **inverted**: the record an attacker was accumulating got deleted by the
+attacker's own next guess, and the two defences that read it never saw a count
+above zero.
+
+### The shape
+
+A guard whose state lives somewhere a *reset* also reaches, where the reset is
+placed on a path that cannot establish the thing it is rewarding. The comment
+is the tell. "On successful load" was written by someone thinking about the
+verifying branch twenty lines down; in this branch there is no success to
+speak of, only a return. Nothing was false in isolation -- the throttle worked,
+the derivation worked, the reset worked -- and the defect lives entirely in
+which path the reset was on.
+
+What makes it survive review is that it reads as a courtesy. A line that
+clears a penalty looks like the considerate thing to do, so the question "what
+did we just confirm that justifies clearing it?" never gets asked.
+
+### The grep that enumerates it
+
+```
+grep -rn "clear_failed_attempts\|remove_file(throttle" src/
+grep -rn "on success" src/ | grep -i "clear\|reset\|remove"
+```
+
+More generally: for any function whose name contains `clear`, `reset` or
+`forget`, list its call sites and ask of each what was verified before it. The
+three call sites here were the legacy branch (wrong), the branch after
+`ic_core::ct::verify` succeeds (right), and a unit test. One in two.
+
+### Why the fix is not a refusal
+
+The obvious repair is to reject a 17-byte key file outright: a file that
+cannot authenticate must not authenticate. Do not do this without reading the
+unlock path first. `EncryptionManager::initialize` is how every command
+reaches an encrypted repository and it calls `load` for any key file that
+exists; `rotate-key` -- the only command that rewrites the file in the current
+49-byte format -- goes through `initialize` with the **old** passphrase before
+it can write the new one; and `refuse_to_replace_a_lost_key` stops a fresh key
+being written over existing data. A length refusal therefore breaks every
+command on such a repository *including the only one that could upgrade it*,
+with no recovery inside the tool, while today those repositories work
+correctly for whoever has the right passphrase. The throttle reset was the
+part that was both exploitable and fixable; it is gone, and the load now logs
+that a wrong passphrase cannot be detected there and names `rotate-key`.
+
+The general point for the next person: a check that cannot be performed is not
+the same as a check that fails, and the second is not always the safe default.
+Ask what the refusal locks out before writing it.
 
 ## -4. A checksum written for eight months and never once compared (2026-11-04, 3.0.0)
 
@@ -3068,9 +3137,16 @@ as patterns rather than as fixed bugs:
 
 ### There is one release blocker, and it is the only thing in this section that needs doing
 
-`Cargo.toml` requires `ic-kdf = "0.2.24"`. **Bump it to `0.2.25` before tagging
-2.0.0**, re-measure, and update the two places that name the number (the 2.0.0
-changelog entry and `README.md`'s key-derivation note).
+`Cargo.toml` requires `ic-kdf = "0.2.24"`. **Bump it to `0.2.25`**, re-measure,
+and update the two places that name the number (the changelog entry for
+whichever release carries the bump, and `README.md`'s key-derivation note).
+
+This originally read "before tagging 2.0.0". Both 2.0.0 and 3.0.0 have since
+shipped without it, so treat the deadline as gone rather than met: the 0.6 s
+is still paid on every unlock and every login today. It is not forgotten and
+it is not fixed -- 0.2.25 is still unpublished, for the reason in the
+export-notice note below, which is why this is the one item in this document
+that cannot be closed from inside this repository.
 
 Why: 0.2.24's PBKDF2 calls `M::new(password)` inside the iteration loop, which
 for HMAC re-absorbs both pads — four compression calls per iteration where two

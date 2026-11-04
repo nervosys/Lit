@@ -1945,6 +1945,38 @@ impl LitError {
                     "Nothing was sent to the process on that port",
                 ]
             }
+            // The commonest encryption failure there is, and it had no arm:
+            // `EncryptionKey::load` returns this bare string, so it fell past
+            // every guard to the fallback and the caller got guidance derived
+            // from the error code rather than anything about passphrases. The
+            // third line is the one worth having -- a key file written before
+            // verification hashes cannot report a wrong passphrase at all, so a
+            // caller who gets unreadable DATA instead of this message is not
+            // looking at corruption.
+            LitError::General(msg) | LitError::IO(msg) | LitError::Encryption(msg)
+                if msg.contains("Invalid passphrase") =>
+            {
+                vec![
+                    "The passphrase did not match the one this repository's key file was created with; nothing was read or written",
+                    "Pass it with --passphrase, or set IRONVCS_PASSPHRASE or IRONVCS_PASSPHRASE_FILE to keep it out of the shell history",
+                    "Repeated failures are rate-limited per key file, with a lockout after five; the counter is kept beside the key file and clears on a correct passphrase",
+                ]
+            }
+            // Two distinct messages share this prefix: "(too short)" for a file
+            // smaller than a salt plus a version byte, and "(unexpected size)"
+            // for one that has those but not a whole verification hash. Both
+            // mean the file on disk is not a key file this version can read, and
+            // neither is a wrong passphrase, which is the distinction a caller
+            // needs before reaching for a backup.
+            LitError::General(msg) | LitError::IO(msg) | LitError::Encryption(msg)
+                if msg.contains("Invalid key file format") =>
+            {
+                vec![
+                    "The key file is present but its contents are not a key file of a size this version can read, so the passphrase was never the question",
+                    "A current key file is 49 bytes: a 16-byte salt, a version byte, and a 32-byte verification hash; restore it from backup rather than replacing it, because a new key cannot open data the old one encrypted",
+                    "A 17-byte file is the pre-verification-hash format and is still accepted; this error means the size matches neither layout",
+                ]
+            }
             LitError::Encryption(_) => {
                 vec![
                     "Verify passphrase is correct",

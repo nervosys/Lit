@@ -164,12 +164,20 @@ pub fn execute() -> Result<MigrateEncryptionResponse, crate::errors::LitError> {
         .map(|p| p.display().to_string())
         .collect();
     if !unmigrated.is_empty() {
+        // This used to say "The objects and HEAD have already been encrypted".
+        // HEAD is encrypted below, after this return -- so the sentence named a
+        // completed step that had not run, in the command whose whole job is to
+        // leave the repository in a state the caller can reason about. What is
+        // actually done by now is the objects (the loop above) and the refs
+        // under heads/, tags/ and remotes/ (written into the encrypted index);
+        // HEAD and the index are not.
         return Err(format!(
             "These loose refs are not under heads/, tags/ or remotes/, so they were not \
              written into the encrypted index, and removing the loose copies would lose \
-             them: {}. The objects and HEAD have already been encrypted; migration \
-             stopped before deleting any ref. Move or delete these yourself and run \
-             the command again.",
+             them: {}. The objects are encrypted and those three ref prefixes are in the \
+             encrypted index; HEAD and the index are not yet, and no ref has been deleted. \
+             Move or delete these yourself and run the command again -- re-running is safe, \
+             because every step skips what is already encrypted.",
             unmigrated.join(", ")
         )
         .into());

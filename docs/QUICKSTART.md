@@ -114,7 +114,7 @@ echo "Classified data" > secret.txt
 ironvcs add secret.txt
 ironvcs commit -m "First encrypted commit"
 # Enter passphrase: ********
-# (creates this repository's own key file under ~/.lit/keys/ with a random salt)
+# (creates this repository's own key file under ~/.ironvcs/keys/ with a random salt)
 
 # 4. Subsequent operations (within 5-minute cache window)
 echo "More data" > secret2.txt
@@ -181,14 +181,14 @@ allowed_hosts = [
 
 [security]
 audit_log = true
-audit_log_path = "~/.lit/audit.log"
+audit_log_path = "~/.ironvcs/audit.log"
 ```
 
 ### Viewing Audit Logs
 
 ```bash
 # View recent network access
-tail -f ~/.lit/audit.log
+tail -f ~/.ironvcs/audit.log
 ```
 
 ## Architecture

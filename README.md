@@ -799,11 +799,11 @@ Sandboxes combine with airgap mode automatically. See [EXAMPLES.md § Sandboxed 
 ## At-rest encryption
 
 Objects, the index and packs can be encrypted with AES-256-GCM. Enable it on a
-**new** repository by writing `.lit/encryption.toml` before staging anything:
+**new** repository by writing `.ironvcs/encryption.toml` before staging anything:
 
 ```toml
 enabled = true
-key_file = "~/.lit/encryption.key"
+key_file = "~/.ironvcs/encryption.key"
 fips_mode = false
 cache_timeout_secs = 900
 ```
@@ -859,11 +859,11 @@ Three things worth knowing:
 
 ## Testing
 
-`cargo test` runs 837 tests across unit, integration, and performance suites:
+`cargo test` runs 839 tests across unit, integration, and performance suites:
 
 ```shell
 cargo test                                                       # everything
-cargo test --lib -- --test-threads=1                             # 363 unit tests (1 ignored)
+cargo test --lib -- --test-threads=1                             # 365 unit tests (1 ignored)
 cargo test --test command_tests -- --test-threads=1              # 397 command tests
 cargo test --test feature_integration_test                       # 38 integration tests
 cargo test --test performance_benchmarks --release               # 9 benchmarks

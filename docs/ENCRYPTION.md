@@ -274,11 +274,22 @@ expires, where an exported variable lasts as long as the shell.
 
 **Location**: `~/.ironvcs/encryption.key` (user home directory)
 
-This file contains:
+This file contains, in order, for a total of 49 bytes:
 - **Salt** (16 bytes): Random salt for PBKDF2 key derivation
 - **Version** (1 byte): Key file format version
+- **Verification hash** (32 bytes): SHA-256 over a fixed domain string and the
+  derived key, compared in constant time, so a wrong passphrase is reported as
+  a wrong passphrase at unlock rather than as unreadable data later
 
-**Important**: The key file does NOT contain your passphrase. Your passphrase is never stored on disk. The salt ensures that the same passphrase produces different keys for different repositories.
+**Important**: The key file does NOT contain your passphrase. Your passphrase is never stored on disk. The salt ensures that the same passphrase produces different keys for different repositories. The verification hash does not let the passphrase be recovered either; it only lets a derived key be recognised as the right one.
+
+A key file of exactly 17 bytes (salt and version, with no verification hash)
+predates that last field. This documentation described that 17-byte layout as
+the current format for some time, which was wrong. Such a file still opens the
+repository with the correct passphrase, because the derived key is the one the
+data was written with — but an **incorrect** passphrase cannot be detected
+while loading the key, and shows up afterwards as data that will not decrypt.
+`ironvcs rotate-key` rewrites the file in the 49-byte format.
 
 ---
 

@@ -152,11 +152,11 @@ chmod 700 ~/.ironvcs/
 mkdir -p ~/.ironvcs
 
 # Enable logging in config
-# (already in .litconfig)
+# (already in .ironvcsconfig)
 
 # Set up log rotation (Linux)
-cat > /etc/logrotate.d/lit << EOF
-/home/*/.lit/audit.log {
+cat > /etc/logrotate.d/ironvcs << EOF
+/home/*/.ironvcs/audit.log /home/*/.lit/audit.log {
     daily
     rotate 30
     compress

@@ -271,6 +271,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Every guess against a legacy key file reset the rate limiter meant to slow
+  it.** A key file of 17 bytes -- salt and a version byte, the format before
+  verification hashes -- has no stored material to compare a derived key
+  against, so `EncryptionKey::load` cannot tell a correct passphrase from an
+  incorrect one there. It nonetheless called `clear_failed_attempts`, under a
+  comment reading "on successful load", and since every attempt reaches that
+  line, every attempt DELETED the on-disk record `check_rate_limit` reads. The
+  throttle was not merely absent on that path, it was reversed: an attacker's
+  record got cleaner the more they guessed, while the five-attempt lockout and
+  the exponential backoff both read from the file being deleted. Nothing is
+  verified there, so nothing is cleared now.
+
+  **The file is still accepted, deliberately.** Refusing it by length was the
+  obvious fix and it would have been a bad one: `initialize` is the unlock path
+  for every command and reaches `load` for any key file that exists,
+  `rotate-key` -- the one command that rewrites the file in the current format
+  -- goes through `initialize` with the OLD passphrase first, and
+  `refuse_to_replace_a_lost_key` stops a fresh key being written over existing
+  data. A refusal would therefore have failed every command on such a
+  repository including the only one that could upgrade it, with no recovery
+  path inside the tool. With the correct passphrase these repositories work:
+  the derived key is the one the data was written with. The load now says, in
+  the log, that a wrong passphrase cannot be detected here and will surface
+  later as data that will not decrypt, and names `rotate-key` as the fix.
+
+- **`docs/ENCRYPTION.md` documented the format that cannot authenticate as the
+  current one.** It listed the key file as a 16-byte salt and a version byte
+  and stopped there -- the 17-byte layout -- when a key file written by any
+  version in years is 49 bytes and ends with a 32-byte verification hash. The
+  entry now gives all three fields, says what the verification hash buys (a
+  wrong passphrase reported as a wrong passphrase, rather than as unreadable
+  data later), and names the 17-byte case as legacy with the upgrade path.
+
+- **`Invalid passphrase` had no suggestion arm at all.** It is the commonest
+  thing that goes wrong with an encrypted repository, and because
+  `EncryptionKey::load` returns it as a bare string it fell past every guard in
+  `errors.rs` to the fallback, so the caller got guidance derived from the
+  error code and nothing about passphrases. Same for the two
+  `Invalid key file format` messages. Both have arms now, and the useful line
+  is the one about the legacy format: a caller who gets unreadable DATA instead
+  of this error is not looking at corruption.
+
+- **`migrate-encryption` named a step it had not taken.** On the unmigrated-refs
+  refusal it said "The objects and HEAD have already been encrypted". HEAD is
+  encrypted thirteen lines later, after that return. The message now says what
+  is actually done by then -- the objects, and the refs under `heads/`, `tags/`
+  and `remotes/` in the encrypted index -- and that re-running is safe because
+  every step skips what is already encrypted.
+
+- **Two smaller false statements.** The missing-key-file error told the caller
+  to edit `key_file` in `.lit/encryption.toml`; the config is loaded through
+  `metadata_dir`, which prefers `.ironvcs` and falls back to `.lit` only where
+  one already exists, so a current repository was sent to a path that is not
+  there. And `is_encrypted_payload`'s doc comment claimed a part-migrated
+  repository "stays readable", when `ObjectStore::read` decrypts
+  unconditionally and a not-yet-converted object is unreadable regardless --
+  the comment's own next sentence named only refs and the index, which is the
+  clue the broader claim was never what the code did.
+
 - **`gc` deleted the only readable copy of every object without ever reading
   the pack it wrote.** `write_pack` is `fs::write` followed by `Ok`, and
   nothing between it and the deletion loop established that the file on disk

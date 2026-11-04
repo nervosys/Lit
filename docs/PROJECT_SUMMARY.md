@@ -150,7 +150,7 @@ allowed_networks = [
 
 [security]
 audit_log = true
-audit_log_path = "~/.lit/audit.log"
+audit_log_path = "~/.ironvcs/audit.log"
 ```
 
 ## Usage Examples
@@ -186,7 +186,7 @@ $ ironvcs remote add origin ironvcs://192.168.1.100/repo.lit
 $ ironvcs config show
 
 # Check audit log
-$ cat ~/.lit/audit.log
+$ cat ~/.ironvcs/audit.log
 ```
 
 ## Testing
