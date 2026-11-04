@@ -165,3 +165,60 @@ fn test_verify_checks_present() {
         check_names
     );
 }
+
+#[test]
+fn verify_does_not_call_the_dag_connected_when_the_walk_could_not_finish() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    create_file(temp.path(), "a.txt", "one\n");
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    let first = ironvcs::commands::commit::execute("c0".to_string(), None).unwrap();
+
+    create_file(temp.path(), "b.txt", "two\n");
+    ironvcs::commands::add::execute(vec!["b.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("c1".to_string(), None).unwrap();
+
+    // c0 is present and will not read back. Not deleted: a deleted parent is
+    // the one kind of damage the walk already found, via `store.exists`. This
+    // is the kind it could not -- the read failed, the `if let Ok` had no
+    // `else`, and the walk ended there looking exactly like a root commit.
+    let (dir, file) = first.hash.split_at(4);
+    let path = temp
+        .path()
+        .join(".ironvcs")
+        .join("objects")
+        .join(dir)
+        .join(file);
+    assert!(path.exists(), "the first commit is not where it should be");
+    fs::write(&path, b"not a commit").unwrap();
+
+    let resp = ironvcs::commands::verify::execute().unwrap();
+
+    let dag = resp
+        .checks
+        .iter()
+        .find(|c| c.check == "dag_connectivity")
+        .expect("verify ran no dag_connectivity check");
+
+    assert_eq!(
+        dag.status, "error",
+        "the DAG walk stopped at an unreadable commit and reported {}: {:?}",
+        dag.status, dag.details
+    );
+
+    // The details have to say the count is incomplete, not just that something
+    // is wrong. A caller that reads "2 commits reachable" beside an error has
+    // been told the walk finished.
+    let details = dag.details.clone().unwrap_or_default();
+    assert!(
+        details.contains("lower bound"),
+        "the check reported a commit count without saying the walk stopped: {}",
+        details
+    );
+
+    assert!(
+        !resp.valid,
+        "a repository with an unreadable reachable commit was reported valid"
+    );
+}

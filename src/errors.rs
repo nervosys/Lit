@@ -1298,14 +1298,33 @@ impl LitError {
                     "`log` on both the branch and its upstream shows where they actually diverge",
                 ]
             }
+            // `rebase`, `merge` and `converge` all reach this, and the guard
+            // phrase is shared on purpose. The last line used to assert that
+            // `merge` is refused here too, which was written while only
+            // `rebase` refused: `merge` and `converge` took `None` for a
+            // merge base and merged without one, which reverts every deletion
+            // on either side and reports a clean merge. The claim is true as
+            // of the commit that made it true, and the arm is now neutral
+            // about which command the caller ran.
+            //
+            // That neutrality is exactly what made the next line wrong once.
+            // It said "no ref has moved", which holds for `merge`, `rebase`
+            // and `converge` — and not for `pull`, which runs `fetch` first
+            // (`pull.rs:9`) and so reaches this refusal with the objects
+            // already stored and the remote-tracking ref already moved. An
+            // arm that is neutral about the command cannot be neutral about
+            // what the commands did before they got here: `pull` is two
+            // operations, and the first one succeeded. Say what is true of
+            // every path, which is that the caller's own branch is untouched.
             LitError::General(msg) | LitError::InvalidInput(msg)
                 if msg.contains("share no common commit") =>
             {
                 vec![
-                    "A rebase replays the commits unique to this branch onto another, which needs a point where the two histories meet",
+                    "Both merging and rebasing need a point where the two histories meet: a merge to know what each side changed from, a rebase to know which commits are this branch's to replay",
                     "These two have none, so one of them is probably an unrelated repository that was fetched or imported into this one",
-                    "Nothing was replayed and the branch has not moved",
-                    "`merge` is also refused between unrelated histories; there is no `--allow-unrelated` equivalent",
+                    "No commit was created and the branch you are on has not moved. If you ran `pull`, its fetch half finished before this refusal: those objects are in the store and the remote-tracking ref has moved",
+                    "This is refused rather than guessed, and there is no `--allow-unrelated` equivalent. Merging with no base reads a file deleted on one side as a file added on the other, so it would put back every deletion and report no conflict",
+                    "`log` on both sides shows whether they have any commit in common",
                 ]
             }
             // An explicitly named metadata path handed to `add`.

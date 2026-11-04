@@ -10,6 +10,7 @@ mod cherry_pick;
 mod clone;
 mod commit;
 mod config;
+mod converge;
 mod detached_head;
 mod diff;
 mod encryption;

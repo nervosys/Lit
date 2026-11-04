@@ -271,6 +271,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`merge` and `converge` reverted every deletion on either side, cleanly and
+  silently, whenever the merge base could not be found.** `find_merge_base`
+  answers `Option`, and both commands wrote `None => None` and merged with no
+  base at all. That is not a degraded merge, it is a different operation: with
+  no base, `merge_trees` sees a file one side deleted as a file the other side
+  added, marks it `Added`, puts it in the merged tree, and reports
+  `merged: true, has_conflicts: false`. No conflict, no warning, no prompt --
+  and `converge` does it on an agent's behalf with nobody looking at the
+  result. Both now refuse, through a single `require_merge_base`.
+
+  Two separate bugs produced the `None`, and only one of them is the obvious
+  one. Unrelated histories -- a repository fetched or imported into another --
+  genuinely have no base, and `rebase` already refused that case. The other is
+  a **damaged object**, and it is the one that makes this reachable in an
+  ordinary repository: both ancestry walks read parents with
+  `if let Ok(Object::Commit(commit)) = store.read(hash)` and no `else`, so an
+  unreadable commit was indistinguishable from a root commit. The walk stopped,
+  reported no common ancestor, and the merge proceeded. Three lines below the
+  swallow, the same function already returns an error for exceeding a depth
+  limit -- a condition strictly less serious than a corrupt object graph.
+
+  `is_ancestor` had the same swallow and the same consequence for
+  fast-forward detection, and `converge --dry-run` called it through
+  `.unwrap_or(false)`, so a repository whose ancestry could not be read at all
+  was told its real run would be a 3-way merge. All three now propagate. There
+  is no shallow clone or graft in this tool, so a parent that is absent or
+  unreadable is damage rather than a boundary, and is reported as such.
+
+- **`verify` reported "DAG is connected" over a walk that had stopped.**
+  `walk_commit_dag` had the same unguarded `if let Ok(...)` read, and
+  `verify_dag` concluded only from `missing_parents` -- a list that can only be
+  populated by a commit which *was* read, since an unreadable commit names no
+  parents. So a corrupt commit produced an empty findings list and a positive
+  statement of connectivity, with a reachable-commit count covering just the
+  part the walk got through. Driven against the unfixed binary, a repository
+  with two commits and the first one corrupt reported
+  `DAG is connected (2 commits reachable)`.
+
+  The check now reports unreadable commits separately from missing parents,
+  because the two call for different work, and says the reachable count is a
+  lower bound rather than a total whenever the walk stopped early. The object
+  check's "All N objects verified" is now "All N **loose** objects verified":
+  it reads `objects/` and nothing else, so a packed object was never checked
+  and never counted, and the old phrasing read as a whole-repository guarantee.
+
+- **A suggestion arm promised a refusal that did not exist.** The advice for
+  "share no common commit" ended with "`merge` is also refused between
+  unrelated histories; there is no `--allow-unrelated` equivalent". It was
+  written while only `rebase` refused. The claim is now true, and the arm is
+  neutral about which command the caller ran, since `merge`, `converge` and
+  `rebase` all reach it.
+
 - **`identity::did` carried no warning that its signatures do not work,
   while `identity::ucan` documented the identical defect in thirty lines.**
   One half of the identity system disclosed the problem and the other was

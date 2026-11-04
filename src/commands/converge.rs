@@ -5,7 +5,7 @@
 //! strategies.
 
 use crate::commands::intent;
-use crate::core::merge::{find_merge_base, is_ancestor, merge_trees, MergeStrategy};
+use crate::core::merge::{is_ancestor, merge_trees, require_merge_base, MergeStrategy};
 use crate::core::{
     find_repo_root, get_current_branch, read_head, write_ref, Commit, Object, ObjectHash,
 };
@@ -129,7 +129,11 @@ pub fn execute(
     let tip_hash = ObjectHash::from_hex(tip_hash_str.clone());
 
     if dry_run {
-        let can_ff = is_ancestor(&store, &head_hash, &tip_hash).unwrap_or(false);
+        // `.unwrap_or(false)` here reported "this will be a 3-way merge" for a
+        // repository whose ancestry could not be read at all -- a dry run whose
+        // whole purpose is to say what the real run will do, answering from a
+        // failure it discarded.
+        let can_ff = is_ancestor(&store, &head_hash, &tip_hash)?;
         return Ok(ConvergeResponse {
             // A dry run releases nothing, so it has nothing to report.
             warnings: Vec::new(),
@@ -170,13 +174,10 @@ pub fn execute(
                 (tip_hash_str.clone(), true)
             } else {
                 // 3-way merge
-                let merge_base = find_merge_base(&store, &head_hash, &tip_hash)?;
+                let base_hash = require_merge_base(&store, &head_hash, &tip_hash)?;
                 let ours_tree = get_commit_tree(&store, &head_hash)?;
                 let theirs_tree = get_commit_tree(&store, &tip_hash)?;
-                let base_tree = match &merge_base {
-                    Some(bh) => Some(get_commit_tree(&store, bh)?),
-                    None => None,
-                };
+                let base_tree = Some(get_commit_tree(&store, &base_hash)?);
 
                 let result = merge_trees(
                     &store,
@@ -221,11 +222,8 @@ pub fn execute(
             // Create a single squash commit from intent tip's tree
             let ours_tree = get_commit_tree(&store, &head_hash)?;
             let theirs_tree = get_commit_tree(&store, &tip_hash)?;
-            let merge_base = find_merge_base(&store, &head_hash, &tip_hash)?;
-            let base_tree = match &merge_base {
-                Some(bh) => Some(get_commit_tree(&store, bh)?),
-                None => None,
-            };
+            let base_hash = require_merge_base(&store, &head_hash, &tip_hash)?;
+            let base_tree = Some(get_commit_tree(&store, &base_hash)?);
 
             let result = merge_trees(
                 &store,
@@ -306,13 +304,10 @@ pub fn execute(
                 )?;
                 (tip_hash_str.clone(), true)
             } else {
-                let merge_base = find_merge_base(&store, &head_hash, &tip_hash)?;
+                let base_hash = require_merge_base(&store, &head_hash, &tip_hash)?;
                 let ours_tree = get_commit_tree(&store, &head_hash)?;
                 let theirs_tree = get_commit_tree(&store, &tip_hash)?;
-                let base_tree = match &merge_base {
-                    Some(bh) => Some(get_commit_tree(&store, bh)?),
-                    None => None,
-                };
+                let base_tree = Some(get_commit_tree(&store, &base_hash)?);
                 let result = merge_trees(
                     &store,
                     base_tree.as_ref(),

@@ -1,4 +1,4 @@
-use crate::core::merge::{find_merge_base, is_ancestor, merge_trees, MergeStrategy};
+use crate::core::merge::{is_ancestor, merge_trees, require_merge_base, MergeStrategy};
 use crate::core::{find_repo_root, read_head, read_ref, Commit, Object, ObjectHash};
 use crate::response::MergeResponse;
 use crate::storage::ObjectStore;
@@ -144,16 +144,13 @@ pub fn execute_at(
         });
     }
 
-    // Find merge base
-    let merge_base = find_merge_base(&store, &head_hash, &target_hash)?;
+    // Find merge base. Required, not optional: see `require_merge_base`.
+    let base_hash = require_merge_base(&store, &head_hash, &target_hash)?;
 
     // Load trees
     let ours_tree = get_commit_tree(&store, &head_hash)?;
     let theirs_tree = get_commit_tree(&store, &target_hash)?;
-    let base_tree = match &merge_base {
-        Some(base_hash) => Some(get_commit_tree(&store, base_hash)?),
-        None => None,
-    };
+    let base_tree = Some(get_commit_tree(&store, &base_hash)?);
 
     // Perform 3-way merge
     let merge_result = merge_trees(

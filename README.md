@@ -140,6 +140,15 @@ ironvcs bisect <start|good|bad|reset>  # Binary search for bug-introducing commi
 ironvcs reflog                         # Reference update history
 ```
 
+**`merge`, `converge` and `rebase` all require a merge base.** If the two
+histories have no commit in common — one was fetched or imported from an
+unrelated repository — or if a commit in the ancestry is present but cannot be
+read back, all three refuse and write nothing. There is no `--allow-unrelated`
+equivalent, deliberately: a 3-way merge with no base cannot tell a file one
+side *deleted* from a file the other side *added*, so it would put every
+deletion back and report no conflict. `verify` reports which objects are
+unreadable.
+
 ### Remote Operations
 
 ```bash
@@ -832,7 +841,7 @@ Three things worth knowing:
   configured against it is worse than no identity.
 
 - **Refs are held in one encrypted index.** An encrypted repository stores all
-  refs in `.lit/refs.enc` rather than a file per ref, because a ref name is a
+  refs in `.ironvcs/refs.enc` rather than a file per ref, because a ref name is a
   filename and a directory would leak every branch and tag name however well
   the contents were encrypted. The cost is granularity: refs are read-modify-
   written as a unit, so two processes updating different branches at the same
@@ -850,12 +859,12 @@ Three things worth knowing:
 
 ## Testing
 
-`cargo test` runs 629 tests across unit, integration, and performance suites:
+`cargo test` runs 831 tests across unit, integration, and performance suites:
 
 ```shell
 cargo test                                                       # everything
-cargo test --lib -- --test-threads=1                             # 256 unit tests (1 ignored)
-cargo test --test command_tests -- --test-threads=1              # 296 command tests
+cargo test --lib -- --test-threads=1                             # 363 unit tests (1 ignored)
+cargo test --test command_tests -- --test-threads=1              # 391 command tests
 cargo test --test feature_integration_test                       # 38 integration tests
 cargo test --test performance_benchmarks --release               # 9 benchmarks
 cargo test --test adversarial_test -- --test-threads=1           # 6 security tests
@@ -864,10 +873,11 @@ cargo test --test network_integration_test -- --test-threads=1   # 14 network te
 ```
 
 These counts are measured from the per-target output of one `cargo test` run,
-and one doc-test makes up the difference. They were last wrong by a wide
-margin -- the figure here was 424 with 94 unit tests, against an actual 629
-and 256 -- so if you change them, take the numbers from a run rather than
-from arithmetic.
+and one doc-test makes up the difference. They have twice been wrong by a wide
+margin -- 424 against an actual 629, then 629 against an actual 830 -- so if
+you change them, take the numbers from a run rather than from arithmetic. The
+`--lib` figure needs two runs on a machine where the `server::auth` tests are
+split out; the gate script in the handoff notes shows the split.
 
 The unit tests live in the library. `--bin lit` has none of its own: the CLI
 imports from `ironvcs::` rather than re-declaring its modules, so nothing is

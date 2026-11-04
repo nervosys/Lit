@@ -291,3 +291,204 @@ fn test_merge_with_nonexistent_branch() {
     let result = ironvcs::commands::merge::execute("nonexistent".to_string(), None);
     assert!(result.is_err(), "Merge with nonexistent branch should fail");
 }
+
+/// Overwrite a commit object with bytes that are not a commit.
+///
+/// `exists` still answers true -- the file is there -- and `read` fails. That
+/// is the shape of a damaged object on a real disk, and it is the shape
+/// `find_merge_base` silently tolerates.
+fn corrupt_object(repo_path: &std::path::Path, hash: &str) {
+    let (dir, file) = hash.split_at(4);
+    let path = repo_path
+        .join(".ironvcs")
+        .join("objects")
+        .join(dir)
+        .join(file);
+    assert!(path.exists(), "object {} is not where it should be", hash);
+    fs::write(&path, b"this is not a commit").unwrap();
+}
+
+/// Build a repository whose ancestry has a hole on one side only.
+///
+///     c0  {a.txt, gone.txt}          <- the true merge base
+///      |\
+///      | \
+///     c1  c3  (feature: adds f.txt)  <- c1 is then corrupted
+///      |
+///     c2  (main, HEAD: deletes gone.txt)
+///
+/// The hole has to be on main's path with the real base behind it, and that is
+/// the whole point of the fixture. `find_merge_base` compares hashes *before*
+/// it reads the object, so corrupting c0 -- the obvious construction -- does
+/// not reproduce anything: both frontiers enqueue c0, side B finds it in
+/// side A's visited set, and the function returns it. `get_commit_tree` then
+/// fails on it and the merge refuses, loudly and correctly.
+///
+/// With c1 corrupted instead, side A's walk dies at c1 and never reaches c0,
+/// side B's walk reaches c0 and finds nothing of A's there, both queues drain,
+/// and the function answers `Ok(None)` -- "these histories are unrelated" --
+/// about two branches that share a parent.
+fn repo_with_a_hole_on_one_side() -> TempDir {
+    let temp = init_test_repo();
+
+    create_file(temp.path(), "a.txt", "shared\n");
+    create_file(temp.path(), "gone.txt", "deleted on main\n");
+
+    let hidden = {
+        let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+        ironvcs::commands::add::execute(vec!["a.txt".to_string(), "gone.txt".to_string()]).unwrap();
+        ironvcs::commands::commit::execute("c0".to_string(), None).unwrap();
+
+        ironvcs::commands::branch::execute(Some("feature".to_string()), false, false).unwrap();
+
+        // c1 on main, the commit that will be unreadable.
+        create_file(temp.path(), "m.txt", "main only\n");
+        ironvcs::commands::add::execute(vec!["m.txt".to_string()]).unwrap();
+        let c1 = ironvcs::commands::commit::execute("c1".to_string(), None).unwrap();
+
+        // c2 on main deletes gone.txt. There is no `rm`, so the deletion is
+        // staged the only way the tool allows: drop the index entry.
+        let mut index = ironvcs::storage::index::Index::load(temp.path()).unwrap();
+        assert!(
+            index.remove("gone.txt").is_some(),
+            "gone.txt was not staged, so the fixture would not be testing a deletion"
+        );
+        index.save(temp.path()).unwrap();
+        fs::remove_file(temp.path().join("gone.txt")).unwrap();
+        ironvcs::commands::commit::execute("c2: delete gone.txt".to_string(), None).unwrap();
+
+        // c3 on feature, branched from c0, touching nothing main touched.
+        ironvcs::commands::checkout::execute("feature".to_string(), false, false).unwrap();
+        create_file(temp.path(), "f.txt", "feature only\n");
+        ironvcs::commands::add::execute(vec!["f.txt".to_string()]).unwrap();
+        ironvcs::commands::commit::execute("c3".to_string(), None).unwrap();
+
+        ironvcs::commands::checkout::execute("main".to_string(), false, false).unwrap();
+        c1.hash
+    };
+
+    corrupt_object(temp.path(), &hidden);
+    temp
+}
+
+#[test]
+fn a_merge_across_a_hole_in_the_ancestry_does_not_resurrect_a_deleted_file() {
+    let temp = repo_with_a_hole_on_one_side();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    assert!(
+        !temp.path().join("gone.txt").exists(),
+        "fixture is wrong: main still has gone.txt before the merge"
+    );
+
+    let result = ironvcs::commands::merge::execute("feature".to_string(), None);
+
+    // The merge may refuse -- that is the correct outcome and what the fix
+    // produces. What it must never do is report a clean merge that puts back a
+    // file this branch deleted. `a.txt` is byte-identical on both sides and
+    // `m.txt`/`f.txt` are one-sided additions, so nothing here conflicts: with
+    // no merge base, `gone.txt` looks to the merge like a file only the other
+    // branch has, which is indistinguishable from an addition.
+    if let Ok(resp) = &result {
+        assert!(
+            !temp.path().join("gone.txt").exists(),
+            "the merge brought back a file main deleted, and reported success: \
+             merged={} has_conflicts={} commit={:?}",
+            resp.merged,
+            resp.has_conflicts,
+            resp.commit_hash
+        );
+    }
+}
+
+#[test]
+fn a_merge_across_a_hole_in_the_ancestry_leaves_the_branch_where_it_was() {
+    let temp = repo_with_a_hole_on_one_side();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    let before = ironvcs::core::refs::read_head(temp.path()).unwrap();
+
+    let result = ironvcs::commands::merge::execute("feature".to_string(), None);
+    assert!(
+        result.is_err(),
+        "a merge whose ancestry cannot be read reported success: {:?}",
+        result.ok()
+    );
+
+    // The damage is the write, not the message. A refusal that has already
+    // moved the branch is not a refusal.
+    let after = ironvcs::core::refs::read_head(temp.path()).unwrap();
+    assert_eq!(
+        before, after,
+        "the merge refused but the branch had already moved"
+    );
+}
+
+#[test]
+fn merging_two_unrelated_histories_is_refused_and_says_so() {
+    let temp = init_test_repo();
+    create_commit(temp.path(), "a.txt", "ours\n", "c0");
+
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    // A second root commit. There is no `checkout --orphan`, so the only way
+    // to get two genuinely unrelated histories into one repository -- which is
+    // what fetching or importing an unrelated repository produces -- is to
+    // write a parentless commit and point a branch at it.
+    let store = ironvcs::storage::ObjectStore::new(temp.path());
+    let head = ironvcs::core::refs::read_head(temp.path()).unwrap();
+    let head_commit = match store
+        .read(&ironvcs::core::ObjectHash::from_hex(head.clone()))
+        .unwrap()
+    {
+        ironvcs::core::Object::Commit(c) => c,
+        other => panic!("HEAD is a {}", other.type_name()),
+    };
+    let orphan = ironvcs::core::Commit::new(
+        head_commit.tree.clone(),
+        vec![],
+        "Someone Else".to_string(),
+        "root of an unrelated history".to_string(),
+        None,
+    );
+    let orphan_hash = store.write(&ironvcs::core::Object::Commit(orphan)).unwrap();
+    ironvcs::core::refs::write_ref(temp.path(), "heads/imported", orphan_hash.as_str()).unwrap();
+
+    let err = ironvcs::commands::merge::execute("imported".to_string(), None)
+        .expect_err("a merge between unrelated histories was allowed");
+
+    // `suggestions()` and not the rendered message: `Display` for
+    // `LitError::General` is unconditionally "Operation failed", so the
+    // authored text reaches the secure log and no caller. An arm in
+    // `suggestions` is the only thing that makes an error message reachable.
+    let advice = err.suggestions().join(" | ");
+    assert!(
+        advice.contains("point where the two histories meet"),
+        "the refusal did not reach the caller's advice: {}",
+        advice
+    );
+    // The advice must say what state the repository is in. It must NOT say
+    // "no ref has moved", which is what this assertion originally pinned:
+    // that phrasing is false when the refusal is reached through `pull`,
+    // because `pull` fetches first (`pull.rs:9`) and so arrives here with
+    // the objects stored and the remote-tracking ref already moved. The
+    // negative assertion is the point of this pair -- a test that only
+    // checked for the true clause would pass again the moment someone
+    // reinstated the convenient false one alongside it.
+    assert!(
+        advice.contains("the branch you are on has not moved"),
+        "the advice does not say what state the repository is in: {}",
+        advice
+    );
+    assert!(
+        !advice.contains("no ref has moved"),
+        "the advice claims no ref moved, which is false when this refusal is reached through `pull`: {}",
+        advice
+    );
+
+    assert_eq!(
+        head,
+        ironvcs::core::refs::read_head(temp.path()).unwrap(),
+        "the merge refused but the branch had already moved"
+    );
+}

@@ -218,7 +218,11 @@ fn verify_objects(
         results.push(VerifyResult {
             check: "object_hashes".to_string(),
             status: "ok".to_string(),
-            details: Some(format!("All {} objects verified", count)),
+            // "objects" meant loose objects all along: the walk above reads
+            // `objects/` and nothing else, so a packed object is neither
+            // checked nor counted. Saying so costs one clause and stops a
+            // caller reading this as a whole-repository guarantee.
+            details: Some(format!("All {} loose objects verified", count)),
         });
     }
 
@@ -310,53 +314,120 @@ fn verify_dag(
 
     let mut visited = std::collections::HashSet::new();
     let mut missing_parents = Vec::new();
+    let mut unreadable_commits = Vec::new();
 
     for r in &heads {
         let hash = &r.hash;
-        walk_commit_dag(store, hash, &mut visited, &mut missing_parents);
+        walk_commit_dag(
+            store,
+            hash,
+            &mut visited,
+            &mut missing_parents,
+            &mut unreadable_commits,
+        );
     }
 
-    if missing_parents.is_empty() {
-        Ok(VerifyResult {
+    if missing_parents.is_empty() && unreadable_commits.is_empty() {
+        return Ok(VerifyResult {
             check: "dag_connectivity".to_string(),
             status: "ok".to_string(),
             details: Some(format!(
-                "DAG is connected ({} commits reachable)",
-                visited.len()
+                "DAG is connected ({} commits reachable from {} head(s))",
+                visited.len(),
+                heads.len()
             )),
-        })
-    } else {
-        Ok(VerifyResult {
-            check: "dag_connectivity".to_string(),
-            status: "error".to_string(),
-            details: Some(format!(
-                "{} missing parent commit(s)",
-                missing_parents.len()
-            )),
-        })
+        });
     }
+
+    // Both conditions get said, and the count is reported as a floor rather
+    // than a total when the walk stopped early, because a caller comparing it
+    // against `objects_checked` would otherwise read the shortfall as a second
+    // finding.
+    let mut details = String::new();
+    if !missing_parents.is_empty() {
+        details.push_str(&format!(
+            "{} parent commit(s) are named by a commit here but are not in this repository, so part of the history is unreachable. ",
+            missing_parents.len()
+        ));
+    }
+    if !unreadable_commits.is_empty() {
+        details.push_str(&format!(
+            "{} reachable commit(s) are present but could not be read back, so the walk stopped at each of them: {} commit(s) reached is a lower bound, not a total, and anything only behind them has not been checked. The reason for each is in the server log. ",
+            unreadable_commits.len(),
+            visited.len()
+        ));
+    }
+    details.push_str("Damaged or absent objects have to be restored or refetched.");
+
+    Ok(VerifyResult {
+        check: "dag_connectivity".to_string(),
+        status: "error".to_string(),
+        details: Some(details),
+    })
 }
 
+/// Walk the commit DAG from one head, recording what it could not read.
+///
+/// The read used to be `if let Ok(Object::Commit(commit)) = store.read(...)`
+/// with no `else`, which gave an unreadable commit exactly the same effect as
+/// a root commit: no parents, walk over. The whole purpose of this function is
+/// to find damage, and it was structurally unable to report the one kind of
+/// damage it was most likely to hit first.
+///
+/// What that produced was not a missed finding but a false one. `verify_dag`
+/// has only ever concluded from `missing_parents`, and a parent is "missing"
+/// only when its *child* was read well enough to name it. An unreadable commit
+/// names nothing, so the walk stopped there with `missing_parents` empty and
+/// the check reported "DAG is connected (N commits reachable)" -- a positive
+/// statement about connectivity, derived from a walk that had stopped, with N
+/// counting only the part it got through.
+///
+/// `unreadable` is kept separate from `missing` because the two call for
+/// different work: a missing object has to be refetched from somewhere that
+/// still has it, while an object that is present and will not read back is a
+/// damaged local file, which is also the case where `objects_checked` and the
+/// reachable count disagree.
+///
+/// `visited` is still marked before the read, so a cycle cannot recurse
+/// forever. That means an unreadable commit is counted as reached, which is
+/// why `verify_dag` reports the count as a floor rather than a total whenever
+/// this list is non-empty.
 fn walk_commit_dag(
     store: &ObjectStore,
     hash: &str,
     visited: &mut std::collections::HashSet<String>,
     missing: &mut Vec<String>,
+    unreadable: &mut Vec<String>,
 ) {
-    if visited.contains(hash) {
+    if !visited.insert(hash.to_string()) {
         return;
     }
-    visited.insert(hash.to_string());
 
     let hash_obj = ObjectHash::from_hex(hash.to_string());
-    if let Ok(Object::Commit(commit)) = store.read(&hash_obj) {
-        for parent in &commit.parents {
-            let parent_str = parent.to_string();
-            if store.exists(parent) {
-                walk_commit_dag(store, &parent_str, visited, missing);
-            } else {
-                missing.push(parent_str);
+    match store.read(&hash_obj) {
+        Ok(Object::Commit(commit)) => {
+            for parent in &commit.parents {
+                let parent_str = parent.to_string();
+                if store.exists(parent) {
+                    walk_commit_dag(store, &parent_str, visited, missing, unreadable);
+                } else {
+                    missing.push(parent_str);
+                }
             }
+        }
+        Ok(other) => {
+            eprintln!(
+                "verify: {} is reachable as a commit but is a {}",
+                hash,
+                other.type_name()
+            );
+            unreadable.push(hash.to_string());
+        }
+        Err(e) => {
+            // Authored sentence to the caller, foreign text to the log, as
+            // `unreadable()` above explains for the other checks.
+            eprintln!("verify: commit {} could not be read: {}", hash, e);
+            unreadable.push(hash.to_string());
         }
     }
 }

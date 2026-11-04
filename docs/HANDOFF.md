@@ -14,6 +14,139 @@ likely to need, and because §-1's blocker is still open underneath it.
 
 ---
 
+## -3. The swallowed read, and why it is a shape rather than a bug (2026-11-03, 3.0.0)
+
+Walks over the object graph in this codebase come in two kinds. Some read a
+commit with `match`/`?` and propagate a failure. The rest decline the error
+channel, in one of exactly two idioms -- `if let Ok(Object::Commit(c)) =
+store.read(..)` with no `else`, or `match store.read(..) { Ok(Object::Commit(c))
+=> .., _ => break }` -- and **so far every one of those has turned out to carry
+a defect, while none of the propagating ones has.** The defect is not near the
+swallow, it is the swallow: a traversal that cannot report an unreadable node
+cannot distinguish "I finished" from "I stopped", and each of these functions
+returns a value whose meaning depends entirely on that distinction.
+
+The two idioms are greppable, which is the useful part -- this is a shape you
+can enumerate rather than a bug you have to find:
+
+```bash
+grep -rn "if let Ok(Object::Commit" src/
+grep -rn -B3 "_ => break" src/commands/
+```
+
+### What it cost in `merge`
+
+`find_merge_base` returns `Option<ObjectHash>`. Both of its BFS frontiers read
+parents through `if let Ok(Object::Commit(commit)) = store.read(hash)`. An
+unreadable commit therefore looked exactly like a root commit: no parents, walk
+over. The frontier drained, the function returned `Ok(None)`, and `merge` and
+`converge` both wrote `None => None` and merged **with no base at all**.
+
+That last step is the one worth stating plainly, because it is not a degraded
+merge. With no base, `merge_trees` reaches `merge_file_entry`'s
+`(None, None, Some(_))` arm for a file one side deleted -- which is
+indistinguishable, without a base, from a file the other side added -- marks it
+`Added`, and `merge_trees` pushes it into the merged tree. The result is
+`merged: true, has_conflicts: false`. **Every deletion on either side is
+reverted, and the command reports a clean merge.** `converge` does it on an
+agent's behalf with no human in the loop.
+
+Three lines below the swallow, the same function already returns `Err` for
+exceeding a 10,000-deep search -- a condition strictly less serious than a
+corrupt object graph. The error channel was there and in use.
+
+### What it cost in `verify`
+
+Same read, worse irony. `verify_dag` concluded only from `missing_parents`, and
+that list can only be populated by a commit that *was* read, because an
+unreadable commit names no parents. A corrupt commit therefore produced an
+empty findings list and the sentence `DAG is connected (2 commits reachable)` --
+driven, not inferred, against the unfixed binary in a two-commit repository
+whose first commit had been overwritten. An integrity checker reporting
+connectivity from a walk that stopped.
+
+### Three things this cost me, recorded because the reasoning was the expensive part
+
+**1. Tracing the arm I expected instead of the arms that exist.** I first
+ranked this tier 2, having traced `merge_file_entry`'s
+`(None, Some(o), Some(t))` arm to `handle_content_conflict` and concluded
+"add/add conflict on every differing file: loud and wrong, not quiet and
+wrong." The disconfirming arms -- `(None, Some(_), None)` and
+`(None, None, Some(_))`, both returning `Added` with no conflicts -- were two
+lines above the one I read, in my own grep output. A match on three `Option`s
+has eight arms and the dangerous ones are where something is *absent*. An
+unanchored review caught it; a review handed my conclusion would have returned
+it confirmed.
+
+**2. The obvious reproduction does not reproduce.** The intersection check in
+`find_merge_base` compares **hashes before reading**, so corrupting the merge
+base itself returns it anyway -- both frontiers enqueue that hash, side B finds
+it in side A's visited set -- and `get_commit_tree` then fails loudly on it.
+That path was always correct. The hole has to be on *one* branch's path with
+the real base behind it, so that side's walk dies before reaching it:
+
+```
+c0  {a.txt, gone.txt}          <- the true merge base
+ | | c1  c3  (feature: adds f.txt)  <- c1 is corrupted
+ |
+c2  (main, HEAD: deletes gone.txt)
+```
+
+Had I written the obvious fixture, it would have passed, and the honest
+conclusion from a passing test would have been that the bug was not real.
+**Trace the control flow to the specific state before building the fixture
+meant to produce it.** The detail that inverted the whole test design was four
+lines long.
+
+**3. A test that looks in the wrong place is worse than no test.** My first
+`converge` test asserted `gone.txt` was absent from disk -- the shape `merge`'s
+own test uses, because `merge` restores the worktree. It went **green against
+the bug**, because `converge` writes the merge commit and never touches the
+worktree. The resurrected file was in HEAD's tree the whole time: real damage,
+invisible to the assertion, surfacing at the next checkout. The assertion now
+reads the committed tree. This was caught only by running the test against the
+unfixed code first, which is the entire argument for doing that every time:
+a check is only evidence once something in the same harness has been made to
+fail.
+
+### A suggestion arm that promised a refusal nobody had implemented
+
+`errors.rs` has carried advice for "share no common commit" since before this
+commit, ending: "`merge` is also refused between unrelated histories; there is
+no `--allow-unrelated` equivalent." It was written when only `rebase` refused.
+`merge` and `converge` merged happily. The arm is now neutral about which
+command the caller ran, and the claim is true.
+
+This is the second time this release a documented guarantee turned out to be
+documentation only. **A suggestion arm that makes a checkable claim about what
+a command accepts or refuses is an untested assertion** living in a string
+literal, and it should have a test pinning it -- which both of these now do.
+
+### What is left of the shape
+
+Fixed here: `find_merge_base` (both frontiers), `is_ancestor`,
+`walk_commit_dag`, and `converge --dry-run`'s `.unwrap_or(false)`.
+
+Still open, verified by the greps above as of this commit -- six sites in three
+commands, and note the line numbers drift, so re-grep rather than trusting
+these:
+
+| Site | Idiom | Consequence |
+| --- | --- | --- |
+| `bisect.rs:174` | `_ => break` | The commit range is silently short, so bisect can name a culprit that is merely the last commit it could read. It should refuse. |
+| `blame.rs:48`, `:57`, `:96` | `_ => break`, `if let Ok` ×2 | Lines go unattributed rather than misattributed, which is the mildest of the set -- but `blame` says nothing about having stopped. |
+| `search.rs:161`, `:226` | `_ => break` | Results are silently truncated. Wants a `truncated` field, copying `log.rs:55`, plus the `read_head` → `total: 0` path. |
+
+My own earlier note on this had `bisect.rs:158` and `blame.rs:40`, and claimed
+one site in `blame` where there are three. Both were stale within a day. The
+grep is the record; a line number in prose is a snapshot.
+
+Also open and worth saying out loud: **`converge` had no tests at all** before
+this commit, and it is the only merge path in the tool with no human looking at
+the result. It now has two.
+
+---
+
 ## -2. The rename to IronVCS, and the compatibility contract (2026-10-30, 3.0.0)
 
 This section exists mostly to write down one thing that is otherwise only in a
@@ -3652,6 +3785,18 @@ the CLI, the test repository's configured `key_file` did not exist, so
 `EncryptionKey::load` was never reached — the run proved nothing, in either
 direction, and was briefly reported as proof. Before trusting a negative result,
 confirm the code path you think you are exercising actually runs.
+
+**A green test can be a test pointed at the wrong artifact.** A `converge`
+regression test asserted a resurrected file was absent from the *working tree*,
+copying the shape of `merge`'s test. `converge` never writes the worktree, so
+the test passed against the live bug while the file sat in the committed tree.
+Both the fixture and the assertion have to be driven against the unfixed code
+before either is trusted.
+
+**A BFS can answer before it reads.** `find_merge_base` compares hashes against
+the opposite frontier's visited set *before* reading the object, so the obvious
+"corrupt the merge base" fixture does not reproduce a merge-base failure at
+all. Read the control flow down to the state you are trying to create.
 
 ---
 

@@ -3,7 +3,7 @@
 /// Implements recursive 3-way merge with structured conflict output.
 /// Supports strategies: recursive (default), ours, theirs.
 use crate::core::diff::{myers_diff, DiffOp};
-use crate::core::{Object, ObjectHash, Tree, TreeEntry};
+use crate::core::{Commit, Object, ObjectHash, Tree, TreeEntry};
 use crate::storage::ObjectStore;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -92,6 +92,37 @@ pub struct ConflictRegion {
 }
 
 /// Find the common ancestor (merge base) between two commits
+/// Read a commit that an ancestry walk has reached, or say why it could not.
+///
+/// Both walks below used `if let Ok(Object::Commit(commit)) = store.read(hash)`
+/// with no `else`, which turns every unreadable or wrong-typed object into
+/// "this commit has no parents". A walk that cannot report an unreadable node
+/// cannot distinguish "I finished" from "I stopped", and both of these walks
+/// answer questions where the difference decides whether a merge happens:
+/// `find_merge_base` reports no common ancestor, and `is_ancestor` reports not
+/// an ancestor. Three lines from the swallow, the same function already fails
+/// loudly on a depth limit -- a condition strictly less serious than a damaged
+/// object graph.
+///
+/// There is no shallow clone or graft in this tool, so every parent named by a
+/// reachable commit is supposed to be present. An absent or unreadable one is
+/// damage, not a boundary, and is reported as such.
+fn read_commit_in_walk(store: &ObjectStore, hash: &ObjectHash) -> Result<Commit, String> {
+    match store.read(hash) {
+        Ok(Object::Commit(commit)) => Ok(commit),
+        Ok(other) => Err(format!(
+            "Walking the history reached {}, which is a {} and not a commit, so the ancestry of these branches cannot be compared. The object graph is damaged; `verify` reports what is reachable.",
+            hash.short(),
+            other.type_name()
+        )),
+        Err(e) => Err(format!(
+            "Commit {} is part of this history and could not be read ({}), so the ancestry of these branches cannot be compared. The object graph is damaged; `verify` reports what is reachable.",
+            hash.short(),
+            e
+        )),
+    }
+}
+
 pub fn find_merge_base(
     store: &ObjectStore,
     commit_a: &ObjectHash,
@@ -118,11 +149,10 @@ pub fn find_merge_base(
             }
             visited_a.insert(key, depth);
 
-            if let Ok(Object::Commit(commit)) = store.read(hash) {
-                for parent in &commit.parents {
-                    if !visited_a.contains_key(&parent.to_string()) {
-                        next_a.push(parent.clone());
-                    }
+            let commit = read_commit_in_walk(store, hash)?;
+            for parent in &commit.parents {
+                if !visited_a.contains_key(&parent.to_string()) {
+                    next_a.push(parent.clone());
                 }
             }
         }
@@ -140,11 +170,10 @@ pub fn find_merge_base(
             }
             visited_b.insert(key, depth);
 
-            if let Ok(Object::Commit(commit)) = store.read(hash) {
-                for parent in &commit.parents {
-                    if !visited_b.contains_key(&parent.to_string()) {
-                        next_b.push(parent.clone());
-                    }
+            let commit = read_commit_in_walk(store, hash)?;
+            for parent in &commit.parents {
+                if !visited_b.contains_key(&parent.to_string()) {
+                    next_b.push(parent.clone());
                 }
             }
         }
@@ -158,6 +187,38 @@ pub fn find_merge_base(
     }
 
     Ok(None) // No common ancestor
+}
+
+/// The merge base, or a refusal naming the two commits.
+///
+/// `find_merge_base` answering `None` means the two commits have no ancestor
+/// in common, and the only honest thing a merge can do with that is decline.
+/// Every caller instead wrote `None => None` and merged with no base at all,
+/// which is not a degraded merge -- it is a different operation. With no base,
+/// `merge_trees` sees a file one side deleted as a file the other side added
+/// (`merge_file_entry`'s `(None, None, Some(_))` arm), marks it `Added`, puts
+/// it in the merged tree, and reports `merged: true, has_conflicts: false`.
+/// Every deletion on either side is reverted, cleanly and silently, and
+/// `converge` does it with no human in the loop.
+///
+/// `rebase`'s `fork_point` was the one caller that already refused, and
+/// `LitError::suggestions` has carried an arm for its wording since before
+/// this commit -- an arm whose last line told the reader that `merge` is
+/// refused between unrelated histories too. It was not. The guard phrase is
+/// shared deliberately so that one arm covers all of them.
+pub fn require_merge_base(
+    store: &ObjectStore,
+    ours: &ObjectHash,
+    theirs: &ObjectHash,
+) -> Result<ObjectHash, String> {
+    match find_merge_base(store, ours, theirs)? {
+        Some(base) => Ok(base),
+        None => Err(format!(
+            "{} and {} share no common commit, so there is no base to merge them against",
+            ours.short(),
+            theirs.short()
+        )),
+    }
 }
 
 /// Check if commit_a is an ancestor of commit_b (for fast-forward detection)
@@ -181,10 +242,9 @@ pub fn is_ancestor(
         if !visited.insert(key) {
             continue;
         }
-        if let Ok(Object::Commit(commit)) = store.read(&hash) {
-            for parent in &commit.parents {
-                queue.push(parent.clone());
-            }
+        let commit = read_commit_in_walk(store, &hash)?;
+        for parent in &commit.parents {
+            queue.push(parent.clone());
         }
     }
 
