@@ -221,7 +221,7 @@ cargo test -- --test-threads=1
 3. **ARCHITECTURE.md** - Detailed technical design
 4. **EXAMPLES.md** - Usage examples and workflows
 5. **TESTING.md** - Testing guide and procedures
-6. **.litconfig.example** - Sample configuration
+6. **.ironvcsconfig.example** - Sample network policy
 7. **LICENSE** - AGPL-3.0-or-later
 
 ## Known Limitations
@@ -297,7 +297,7 @@ target/release/lit          # Linux/macOS
 ### Setup
 ```bash
 # Copy example config
-cp .litconfig.example ~/.litconfig
+cp .ironvcsconfig.example ~/.ironvcsconfig
 
 # Edit configuration
 # Add your intranet networks and hosts

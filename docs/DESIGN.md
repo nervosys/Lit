@@ -117,7 +117,7 @@ Carried forward from the existing architecture — all cryptographic primitives 
 | **Merge**            | Not implemented              | ✅ Full 3-way merge with auto-resolution strategies                              |
 | **Diff**             | Not implemented              | ✅ Line-level diff                                                               |
 | **Push/Pull/Clone**  | Stubs                        | ✅ Full implementation over HTTPS, SSH, IronVCS://, stdio                            |
-| **Config**           | Home-dir only (`~/.lit/`)    | ✅ Repo-local `.ironvcs/config.toml` + global `~/.litconfig.toml`, env var overrides |
+| **Config**           | Home-dir only (`~/.lit/`)    | ✅ Repo-local `.ironvcs/config.toml` + global `~/.ironvcsconfig.toml`, env var overrides |
 | **Concurrency**      | Single-threaded command exec | ✅ File-level locking, lock-free reads, parallel object I/O                      |
 | **Object storage**   | Loose objects only           | Loose objects (packfiles planned)                                               |
 | **Batch operations** | One file/command at a time   | ✅ JSONL stdin batch mode for all mutating operations                            |
@@ -533,7 +533,7 @@ When multiple agents work on the same codebase (via `ironvcs serve`):
 1. Command-line arguments     (highest priority)
 2. Environment variables      (IRONVCS_*, e.g., IRONVCS_OUTPUT=json; legacy LIT_* names are still read)
 3. Repo-local config          (.ironvcs/config.toml)
-4. User global config         (~/.litconfig.toml)
+4. User global config         (~/.ironvcsconfig.toml)
 5. System config              (/etc/lit/config.toml)
 6. Built-in defaults          (lowest priority)
 ```

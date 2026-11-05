@@ -1,0 +1,73 @@
+# IronVCS LAN policy file
+# Place this file at ~/.ironvcsconfig
+#
+# This is the network policy: who this machine may reach over the native
+# transport. It is a different file from ~/.ironvcsconfig.toml, which is the
+# general configuration -- same stem, different extension, different parser.
+#
+# The section headings are required. Settings at the top of the file, with no
+# heading above them, are the layout this file used previously, and are
+# refused with a message naming where to move them.
+#
+# ~/.litconfig is still read if it already exists, so an existing install
+# keeps working without being touched.
+
+[network]
+# Whitelist of allowed intranet IP ranges (CIDR notation)
+# Default private network ranges
+allowed_networks = [
+    "10.0.0.0/8",        # Class A private network
+    "172.16.0.0/12",     # Class B private network
+    "192.168.0.0/16",    # Class C private network
+]
+
+# Specific allowed hosts/domains for your intranet
+# Add your organization's internal Git servers here
+allowed_hosts = [
+    # Examples:
+    # "git.internal.company.com",
+    # "repo.intranet.local",
+    # "192.168.1.100",
+]
+
+[security]
+# Enable audit logging of all network operations
+audit_log = true
+
+# Path to audit log file
+# Use ~ for home directory
+audit_log_path = "~/.ironvcs/audit.log"
+
+# =============================================================================
+# Environment Variables (set via install.ps1 / install.sh, not this file)
+# =============================================================================
+#
+# IronVCS-specific. Every name below also works with a LIT_ prefix instead of
+# IRONVCS_ -- the two are mapped one-for-one, so a script written against the
+# old names keeps working:
+#   IRONVCS_OUTPUT            Output format: json | human | msgpack (default: json)
+#   IRONVCS_PASSPHRASE        Encryption passphrase (sensitive)
+#   IRONVCS_PASSPHRASE_FILE   Path to file containing passphrase
+#   IRONVCS_TOKEN             Bearer token for `ironvcs serve` (sensitive)
+#   IRONVCS_SERVER_PASSWORD   Account password for `ironvcs server user add|password`
+#                             (sensitive). There is no --password flag: a command
+#                             argument is visible in the process table. Prefer
+#                             --password-file or --password-stdin.
+#
+# Self-hosted server (`ironvcs server serve`) is configured by CLI flags, not
+# by this file — see docs/SELF_HOSTING.md. This file cannot change what the
+# server binds to, its TLS material, its accounts, its sessions or its audit
+# settings. Its state lives at:
+#   ~/.ironvcs/server/users.json   Account store (owner-only)
+#   ~/.ironvcs/audit.log           Audit log, unless --audit-log overrides it
+#
+# OpenTelemetry (configured during installation, stored user-scoped):
+#   OTEL_EXPORTER_OTLP_ENDPOINT    OTLP collector endpoint
+#   OTEL_EXPORTER_OTLP_PROTOCOL    Export protocol (http/protobuf)
+#   OTEL_EXPORTER_OTLP_HEADERS     Auth header (sensitive — Bearer token)
+#   OTEL_SERVICE_NAME               Service identifier
+#
+# Windows:  Set at User scope via [Environment]::SetEnvironmentVariable()
+# Linux/macOS: Stored in ~/.config/lit/env (mode 600), sourced by shell profile
+#              (still the legacy directory name: a shell profile already
+#              sources that path, so renaming it is a separate change)

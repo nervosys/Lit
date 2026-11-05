@@ -271,6 +271,94 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The sample network policy could not be parsed by the code that reads it,
+  and the installers copied it into place.** `NetworkConfig` kept
+  `allowed_networks`, `allowed_hosts`, `audit_log` and `audit_log_path` as
+  top-level fields. `.ironvcsconfig.example` -- then `.litconfig.example` --
+  put them under `[network]` and `[security]`, which is also the shape
+  `docs/QUICKSTART.md`, `docs/DEPLOYMENT.md`, `docs/PROJECT_SUMMARY.md` and
+  `docs/EXAMPLES.md` all tell an operator to write, and the shape the dotted
+  keys `config get` accepts (`network.allowed_hosts`,
+  `security.network_audit_log`) have always implied. Deserializing a sectioned
+  file into the flat struct cannot succeed, so `cp .litconfig.example
+  ~/.litconfig` -- step one of the quickstart, and what `install.sh` and
+  `install.ps1` did unprompted -- produced a file that made `remote add`,
+  `config show` and `config get` fail with `missing field
+  'allowed_networks'`: a field name that appears nowhere in the file the
+  operator was handed.
+
+  The struct is now sectioned, so the documented and shipped shape is the one
+  that parses.
+
+  **The dangerous direction was the other one.** The flat layout is the only
+  shape that can be in service today, precisely because a sectioned file
+  never parsed. Sectioning the struct the obvious way -- `#[serde(default)]`
+  on the two new section fields -- would have made such a file parse
+  *successfully*: its top-level keys become unknown fields, serde discards
+  unknown fields by default, both sections are then missing, and the defaults
+  fill them in. An operator who had narrowed `allowed_networks` or listed
+  only specific internal hosts would have been silently moved to the default
+  three RFC1918 ranges, with the file on disk still saying what they intended
+  and nothing reported. `deny_unknown_fields` keeps it loud, and the parse
+  failure now names the settings to move and the headings to move them under.
+  The test that matters here asserts a flat file does **not** come back as the
+  defaults, not merely that it errors.
+
+- **A fresh install guaranteed the rename could never take effect.**
+  `config_path` prefers `.ironvcsconfig` and falls back to `.litconfig` only
+  when one already exists -- but `install.sh` and `install.ps1` both wrote
+  `~/.litconfig` unconditionally, so every installed machine created the
+  legacy name and then kept reading it forever. The new-name-first precedence
+  was unreachable for anyone who ran the installer. They now write
+  `~/.ironvcsconfig`.
+
+  They also no longer write anything at all when `~/.litconfig` is present.
+  Creating the new name beside an existing legacy file would take precedence
+  over it, which would have replaced a policy someone wrote with the sample
+  one, silently -- the same failure as above arriving by a different route.
+  The installer says the legacy file was found, left alone, and how to move
+  it.
+
+- **The LAN policy loader had no tests, and could not have had any.**
+  `config_path` builds on `dirs::home_dir()`, which on Windows resolves the
+  Profile known folder and ignores `HOME` and `USERPROFILE`, so nothing
+  reachable only through `load()` can be exercised without writing into the
+  real user's home directory. That is why an unparseable sample config
+  shipped: there was no way to write a test that fed a file to the parser.
+  `load_from(path)` and `parse(content, path)` are now split out, and the
+  cases that matter have tests: the documented sectioned layout, a flat file
+  refused and not defaulted, a one-section file taking defaults for the
+  other, an unrecognised key refused rather than ignored, a missing file
+  yielding the defaults, and an unreadable file refused with its own name in
+  the message.
+
+- **`docs/NIST_800-171.md` credited a control to the wrong file.** Row
+  03.04.01/03.04.02 read "Server configuration is explicit CLI flags plus
+  `~/.litconfig`; both are checkpointable." `NetworkValidator::new` has
+  exactly one call site in the crate -- `remote add` -- and no server route
+  reaches it, so the LAN policy file is not an input to server behaviour at
+  all; `GET /api/v1/config` reads it only to render it. Meanwhile the file
+  that *does* supply defaults to served commits and merges, the general
+  `~/.ironvcsconfig.toml`, went unmentioned. The row now distinguishes the
+  three, and "both are checkpointable" is gone because nothing supported it.
+
+- **Two "Global Configuration" headings sat above `[network]` blocks.**
+  `docs/DEPLOYMENT.md` and `docs/ARCHITECTURE.md` each labelled the LAN policy
+  file as the global configuration; they are different files with the same
+  stem, distinguished only by a `.toml` extension. Both now name both.
+
+- **`docs/EXAMPLES.md` told the operator to copy a file from a directory it
+  has never been in** -- `cp ~/.litconfig.example ~/.litconfig`, when the
+  sample ships at the repository root. Unrunnable as written, independently of
+  the rename.
+
+- **The sample config documented an environment variable that does not
+  exist.** It listed `LIT_API_TOKEN` as the bearer token for the server. The
+  variable is `IRONVCS_TOKEN`, and the legacy spelling `LIT_*` is a mechanical
+  one-for-one prefix swap, so `LIT_API_TOKEN` is not a name under either
+  scheme. The sample now lists the `IRONVCS_*` names and states the prefix
+  rule once.
+
 - **Every guess against a legacy key file reset the rate limiter meant to slow
   it.** A key file of 17 bytes -- salt and a version byte, the format before
   verification hashes -- has no stored material to compare a derived key

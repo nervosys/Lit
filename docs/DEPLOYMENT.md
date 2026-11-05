@@ -55,8 +55,8 @@ cargo install --path .
 
 #### Step 3: Configure
 ```bash
-cp .litconfig.example ~/.litconfig
-# Edit ~/.litconfig with your settings
+cp .ironvcsconfig.example ~/.ironvcsconfig
+# Edit ~/.ironvcsconfig with your settings
 ```
 
 ### Method 3: Binary Distribution
@@ -81,9 +81,10 @@ For air-gapped environments:
 
 ## Configuration
 
-### Global Configuration
+### Network Policy
 
-Create `~/.litconfig`:
+Create `~/.ironvcsconfig` (the LAN policy file -- a different file from
+`~/.ironvcsconfig.toml`, which holds the general configuration):
 
 ```toml
 [network]
@@ -133,16 +134,16 @@ audit_log_path = "~/.ironvcs/audit.log"  # ~/.lit/ is still read if it already e
 4. **Update Configuration**
    ```bash
    # Edit configuration
-   notepad ~/.litconfig      # Windows
-   nano ~/.litconfig         # Linux
-   vim ~/.litconfig          # Advanced users
+   notepad ~/.ironvcsconfig      # Windows
+   nano ~/.ironvcsconfig         # Linux
+   vim ~/.ironvcsconfig          # Advanced users
    ```
 
 ### Security Hardening
 
 #### File Permissions (Linux/macOS)
 ```bash
-chmod 600 ~/.litconfig
+chmod 600 ~/.ironvcsconfig
 chmod 700 ~/.ironvcs/
 ```
 
@@ -363,7 +364,7 @@ rsync -av ~/project/.ironvcs /backup/location/
 #### Configuration
 ```bash
 # Backup configuration
-cp ~/.litconfig ~/backups/.litconfig.$(date +%Y%m%d)
+cp ~/.ironvcsconfig ~/backups/.ironvcsconfig.$(date +%Y%m%d)
 ```
 
 ## Troubleshooting
@@ -385,7 +386,7 @@ ironvcs init
 #### "Host not in allowed list"
 **Solution**: Add host to configuration
 ```bash
-# Edit ~/.litconfig
+# Edit ~/.ironvcsconfig
 # Add host to [network] allowed_hosts
 ```
 
@@ -523,7 +524,8 @@ host.
 
 ### File Locations
 - **Binary**: `~/.cargo/bin/lit`
-- **Config**: `~/.litconfig`
+- **Network policy**: `~/.ironvcsconfig` (`~/.litconfig` is still read if it already exists)
+- **General config**: `~/.ironvcsconfig.toml` (`~/.litconfig.toml` likewise)
 - **Audit Log**: `~/.ironvcs/audit.log`
 - **Repository**: `.ironvcs/` in project root
 

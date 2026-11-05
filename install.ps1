@@ -50,21 +50,40 @@ else {
 Write-Host ""
 Write-Host "Setting up configuration..." -ForegroundColor Yellow
 
-$configPath = Join-Path $env:USERPROFILE ".litconfig"
+$configPath = Join-Path $env:USERPROFILE ".ironvcsconfig"
+$legacyConfigPath = Join-Path $env:USERPROFILE ".litconfig"
 
+# This used to write .litconfig unconditionally. The loader prefers
+# .ironvcsconfig and falls back to .litconfig only when one already exists, so
+# installing the legacy name meant the new name could never win: every
+# installed machine kept using the old path forever, and the rename never
+# actually took effect for anyone who ran this script.
+#
+# Writing the new name has its own hazard in the other direction. A machine
+# with an existing .litconfig is being read from that file today; creating
+# .ironvcsconfig alongside it would take precedence and silently replace a
+# policy someone wrote with the sample one. So a legacy file is left exactly
+# as it is, and said out loud.
 if (Test-Path $configPath) {
     Write-Host "⚠ Configuration already exists at $configPath" -ForegroundColor Yellow
     $response = Read-Host "Overwrite? (y/N)"
     if ($response -eq 'y' -or $response -eq 'Y') {
-        Copy-Item ".litconfig.example" $configPath -Force
+        Copy-Item ".ironvcsconfig.example" $configPath -Force
         Write-Host "✓ Configuration file updated" -ForegroundColor Green
     }
     else {
         Write-Host "Keeping existing configuration" -ForegroundColor Yellow
     }
 }
+elseif (Test-Path $legacyConfigPath) {
+    Write-Host "⚠ Found an existing configuration at $legacyConfigPath" -ForegroundColor Yellow
+    Write-Host "  It is still read, so it has been left alone and nothing was written."
+    Write-Host "  Writing $configPath would take precedence over it and replace the"
+    Write-Host "  network policy in that file with the sample one."
+    Write-Host "  To move to the new name yourself: Move-Item $legacyConfigPath $configPath"
+}
 else {
-    Copy-Item ".litconfig.example" $configPath
+    Copy-Item ".ironvcsconfig.example" $configPath
     Write-Host "✓ Configuration file created at $configPath" -ForegroundColor Green
 }
 

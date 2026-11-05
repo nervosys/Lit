@@ -46,8 +46,20 @@ fi
 echo ""
 echo "Setting up configuration..."
 
-CONFIG_PATH="$HOME/.litconfig"
+CONFIG_PATH="$HOME/.ironvcsconfig"
+LEGACY_CONFIG_PATH="$HOME/.litconfig"
 
+# This used to write $HOME/.litconfig unconditionally. The loader prefers
+# .ironvcsconfig and falls back to .litconfig only when one already exists, so
+# installing the legacy name meant the new name could never win: every
+# installed machine kept using the old path forever, and the rename never
+# actually took effect for anyone who ran this script.
+#
+# Writing the new name has its own hazard in the other direction. A machine
+# with an existing ~/.litconfig is being read from that file today; creating
+# ~/.ironvcsconfig alongside it would take precedence and silently replace a
+# policy someone wrote with the sample one. So a legacy file is left exactly
+# as it is, and said out loud.
 if [ -f "$CONFIG_PATH" ]; then
     echo "⚠ Configuration already exists at $CONFIG_PATH"
     read -p "Overwrite? (y/N) " -n 1 -r
@@ -55,11 +67,17 @@ if [ -f "$CONFIG_PATH" ]; then
     if [[ ! $REPLY =~ ^[Yy]$ ]]; then
         echo "Keeping existing configuration"
     else
-        cp .litconfig.example "$CONFIG_PATH"
+        cp .ironvcsconfig.example "$CONFIG_PATH"
         echo "✓ Configuration file created"
     fi
+elif [ -f "$LEGACY_CONFIG_PATH" ]; then
+    echo "⚠ Found an existing configuration at $LEGACY_CONFIG_PATH"
+    echo "  It is still read, so it has been left alone and nothing was written."
+    echo "  Writing $CONFIG_PATH would take precedence over it and replace the"
+    echo "  network policy in that file with the sample one."
+    echo "  To move to the new name yourself: mv $LEGACY_CONFIG_PATH $CONFIG_PATH"
 else
-    cp .litconfig.example "$CONFIG_PATH"
+    cp .ironvcsconfig.example "$CONFIG_PATH"
     echo "✓ Configuration file created at $CONFIG_PATH"
 fi
 

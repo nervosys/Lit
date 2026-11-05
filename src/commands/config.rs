@@ -128,10 +128,11 @@ fn read_key(key: &str, network: &NetworkConfig, airgap: &AirgapConfig) -> Option
         "airgap.allowed_transports" => format!("{:?}", airgap.allowed_transports),
         "airgap.allowed_media" => list(&airgap.allowed_media),
         "airgap.allowed_shares" => list(&airgap.allowed_shares),
-        "network.allowed_networks" => list(&network.allowed_networks),
-        "network.allowed_hosts" => list(&network.allowed_hosts),
-        "security.network_audit_log" => network.audit_log.to_string(),
+        "network.allowed_networks" => list(&network.network.allowed_networks),
+        "network.allowed_hosts" => list(&network.network.allowed_hosts),
+        "security.network_audit_log" => network.security.audit_log.to_string(),
         "security.network_audit_log_path" => network
+            .security
             .audit_log_path
             .clone()
             .unwrap_or_else(|| NONE.to_string()),

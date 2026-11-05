@@ -338,7 +338,7 @@ $ cd classified-project
 $ ironvcs init
 
 # 2. Setup configuration
-$ cp ~/.litconfig.example ~/.litconfig
+$ cp .ironvcsconfig.example ~/.ironvcsconfig   # from the repository root
 # Edit to add your intranet servers
 
 # 3. Create initial structure

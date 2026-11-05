@@ -11,13 +11,106 @@ carries the one blocking item in this document.
 §-2 was added **2026-10-30** for the rename to IronVCS. It is before §-1
 because the compatibility contract in it is the thing another project is most
 likely to need, and because §-1's blocker is still open underneath it.
-§-3 (**2026-11-03**), §-4 and §-5 (both **2026-11-04**) came out of a pass
-over the places this tool states something it has not checked. Each describes
-a *shape* rather than a single bug, and gives the grep that enumerates it, so
-they are first: they are the three patterns most likely to still be present
-somewhere nobody has looked.
+§-3 (**2026-11-03**) and §-4 through §-6 (all **2026-11-04**) came out of a
+pass over the places this tool states something it has not checked. Each
+describes a *shape* rather than a single bug, and gives the grep that
+enumerates it, so they are first: they are the four patterns most likely to
+still be present somewhere nobody has looked. §-5 and §-6 are a pair worth
+reading together -- both are about which way a check that cannot be performed
+should fail.
 
 ---
+
+## -6. The config file nobody could test, and the shape nobody checked (2026-11-04, 3.0.0)
+
+`NetworkConfig` in `src/network/validator.rs` held four top-level fields.
+`.litconfig.example`, shipped at the repository root, put those same fields
+under `[network]` and `[security]`. The two had disagreed for as long as both
+existed, so the sample network policy could not be deserialized by the struct
+that reads it -- and `install.sh`, `install.ps1`, `docs/QUICKSTART.md`,
+`docs/DEPLOYMENT.md`, `docs/PROJECT_SUMMARY.md` and `docs/EXAMPLES.md` all
+told the operator, or simply arranged, for exactly that file to be copied into
+place.
+
+### Why nothing caught it
+
+```
+grep -rn "dirs::home_dir" src/
+```
+
+`config_path` builds its path from `dirs::home_dir()`. On Windows that
+resolves the Profile known folder and **ignores `HOME` and `USERPROFILE`**, so
+a test cannot redirect it. Anything reachable only through `load()` is
+therefore untestable without writing into the real user's home directory, and
+no test did. An untestable loader and a sample file drifted apart with nothing
+in between them.
+
+I confirmed the redirection the expensive way. Trying to settle the question
+by driving the binary, I pointed both variables at a temporary directory and
+put deliberately malformed TOML at `<temp>/.ironvcsconfig`. The command
+returned rc=0 and the default value: the file was never read. **The malformed
+control is the only reason I knew the probe was worthless.** A probe that had
+only tried the valid file would have come back looking like a clean pass, and
+I would have banked a conclusion drawn from a file nothing opened.
+
+### The shape
+
+A config loader whose path is not injectable has no tests by construction, and
+the file it loads is then free to drift from the struct it loads into. Look for
+the pair: a `load()` that both resolves a location and parses, with no
+`load_from`/`parse` seam, and a sample or documented file somewhere else in the
+tree. The fix is the seam, and it has to come first -- changing the format
+without it means shipping the next mismatch just as blind.
+
+### The trap in fixing it, which is worse than the bug
+
+Sectioning the struct the obvious way makes the bug silent instead of loud:
+
+```rust
+#[serde(default)] pub network: NetworkSection,
+#[serde(default)] pub security: SecuritySection,
+```
+
+A file in the old flat layout then parses *successfully*. Its top-level keys
+are unknown to the sectioned struct, serde discards unknown keys by default,
+both sections are missing, and `default` supplies them. An operator who had
+narrowed `allowed_networks` or listed only specific internal hosts would be
+running the permissive three-RFC1918-range default, with the file on disk
+still saying what they intended and nothing reported.
+
+The flat layout is the *only* shape that can be working in service today,
+because a sectioned file never parsed -- so that is not an edge case, it is
+every existing deployment. `#[serde(deny_unknown_fields)]` is what keeps it
+loud. It is load-bearing, not tidiness, and the doc comment on the struct says
+so, because the obvious tidying-up removes it.
+
+The general point, and it is the same one as §-5: when a security control
+cannot be evaluated, the question is which way the unevaluated case fails.
+Here the choice was between a refusal an operator can act on and a silent
+widening of their allowlist. Prefer the refusal, and make it name what to
+change.
+
+### The compatibility fallback was being fed by the installer
+
+`config_path` prefers `.ironvcsconfig` and falls back to `.litconfig` only
+when one already exists. Both installers wrote `~/.litconfig`
+unconditionally. So every installed machine created the legacy name and then
+read it forever: the new-name-first precedence was unreachable for anyone who
+ran the installer, and the rename had quietly not happened for them.
+
+Worth generalising. A "new name first, legacy if present" fallback is only a
+migration if nothing keeps creating the legacy name. Check the writers, not
+just the reader -- an installer, a template, a doc example or a test fixture
+that writes the old name pins the whole system to it. The greps:
+
+```
+grep -rn "litconfig\|\.lit/" install.sh install.ps1
+grep -rn "LEGACY\|CONFIG_FILES\[1\]\|USER_CONFIG_FILES\[1\]" src/
+```
+
+And the reverse hazard, once the installer is fixed: writing the new name
+beside an existing legacy file silently takes precedence over it. The
+installer now refuses to write anything in that case and says why.
 
 ## -5. A security control that ran backwards on the one path it was needed on (2026-11-04, 3.0.0)
 

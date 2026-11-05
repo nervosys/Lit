@@ -361,7 +361,8 @@ my-project/
 ### Global Configuration
 
 ```
-~/.litconfig                     # Global configuration (TOML)
+~/.ironvcsconfig                 # Network policy (TOML, no extension on the name)
+~/.ironvcsconfig.toml            # General configuration
 ~/.ironvcs/                      # `~/.lit/` is still read if it already exists
     └── audit.log               # Network access log
 ```

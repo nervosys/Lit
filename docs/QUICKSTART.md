@@ -17,8 +17,8 @@
 
 3. Configure your intranet settings:
    ```bash
-   cp .litconfig.example ~/.litconfig
-   # Edit ~/.litconfig to add your intranet networks and hosts
+   cp .ironvcsconfig.example ~/.ironvcsconfig
+   # Edit ~/.ironvcsconfig to add your intranet networks and hosts
    ```
 
 ### Basic Workflow
@@ -166,7 +166,7 @@ IronVCS enforces strict network access controls:
 
 ### Configuration
 
-Edit `~/.litconfig`:
+Edit `~/.ironvcsconfig`:
 
 ```toml
 [network]
@@ -243,11 +243,11 @@ Make sure you're in a directory initialized with `ironvcs init`.
 
 ### "Host not in allowed list"
 
-Add the host to `~/.litconfig` under `[network] allowed_hosts`.
+Add the host to `~/.ironvcsconfig` under `[network] allowed_hosts`.
 
 ### "IP address not in allowed network range"
 
-Add the appropriate CIDR range to `~/.litconfig` under `[network] allowed_networks`.
+Add the appropriate CIDR range to `~/.ironvcsconfig` under `[network] allowed_networks`.
 
 ### Check Configuration
 
