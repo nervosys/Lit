@@ -74,6 +74,18 @@ pub fn execute_at(
                 entries,
             })
         }
+        Object::Model(model) => Ok(ShowResponse::Blob {
+            hash: hash.to_string(),
+            size: model.size.try_into().map_err(|_| "Model too large")?,
+            content: None,
+            is_binary: true,
+        }),
+        Object::Chunk(bytes) => Ok(ShowResponse::Blob {
+            hash: hash.to_string(),
+            size: bytes.len(),
+            content: None,
+            is_binary: true,
+        }),
         Object::Blob(blob) => {
             let content = std::str::from_utf8(&blob.content)
                 .map(|s| s.to_string())

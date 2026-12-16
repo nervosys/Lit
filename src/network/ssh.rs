@@ -202,6 +202,14 @@ impl SshPipe {
                 .with_extension(std::env::consts::EXE_EXTENSION)
         };
 
+        Self::open_local_with_binary(repo_path, &lit_exe)
+    }
+
+    /// Run the local pipe against a specific build, including Cargo integration tests.
+    pub fn open_local_with_binary(
+        repo_path: &std::path::Path,
+        lit_exe: &std::path::Path,
+    ) -> Result<Self, String> {
         if !lit_exe.exists() {
             return Err(format!(
                 "lit binary not found at {}. Run `cargo build` first.",

@@ -171,7 +171,8 @@ pub fn walk_commit_graph(
             Object::Tag(tag) => {
                 to_visit.push(tag.target.clone());
             }
-            Object::Blob(_) => {}
+            Object::Model(model) => to_visit.extend(model.chunks.iter().cloned()),
+            Object::Blob(_) | Object::Chunk(_) => {}
         }
     }
 

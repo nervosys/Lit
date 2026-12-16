@@ -123,6 +123,10 @@ impl fmt::Display for ObjectHash {
 pub enum Object {
     /// File content
     Blob(Blob),
+    /// Binary model manifest. Trees refer to this as a file ("blob").
+    Model(crate::storage::model::Model),
+    /// A fixed-size piece of a model, stored without JSON byte expansion.
+    Chunk(Vec<u8>),
     /// Directory structure
     Tree(Tree),
     /// Commit snapshot
@@ -135,7 +139,8 @@ impl Object {
     /// Get the object type name
     pub fn type_name(&self) -> &str {
         match self {
-            Object::Blob(_) => "blob",
+            Object::Blob(_) | Object::Model(_) => "blob",
+            Object::Chunk(_) => "chunk",
             Object::Tree(_) => "tree",
             Object::Commit(_) => "commit",
             Object::Tag(_) => "tag",
@@ -144,12 +149,30 @@ impl Object {
 
     /// Serialize the object to bytes
     pub fn to_bytes(&self) -> Vec<u8> {
+        if let Self::Chunk(bytes) = self {
+            return [Self::CHUNK_PREFIX, bytes.as_slice()].concat();
+        }
         serde_json::to_vec(self).expect("Failed to serialize object")
     }
 
+    const CHUNK_PREFIX: &'static [u8] = b"\0ironvcs-model-chunk-v1\0";
+
     /// Deserialize from bytes
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
-        serde_json::from_slice(bytes).map_err(|e| format!("Failed to deserialize object: {}", e))
+        if let Some(data) = bytes.strip_prefix(Self::CHUNK_PREFIX) {
+            if data.is_empty() || data.len() > crate::storage::model::CHUNK_SIZE {
+                return Err("Invalid model chunk size".into());
+            }
+            return Ok(Self::Chunk(data.to_vec()));
+        }
+        let obj: Self = serde_json::from_slice(bytes)
+            .map_err(|e| format!("Failed to deserialize object: {}", e))?;
+        match &obj {
+            Self::Chunk(_) => return Err("Noncanonical chunk encoding".into()),
+            Self::Model(model) => model.validate()?,
+            _ => {}
+        }
+        Ok(obj)
     }
 
     /// Calculate the hash of this object

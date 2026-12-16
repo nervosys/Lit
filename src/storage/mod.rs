@@ -1,4 +1,5 @@
 pub mod index;
+pub mod model;
 pub mod objects;
 pub mod pack;
 

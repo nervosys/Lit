@@ -359,7 +359,12 @@ impl ErrorDetails {
                 continue;
             }
             let text = rel.to_string_lossy().replace('\\', "/");
-            if text.is_empty() {
+            // Unix treats Windows drive prefixes and backslashes as ordinary text.
+            if text.is_empty()
+                || text.starts_with('/')
+                || text.as_bytes().get(1) == Some(&b':')
+                || text.split('/').any(|part| part == "..")
+            {
                 continue;
             }
             out.push(text);

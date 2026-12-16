@@ -1,4 +1,6 @@
-use crate::core::diff::{collect_tree_files, diff_blobs, diff_trees, DiffStat, FileDiff};
+use crate::core::diff::{
+    collect_tree_files, diff_objects, diff_stored, diff_trees, DiffStat, FileDiff,
+};
 use crate::core::{find_repo_root, Object, ObjectHash};
 use crate::response::DiffResponse;
 use crate::storage::{Index, ObjectStore};
@@ -76,7 +78,7 @@ pub fn execute_at(
 /// Diff working tree against index (unstaged changes)
 fn diff_working(
     repo_root: &std::path::Path,
-    _store: &ObjectStore,
+    store: &ObjectStore,
 ) -> Result<Vec<FileDiff>, crate::errors::LitError> {
     let index = Index::load(repo_root)?;
     let mut diffs = Vec::new();
@@ -84,36 +86,32 @@ fn diff_working(
     for (path, entry) in &index.entries {
         let file_path = repo_root.join(path);
 
-        if !file_path.exists() {
-            // File deleted from working tree
-            let old_content = read_blob_by_hash_str(_store, &entry.hash)?;
-            diffs.push(diff_blobs(
-                path,
-                Some(&old_content),
-                None,
-                Some(entry.hash.clone()),
-                None,
-            ));
-            continue;
-        }
-
-        let current_content =
-            fs::read(&file_path).map_err(|e| format!("Failed to read {}: {}", path, e))?;
-
-        let old_content = read_blob_by_hash_str(_store, &entry.hash)?;
-
-        if current_content != old_content {
-            diffs.push(diff_blobs(
-                path,
-                Some(&old_content),
-                Some(&current_content),
-                Some(entry.hash.clone()),
-                None,
-            ));
-        }
+        let id = ObjectHash::from_hex(entry.hash.clone());
+        let old = store.read(&id)?;
+        let new = if !file_path.exists() {
+            None
+        } else if matches!(old, Object::Model(_)) {
+            let model = crate::storage::model::Model::inspect(&file_path)?;
+            if matches!(&old,Object::Model(m) if m.sha512 == model.sha512) {
+                continue;
+            }
+            Some(Object::Model(model))
+        } else {
+            let bytes =
+                fs::read(&file_path).map_err(|e| format!("Failed to read {}: {}", path, e))?;
+            if matches!(&old,Object::Blob(b) if b.content==bytes) {
+                continue;
+            }
+            Some(Object::Blob(crate::core::Blob::new(bytes)))
+        };
+        diffs.push(diff_objects(
+            path,
+            Some(&old),
+            new.as_ref(),
+            Some(entry.hash.clone()),
+            None,
+        )?);
     }
-
-    diffs.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(diffs)
 }
 
@@ -155,36 +153,17 @@ fn diff_staged(
 
     // Files in index
     for (path, entry) in &index.entries {
-        let new_content = read_blob_by_hash_str(store, &entry.hash)?;
-
-        if let Some(old_hash) = head_files.get(path) {
-            // File exists in HEAD — check if changed
-            let old_hash_str = old_hash.to_string();
-            if entry.hash != old_hash_str {
-                let old_content = read_blob_by_hash_str(store, &old_hash_str)?;
-                diffs.push(diff_blobs(
-                    path,
-                    Some(&old_content),
-                    Some(&new_content),
-                    Some(old_hash_str),
-                    Some(entry.hash.clone()),
-                ));
-            }
-        } else {
-            // New file
-            diffs.push(diff_blobs(
-                path,
-                None,
-                Some(&new_content),
-                None,
-                Some(entry.hash.clone()),
-            ));
+        let new = ObjectHash::from_hex(entry.hash.clone());
+        let old = head_files.get(path);
+        if old != Some(&new) {
+            diffs.push(diff_stored(path, store, old, Some(&new))?);
         }
     }
-
-    // Files in HEAD but not in index (would be deletions if we tracked that)
-    // Note: IronVCS's current index model only tracks staged files, not deletions
-
+    for (path, old) in &head_files {
+        if !index.entries.contains_key(path) {
+            diffs.push(diff_stored(path, store, Some(old), None)?);
+        }
+    }
     diffs.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(diffs)
 }
@@ -256,16 +235,4 @@ fn get_head_tree_files(
     let files = collect_tree_files(&tree, store, "")
         .map_err(|e: String| -> crate::errors::LitError { e.into() })?;
     Ok(files.into_iter().collect())
-}
-
-/// Read a blob by its hash string
-fn read_blob_by_hash_str(
-    store: &ObjectStore,
-    hash: &str,
-) -> Result<Vec<u8>, crate::errors::LitError> {
-    let obj_hash = ObjectHash::from_hex(hash.to_string());
-    match store.read(&obj_hash)? {
-        Object::Blob(b) => Ok(b.content),
-        _ => Err(format!("Expected blob object for hash {}", hash).into()),
-    }
 }

@@ -39,6 +39,8 @@ pub struct FileDiff {
     pub old_hash: Option<String>,
     pub new_hash: Option<String>,
     pub is_binary: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ModelDiff>,
     pub additions: usize,
     pub deletions: usize,
 }
@@ -350,6 +352,7 @@ pub fn diff_blobs(
             old_hash,
             new_hash,
             is_binary: true,
+            model: None,
             additions: 0,
             deletions: 0,
         };
@@ -379,6 +382,7 @@ pub fn diff_blobs(
         old_hash,
         new_hash,
         is_binary: false,
+        model: None,
         additions,
         deletions,
     }
@@ -484,44 +488,14 @@ pub fn diff_trees(
 
     let mut diffs = Vec::new();
 
-    // Files in new tree
     for (path, new_hash) in &new_map {
-        if let Some(old_hash) = old_map.remove(path) {
-            // File exists in both — check if modified
-            if old_hash != *new_hash {
-                let old_blob = read_blob(store, &old_hash)?;
-                let new_blob = read_blob(store, new_hash)?;
-                diffs.push(diff_blobs(
-                    path,
-                    Some(&old_blob),
-                    Some(&new_blob),
-                    Some(old_hash.to_string()),
-                    Some(new_hash.to_string()),
-                ));
-            }
-        } else {
-            // File only in new tree — added
-            let new_blob = read_blob(store, new_hash)?;
-            diffs.push(diff_blobs(
-                path,
-                None,
-                Some(&new_blob),
-                None,
-                Some(new_hash.to_string()),
-            ));
+        let old = old_map.remove(path);
+        if old.as_ref() != Some(new_hash) {
+            diffs.push(diff_stored(path, store, old.as_ref(), Some(new_hash))?);
         }
     }
-
-    // Files only in old tree — deleted
     for (path, old_hash) in &old_map {
-        let old_blob = read_blob(store, old_hash)?;
-        diffs.push(diff_blobs(
-            path,
-            Some(&old_blob),
-            None,
-            Some(old_hash.to_string()),
-            None,
-        ));
+        diffs.push(diff_stored(path, store, Some(old_hash), None)?);
     }
 
     // Sort by path for deterministic output
@@ -530,14 +504,92 @@ pub fn diff_trees(
     Ok(diffs)
 }
 
-fn read_blob(
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelDiff {
+    pub old_size: Option<u64>,
+    pub new_size: Option<u64>,
+    pub old_sha512: Option<String>,
+    pub new_sha512: Option<String>,
+    pub changed_chunks: usize,
+}
+
+pub(crate) fn diff_stored(
+    path: &str,
     store: &crate::storage::ObjectStore,
-    hash: &crate::core::ObjectHash,
-) -> Result<Vec<u8>, String> {
-    match store.read(hash)? {
-        crate::core::Object::Blob(b) => Ok(b.content),
-        _ => Err(format!("Expected blob object for hash {}", hash)),
+    old: Option<&crate::core::ObjectHash>,
+    new: Option<&crate::core::ObjectHash>,
+) -> Result<FileDiff, String> {
+    let a = old.map(|h| store.read(h)).transpose()?;
+    let b = new.map(|h| store.read(h)).transpose()?;
+    diff_objects(
+        path,
+        a.as_ref(),
+        b.as_ref(),
+        old.map(ToString::to_string),
+        new.map(ToString::to_string),
+    )
+}
+
+pub(crate) fn diff_objects(
+    path: &str,
+    old: Option<&crate::core::Object>,
+    new: Option<&crate::core::Object>,
+    old_hash: Option<String>,
+    new_hash: Option<String>,
+) -> Result<FileDiff, String> {
+    use crate::core::Object;
+    fn bytes(obj: Option<&Object>) -> Result<Option<&[u8]>, String> {
+        match obj {
+            Some(Object::Blob(b)) => Ok(Some(b.content.as_slice())),
+            None => Ok(None),
+            _ => Err("Expected file object".to_string()),
+        }
     }
+    if !matches!(old, Some(Object::Model(_))) && !matches!(new, Some(Object::Model(_))) {
+        return Ok(diff_blobs(
+            path,
+            bytes(old)?,
+            bytes(new)?,
+            old_hash,
+            new_hash,
+        ));
+    }
+    type Side<'a> = (Option<u64>, Option<String>, &'a [crate::core::ObjectHash]);
+    fn info(obj: Option<&Object>) -> Result<Side<'_>, String> {
+        match obj {
+            Some(Object::Model(m)) => Ok((Some(m.size), Some(m.sha512.clone()), &m.chunks)),
+            Some(Object::Blob(b)) => Ok((Some(b.content.len() as u64), None, &[])),
+            None => Ok((None, None, &[])),
+            _ => Err("Expected file object".into()),
+        }
+    }
+    let (old_size, old_sha512, a) = info(old)?;
+    let (new_size, new_sha512, b) = info(new)?;
+    let changed_chunks = (0..a.len().max(b.len()))
+        .filter(|&i| a.get(i) != b.get(i))
+        .count();
+    let status = match (old, new) {
+        (None, _) => FileStatus::Added,
+        (_, None) => FileStatus::Deleted,
+        _ => FileStatus::Modified,
+    };
+    Ok(FileDiff {
+        path: path.into(),
+        status,
+        old_hash,
+        new_hash,
+        hunks: vec![],
+        is_binary: true,
+        additions: 0,
+        deletions: 0,
+        model: Some(ModelDiff {
+            old_size,
+            new_size,
+            old_sha512,
+            new_sha512,
+            changed_chunks,
+        }),
+    })
 }
 
 /// A segment of a word-level diff within a single line

@@ -230,30 +230,38 @@ pub fn upload_objects_http(
 ) -> Result<usize, String> {
     let url = format!("{}/api/v1/transport/objects", base_url);
 
-    // Upload in batches of 50
-    let mut total = 0;
-    for chunk in hashes.chunks(50) {
-        let mut objects_json = Vec::new();
-        for hash in chunk {
-            let obj = local_store.read(hash)?;
-            let data = obj.to_bytes();
-            use std::io::Write as _;
-            let mut encoder =
-                flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
-            encoder
-                .write_all(&data)
-                .map_err(|e| format!("Compress error: {}", e))?;
-            let compressed = encoder
-                .finish()
-                .map_err(|e| format!("Compress error: {}", e))?;
-            let b64 = crate::base64::encode(&compressed);
-            objects_json.push(serde_json::json!({"hash": hash.as_str(), "data": b64}));
-        }
-
-        let body = serde_json::json!({"objects": objects_json});
+    // Bound the encoded request, not just the number of objects. Incompressible
+    // weight chunks expand under base64 and the server accepts at most 1 MiB.
+    let send = |objects: Vec<serde_json::Value>| -> Result<usize, String> {
+        let body = serde_json::json!({"objects": objects});
         let resp = check_response(request("POST", &url, token)?.send_json(body))?;
         let json = read_json(resp)?;
-        total += json.get("written").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        Ok(json.get("written").and_then(|v| v.as_u64()).unwrap_or(0) as usize)
+    };
+    let mut total = 0;
+    let mut batch = Vec::new();
+    let mut size = 16;
+    for hash in hashes {
+        use std::io::Write as _;
+        let obj = local_store.read(hash)?;
+        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        encoder
+            .write_all(&obj.to_bytes())
+            .map_err(|e| e.to_string())?;
+        let compressed = encoder.finish().map_err(|e| e.to_string())?;
+        let b64 = crate::base64::encode(&compressed);
+        let len = b64.len() + hash.len() + 32;
+        if !batch.is_empty()
+            && (size + len > crate::commands::serve::MAX_BODY_SIZE || batch.len() == 50)
+        {
+            total += send(std::mem::take(&mut batch))?;
+            size = 16;
+        }
+        size += len;
+        batch.push(serde_json::json!({"hash":hash.as_str(),"data":b64}));
+    }
+    if !batch.is_empty() {
+        total += send(batch)?;
     }
     Ok(total)
 }

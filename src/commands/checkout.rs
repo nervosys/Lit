@@ -283,21 +283,11 @@ fn refuse_if_work_would_be_lost(
             // Nothing there to lose; the checkout creates it.
             continue;
         }
-        let on_disk = match fs::read(&full_path) {
-            Ok(bytes) => bytes,
-            // Present but unreadable. It cannot be compared, so it cannot be
-            // declared safe to overwrite.
-            Err(_) => {
-                at_risk.push(path.clone());
-                continue;
-            }
-        };
-        if on_disk == blob_bytes(&store, target_blob)? {
-            // The checkout would write what is already there.
+        if store.file_matches(&full_path, target_blob)? {
             continue;
         }
         let matches_history = match committed.get(path) {
-            Some(head_blob) => on_disk == blob_bytes(&store, head_blob)?,
+            Some(head_blob) => store.file_matches(&full_path, head_blob)?,
             None => false,
         };
         if !matches_history {
@@ -324,14 +314,7 @@ fn refuse_if_work_would_be_lost(
         if !full_path.is_file() {
             continue;
         }
-        let on_disk = match fs::read(&full_path) {
-            Ok(bytes) => bytes,
-            Err(_) => {
-                at_risk.push(path.clone());
-                continue;
-            }
-        };
-        if on_disk != blob_bytes(&store, head_blob)? {
+        if !store.file_matches(&full_path, head_blob)? {
             at_risk.push(path.clone());
         }
     }
@@ -366,13 +349,6 @@ fn tree_of(store: &ObjectStore, commit_hash: &ObjectHash) -> Result<Tree, crate:
     match store.read(&commit.tree)? {
         Object::Tree(t) => Ok(t),
         _ => Err("Not a tree".into()),
-    }
-}
-
-fn blob_bytes(store: &ObjectStore, hash: &ObjectHash) -> Result<Vec<u8>, crate::errors::LitError> {
-    match store.read(hash)? {
-        Object::Blob(b) => Ok(b.content),
-        _ => Err("Expected blob".into()),
     }
 }
 
@@ -576,20 +552,9 @@ fn checkout_tree(
 
         match entry.object_type.as_str() {
             "blob" => {
-                // Write file
-                let blob = match store.read(&entry.hash)? {
-                    Object::Blob(b) => b,
-                    _ => return Err("Expected blob".into()),
-                };
-
-                if let Some(parent) = full_path.parent() {
-                    fs::create_dir_all(parent)
-                        .map_err(|e| format!("Failed to create directory: {}", e))?;
-                }
-
-                fs::write(&full_path, &blob.content)
-                    .map_err(|e| format!("Failed to write file: {}", e))?;
-
+                store
+                    .prepare_file(&entry.hash, &full_path)?
+                    .persist(&full_path)?;
                 index.add(path, entry.hash.to_string(), entry.mode.clone());
             }
             "tree" => {

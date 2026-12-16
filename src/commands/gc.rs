@@ -35,6 +35,10 @@ pub fn execute() -> Result<GcResponse, crate::errors::LitError> {
     let mut total_loose_bytes: u64 = 0;
     for hash in &all_hashes {
         let obj = store.read(hash)?;
+        // Never collect model weights in the in-memory pack builder.
+        if matches!(obj, Object::Chunk(_) | Object::Model(_)) {
+            continue;
+        }
         // Track size of loose file
         let loose_path = crate::core::layout::metadata_dir(&repo_root)
             .join("objects")
@@ -106,7 +110,7 @@ pub fn execute() -> Result<GcResponse, crate::errors::LitError> {
     // Remove loose objects
     let mut loose_removed = 0u64;
     let mut loose_failed = 0u64;
-    for hash in &all_hashes {
+    for (hash, _) in &objects {
         let dir = hash.as_str()[..4].to_string();
         let file = hash.as_str()[4..].to_string();
         let loose_path = crate::core::layout::metadata_dir(&repo_root)

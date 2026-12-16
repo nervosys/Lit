@@ -50,22 +50,16 @@ pub fn restore_to_tree(
 
     let blobs = crate::core::diff::collect_tree_blobs(&tree, store, "")?;
 
-    let mut to_write: Vec<(std::path::PathBuf, Vec<u8>)> = Vec::new();
+    let mut to_write = Vec::new();
     let mut in_tree: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for (path, hash, _mode) in &blobs {
-        let blob = match store.read(hash)? {
-            Object::Blob(b) => b,
-            _ => continue,
-        };
+        let file = store.prepare_file(hash, &repo_root.join(path))?;
         in_tree.insert(path.as_str());
-        to_write.push((repo_root.join(path), blob.content));
+        to_write.push((repo_root.join(path), file));
     }
 
-    for (full_path, content) in &to_write {
-        if let Some(parent) = full_path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("Failed to create directory: {}", e))?;
-        }
-        fs::write(full_path, content).map_err(|e| format!("Failed to write file: {}", e))?;
+    for (full_path, file) in to_write {
+        file.persist(&full_path)?;
     }
 
     for path in previously_tracked {

@@ -55,7 +55,7 @@ pub enum StorageTier {
     Standard,
     /// LFS — large file storage (binary assets, datasets)
     Lfs,
-    /// Chunked — content-defined chunking for large structured files
+    /// Chunked — independently hashed blocks for large structured files
     Chunked,
     /// External — reference to external storage (S3, GCS, NFS)
     External,
@@ -143,7 +143,7 @@ pub struct ContentType {
 // ── Built-in content types ──────────────────────────────────────────────────
 
 fn builtin_types() -> Vec<ContentType> {
-    vec![
+    let mut types = vec![
         // ── CAD ──
         ContentType {
             id: "cad/step".into(),
@@ -1793,9 +1793,9 @@ fn builtin_types() -> Vec<ContentType> {
             extensions: vec!["onnx".into()],
             magic_bytes: vec![],
             diff_strategy: DiffStrategy::Opaque,
-            merge_strategy: MergeStrategy::LastWriterWins,
-            storage_tier: StorageTier::Lfs,
-            lfs_threshold: Some(1024 * 1024),
+            merge_strategy: MergeStrategy::ManualResolve,
+            storage_tier: StorageTier::Chunked,
+            lfs_threshold: None,
             metadata_schema: Some(serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -1818,9 +1818,9 @@ fn builtin_types() -> Vec<ContentType> {
             extensions: vec!["safetensors".into()],
             magic_bytes: vec![],
             diff_strategy: DiffStrategy::Opaque,
-            merge_strategy: MergeStrategy::LastWriterWins,
-            storage_tier: StorageTier::Lfs,
-            lfs_threshold: Some(1024 * 1024),
+            merge_strategy: MergeStrategy::ManualResolve,
+            storage_tier: StorageTier::Chunked,
+            lfs_threshold: None,
             metadata_schema: Some(serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -1838,12 +1838,12 @@ fn builtin_types() -> Vec<ContentType> {
             name: "PyTorch Checkpoint".into(),
             domain: ContentDomain::MlModel,
             mime_types: vec!["application/x-pytorch".into()],
-            extensions: vec!["pt".into(), "pth".into(), "bin".into()],
+            extensions: vec!["pt".into(), "pth".into(), "pt2".into()],
             magic_bytes: vec!["504B0304".into()],
             diff_strategy: DiffStrategy::Opaque,
-            merge_strategy: MergeStrategy::LastWriterWins,
-            storage_tier: StorageTier::Lfs,
-            lfs_threshold: Some(1024 * 1024),
+            merge_strategy: MergeStrategy::ManualResolve,
+            storage_tier: StorageTier::Chunked,
+            lfs_threshold: None,
             metadata_schema: None,
             structural_diff: false,
             component_locking: false,
@@ -1857,9 +1857,9 @@ fn builtin_types() -> Vec<ContentType> {
             extensions: vec!["pb".into()],
             magic_bytes: vec![],
             diff_strategy: DiffStrategy::Opaque,
-            merge_strategy: MergeStrategy::LastWriterWins,
-            storage_tier: StorageTier::Lfs,
-            lfs_threshold: Some(1024 * 1024),
+            merge_strategy: MergeStrategy::ManualResolve,
+            storage_tier: StorageTier::Chunked,
+            lfs_threshold: None,
             metadata_schema: None,
             structural_diff: false,
             component_locking: false,
@@ -1873,9 +1873,9 @@ fn builtin_types() -> Vec<ContentType> {
             extensions: vec!["keras".into()],
             magic_bytes: vec![],
             diff_strategy: DiffStrategy::Opaque,
-            merge_strategy: MergeStrategy::LastWriterWins,
-            storage_tier: StorageTier::Lfs,
-            lfs_threshold: Some(1024 * 1024),
+            merge_strategy: MergeStrategy::ManualResolve,
+            storage_tier: StorageTier::Chunked,
+            lfs_threshold: None,
             metadata_schema: None,
             structural_diff: false,
             component_locking: false,
@@ -1889,9 +1889,9 @@ fn builtin_types() -> Vec<ContentType> {
             extensions: vec!["gguf".into(), "ggml".into()],
             magic_bytes: vec!["47475546".into()],
             diff_strategy: DiffStrategy::Opaque,
-            merge_strategy: MergeStrategy::LastWriterWins,
-            storage_tier: StorageTier::External,
-            lfs_threshold: Some(1024 * 1024),
+            merge_strategy: MergeStrategy::ManualResolve,
+            storage_tier: StorageTier::Chunked,
+            lfs_threshold: None,
             metadata_schema: Some(serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -1913,9 +1913,9 @@ fn builtin_types() -> Vec<ContentType> {
             extensions: vec!["engine".into(), "plan".into(), "trt".into()],
             magic_bytes: vec![],
             diff_strategy: DiffStrategy::Opaque,
-            merge_strategy: MergeStrategy::LastWriterWins,
-            storage_tier: StorageTier::Lfs,
-            lfs_threshold: Some(1024 * 1024),
+            merge_strategy: MergeStrategy::ManualResolve,
+            storage_tier: StorageTier::Chunked,
+            lfs_threshold: None,
             metadata_schema: None,
             structural_diff: false,
             component_locking: false,
@@ -1930,8 +1930,8 @@ fn builtin_types() -> Vec<ContentType> {
             magic_bytes: vec![],
             diff_strategy: DiffStrategy::Opaque,
             merge_strategy: MergeStrategy::ManualResolve,
-            storage_tier: StorageTier::Lfs,
-            lfs_threshold: Some(1024 * 1024),
+            storage_tier: StorageTier::Chunked,
+            lfs_threshold: None,
             metadata_schema: None,
             structural_diff: false,
             component_locking: false,
@@ -1945,9 +1945,9 @@ fn builtin_types() -> Vec<ContentType> {
             extensions: vec!["tflite".into(), "lite".into()],
             magic_bytes: vec![],
             diff_strategy: DiffStrategy::Opaque,
-            merge_strategy: MergeStrategy::LastWriterWins,
-            storage_tier: StorageTier::Lfs,
-            lfs_threshold: Some(1024 * 1024),
+            merge_strategy: MergeStrategy::ManualResolve,
+            storage_tier: StorageTier::Chunked,
+            lfs_threshold: None,
             metadata_schema: None,
             structural_diff: false,
             component_locking: false,
@@ -1961,9 +1961,9 @@ fn builtin_types() -> Vec<ContentType> {
             extensions: vec!["pkl".into(), "pickle".into()],
             magic_bytes: vec![],
             diff_strategy: DiffStrategy::Opaque,
-            merge_strategy: MergeStrategy::LastWriterWins,
-            storage_tier: StorageTier::Lfs,
-            lfs_threshold: Some(1024 * 1024),
+            merge_strategy: MergeStrategy::ManualResolve,
+            storage_tier: StorageTier::Chunked,
+            lfs_threshold: None,
             metadata_schema: None,
             structural_diff: false,
             component_locking: false,
@@ -1978,9 +1978,9 @@ fn builtin_types() -> Vec<ContentType> {
             extensions: vec!["npy".into(), "npz".into()],
             magic_bytes: vec!["934E554D5059".into()],
             diff_strategy: DiffStrategy::Opaque,
-            merge_strategy: MergeStrategy::LastWriterWins,
-            storage_tier: StorageTier::Lfs,
-            lfs_threshold: Some(1024 * 1024),
+            merge_strategy: MergeStrategy::ManualResolve,
+            storage_tier: StorageTier::Chunked,
+            lfs_threshold: None,
             metadata_schema: None,
             structural_diff: false,
             component_locking: false,
@@ -1994,9 +1994,9 @@ fn builtin_types() -> Vec<ContentType> {
             extensions: vec!["ckpt".into()],
             magic_bytes: vec![],
             diff_strategy: DiffStrategy::Opaque,
-            merge_strategy: MergeStrategy::LastWriterWins,
-            storage_tier: StorageTier::Lfs,
-            lfs_threshold: Some(1024 * 1024),
+            merge_strategy: MergeStrategy::ManualResolve,
+            storage_tier: StorageTier::Chunked,
+            lfs_threshold: None,
             metadata_schema: None,
             structural_diff: false,
             component_locking: false,
@@ -2010,18 +2010,80 @@ fn builtin_types() -> Vec<ContentType> {
             extensions: vec!["joblib".into()],
             magic_bytes: vec![],
             diff_strategy: DiffStrategy::Opaque,
-            merge_strategy: MergeStrategy::LastWriterWins,
-            storage_tier: StorageTier::Lfs,
-            lfs_threshold: Some(1024 * 1024),
+            merge_strategy: MergeStrategy::ManualResolve,
+            storage_tier: StorageTier::Chunked,
+            lfs_threshold: None,
             metadata_schema: None,
             structural_diff: false,
             component_locking: false,
             description: "scikit-learn / joblib serialized estimator".into(),
         },
-    ]
+    ];
+    for (id, name, extensions) in [
+        ("ml/ort", "ONNX Runtime model", &["ort"][..]),
+        (
+            "ml/executorch",
+            "ExecuTorch program or tensor data",
+            &["pte", "ptd"],
+        ),
+        ("ml/litert", "LiteRT language model", &["litertlm"]),
+        (
+            "ml/onnx-data",
+            "ONNX external weights",
+            &["onnx_data", "onnxdata"],
+        ),
+    ] {
+        types.push(ContentType {
+            id: id.into(),
+            name: name.into(),
+            domain: ContentDomain::MlModel,
+            mime_types: vec!["application/octet-stream".into()],
+            extensions: extensions.iter().map(|s| s.to_string()).collect(),
+            magic_bytes: vec![],
+            diff_strategy: DiffStrategy::Opaque,
+            merge_strategy: MergeStrategy::ManualResolve,
+            storage_tier: StorageTier::Chunked,
+            lfs_threshold: None,
+            metadata_schema: None,
+            structural_diff: false,
+            component_locking: false,
+            description: name.into(),
+        });
+    }
+    types
 }
 
-// ── Helpers ─────────────────────────────────────────────────────────────────
+// Use the same registry for detection and staging. Generic ZIP signatures
+// alone cannot distinguish a PyTorch checkpoint from other ZIP containers.
+fn model_id(path: &Path, prefix: &[u8]) -> Option<&'static str> {
+    static MODELS: std::sync::OnceLock<Vec<ContentType>> = std::sync::OnceLock::new();
+    if prefix.starts_with(b"GGUF") {
+        return Some("ml/gguf");
+    }
+    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+    if name.ends_with(".onnx.data") {
+        return Some("ml/onnx-data");
+    }
+    if name == "pytorch_model.bin" || (name.starts_with("pytorch_model-") && name.ends_with(".bin"))
+    {
+        return Some("ml/pytorch");
+    }
+    let (_, ext) = name.rsplit_once('.')?;
+    MODELS
+        .get_or_init(|| {
+            builtin_types()
+                .into_iter()
+                .filter(|ct| ct.domain == ContentDomain::MlModel)
+                .collect()
+        })
+        .iter()
+        .find(|ct| ct.extensions.iter().any(|e| e == ext))
+        .map(|ct| ct.id.as_str())
+}
+
+pub(crate) fn is_model(path: &Path, prefix: &[u8]) -> bool {
+    model_id(path, prefix).is_some()
+}
 
 fn types_dir(repo_root: &Path) -> std::path::PathBuf {
     crate::core::layout::metadata_dir(repo_root).join("content-types")
@@ -2076,6 +2138,10 @@ pub fn detect(file_path: &str, first_bytes: Option<&[u8]>) -> Option<ContentType
 
     // Try builtins first (avoid needing repo root for detection)
     let all = builtin_types();
+
+    if let Some(id) = model_id(Path::new(file_path), first_bytes.unwrap_or_default()) {
+        return all.into_iter().find(|ct| ct.id == id);
+    }
 
     // Extension match
     if let Some(ct) = all.iter().find(|t| t.extensions.contains(&ext)) {
@@ -2224,16 +2290,49 @@ pub fn execute_register(
 }
 
 /// Detect the content type(s) of one or more files
+// Inspect only the fixed header. Never allocate using untrusted counts.
+fn gguf_header(bytes: &[u8]) -> Option<serde_json::Value> {
+    if !bytes.starts_with(b"GGUF") {
+        return None;
+    }
+    let version = u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?);
+    if !matches!(version, 2 | 3) {
+        return None;
+    }
+    Some(serde_json::json!({
+        "version": version,
+        "tensor_count": u64::from_le_bytes(bytes.get(8..16)?.try_into().ok()?),
+        "metadata_kv_count": u64::from_le_bytes(bytes.get(16..24)?.try_into().ok()?),
+    }))
+}
+
 pub fn execute_detect(paths: Vec<String>) -> Result<ContentTypeResponse, LitError> {
     let mut results: HashMap<String, serde_json::Value> = HashMap::new();
 
     for path in &paths {
-        let first_bytes = fs::read(path).ok().map(|b| b[..b.len().min(16)].to_vec());
+        use std::io::Read;
+        let first_bytes = fs::File::open(path).ok().and_then(|f| {
+            let mut bytes = Vec::new();
+            f.take(24).read_to_end(&mut bytes).ok()?;
+            Some(bytes)
+        });
         let detected = detect(path, first_bytes.as_deref());
         results.insert(
             path.clone(),
             match detected {
-                Some(ct) => serde_json::to_value(&ct).unwrap_or_default(),
+                Some(ct) => {
+                    let mut result = serde_json::to_value(&ct).unwrap_or_default();
+                    if ct.domain == ContentDomain::MlModel {
+                        result["chunk_size"] = serde_json::json!(crate::storage::model::CHUNK_SIZE);
+                        if let Ok(meta) = fs::metadata(path) {
+                            result["size_bytes"] = serde_json::json!(meta.len());
+                        }
+                        if let Some(header) = first_bytes.as_deref().and_then(gguf_header) {
+                            result["gguf"] = header;
+                        }
+                    }
+                    result
+                }
                 None => serde_json::json!({"detected": false}),
             },
         );

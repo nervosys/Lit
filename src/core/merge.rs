@@ -298,6 +298,11 @@ pub fn merge_trees(
 
         // Determine which hash to use in the merged tree
         match result.status {
+            FileMergeStatus::AutoResolved if strategy == MergeStrategy::Theirs => {
+                if let Some(h) = theirs_hash {
+                    merged_entries.push((path.clone(), h.clone()));
+                }
+            }
             FileMergeStatus::Clean | FileMergeStatus::AutoResolved => {
                 // Use theirs if only theirs changed, ours otherwise
                 if let Some(h) = ours_hash {
@@ -530,18 +535,24 @@ fn handle_content_conflict(
         MergeStrategy::Recursive => {}
     }
 
-    // Read content from all versions
-    let base_content = match base_hash {
-        Some(h) => read_blob_text(store, h)?,
-        None => String::new(),
+    // A model is a single merge unit, even when its bytes are valid UTF-8.
+    let read = |hash: Option<&ObjectHash>| match hash {
+        Some(h) => read_blob_text(store, h),
+        None => Ok(Some(String::new())),
     };
-    let ours_content = match ours_hash {
-        Some(h) => read_blob_text(store, h)?,
-        None => String::new(),
-    };
-    let theirs_content = match theirs_hash {
-        Some(h) => read_blob_text(store, h)?,
-        None => String::new(),
+    let (Some(base_content), Some(ours_content), Some(theirs_content)) =
+        (read(base_hash)?, read(ours_hash)?, read(theirs_hash)?)
+    else {
+        return Ok(FileMergeResult {
+            path: path.to_string(),
+            status: FileMergeStatus::Conflict,
+            conflicts: vec![ConflictRegion {
+                start_line: 1,
+                ours: vec!["(complete model: ours)".into()],
+                theirs: vec!["(complete model: theirs)".into()],
+                base: vec![],
+            }],
+        });
     };
 
     // Try line-level 3-way merge
@@ -692,9 +703,11 @@ fn three_way_merge(base: &[&str], ours: &[&str], theirs: &[&str]) -> ThreeWayRes
 }
 
 /// Read a blob as UTF-8 text
-fn read_blob_text(store: &ObjectStore, hash: &ObjectHash) -> Result<String, String> {
+fn read_blob_text(store: &ObjectStore, hash: &ObjectHash) -> Result<Option<String>, String> {
     match store.read(hash)? {
+        Object::Model(_) => Ok(None),
         Object::Blob(b) => String::from_utf8(b.content)
+            .map(Some)
             .map_err(|_| format!("File {} is binary, cannot merge", hash)),
         _ => Err(format!("Expected blob object for hash {}", hash)),
     }

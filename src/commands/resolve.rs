@@ -102,15 +102,8 @@ pub fn execute(
             };
             index.entries.insert(conflict.path.clone(), entry);
 
-            // Write file to working tree
-            if let Ok(Object::Blob(blob)) = store.read(hash) {
-                let file_path = repo_root.join(&conflict.path);
-                if let Some(parent) = file_path.parent() {
-                    let _ = fs::create_dir_all(parent);
-                }
-                fs::write(&file_path, &blob.content)
-                    .map_err(|e| format!("Failed to write {}: {}", conflict.path, e))?;
-            }
+            let file_path = repo_root.join(&conflict.path);
+            store.prepare_file(hash, &file_path)?.persist(&file_path)?;
 
             resolved_files.push(conflict.path.clone());
         }

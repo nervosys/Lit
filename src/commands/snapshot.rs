@@ -1,8 +1,7 @@
-use crate::core::{find_repo_root, read_head, Blob, Commit, Object, ObjectHash, Tree};
+use crate::core::{find_repo_root, read_head, Commit, Object, ObjectHash, Tree};
 use crate::response::SnapshotResponse;
 use crate::storage::{Index, ObjectStore};
 use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
 use walkdir::WalkDir;
 
@@ -100,10 +99,7 @@ fn add_all_files(
             if path.starts_with(crate::core::layout::metadata_dir(repo_root)) {
                 continue;
             }
-            let content =
-                fs::read(path).map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
-            let blob = Blob::new(content);
-            let hash = store.write(&Object::Blob(blob))?;
+            let hash = store.stage_file(path)?;
             let rel_path = path
                 .strip_prefix(repo_root)
                 .map_err(|e| format!("Path error: {}", e))?

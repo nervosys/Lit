@@ -10,6 +10,13 @@ use std::collections::HashSet;
 use std::fs;
 use tempfile::TempDir;
 
+fn local_pipe(dir: &TempDir) -> Result<ironvcs::network::ssh::SshPipe, String> {
+    ironvcs::network::ssh::SshPipe::open_local_with_binary(
+        dir.path(),
+        std::path::Path::new(env!("CARGO_BIN_EXE_lit")),
+    )
+}
+
 /// Helper: init a repo and make a commit so there's content to push/pull
 fn ssh_init_repo_with_commit(dir: &std::path::Path) -> String {
     let _cwd = super::test_helpers::CwdGuard::new(dir);
@@ -98,7 +105,7 @@ fn test_ssh_pipe_list_refs_empty() {
     let server_dir = TempDir::new().unwrap();
     ssh_init_bare_repo(server_dir.path());
 
-    let mut pipe = ironvcs::network::ssh::SshPipe::open_local(server_dir.path()).unwrap();
+    let mut pipe = local_pipe(&server_dir).unwrap();
 
     let refs = ironvcs::network::ssh::list_refs_ssh(&mut pipe, "heads").unwrap();
     assert!(refs.is_empty(), "Bare repo should have no refs");
@@ -109,7 +116,7 @@ fn test_ssh_pipe_list_refs_with_branches() {
     let server_dir = TempDir::new().unwrap();
     ssh_init_repo_with_commit(server_dir.path());
 
-    let mut pipe = ironvcs::network::ssh::SshPipe::open_local(server_dir.path()).unwrap();
+    let mut pipe = local_pipe(&server_dir).unwrap();
 
     let refs = ironvcs::network::ssh::list_refs_ssh(&mut pipe, "heads").unwrap();
     assert!(!refs.is_empty(), "Should have at least one branch");
@@ -124,7 +131,7 @@ fn test_ssh_pipe_read_head() {
     let server_dir = TempDir::new().unwrap();
     ssh_init_repo_with_commit(server_dir.path());
 
-    let mut pipe = ironvcs::network::ssh::SshPipe::open_local(server_dir.path()).unwrap();
+    let mut pipe = local_pipe(&server_dir).unwrap();
 
     let head = ironvcs::network::ssh::read_head_ssh(&mut pipe).unwrap();
     assert!(
@@ -139,7 +146,7 @@ fn test_ssh_pipe_read_ref() {
     let server_dir = TempDir::new().unwrap();
     let commit_hash = ssh_init_repo_with_commit(server_dir.path());
 
-    let mut pipe = ironvcs::network::ssh::SshPipe::open_local(server_dir.path()).unwrap();
+    let mut pipe = local_pipe(&server_dir).unwrap();
 
     let hash = ironvcs::network::ssh::read_ref_ssh(&mut pipe, "main").unwrap();
     assert_eq!(hash, commit_hash, "Branch ref should match commit hash");
@@ -154,7 +161,7 @@ fn test_ssh_pipe_negotiate_and_download() {
     let server_dir = TempDir::new().unwrap();
     let commit_hash = ssh_init_repo_with_commit(server_dir.path());
 
-    let mut pipe = ironvcs::network::ssh::SshPipe::open_local(server_dir.path()).unwrap();
+    let mut pipe = local_pipe(&server_dir).unwrap();
 
     // Negotiate: we want the commit, we have nothing
     let needed =
@@ -197,7 +204,7 @@ fn test_ssh_pipe_upload_objects() {
     let server_dir = TempDir::new().unwrap();
     ssh_init_bare_repo(server_dir.path());
 
-    let mut pipe = ironvcs::network::ssh::SshPipe::open_local(server_dir.path()).unwrap();
+    let mut pipe = local_pipe(&server_dir).unwrap();
 
     // Create a client with content
     let client_dir = TempDir::new().unwrap();
@@ -233,7 +240,7 @@ fn test_ssh_pipe_multiple_requests() {
     let server_dir = TempDir::new().unwrap();
     let commit_hash = ssh_init_repo_with_commit(server_dir.path());
 
-    let mut pipe = ironvcs::network::ssh::SshPipe::open_local(server_dir.path()).unwrap();
+    let mut pipe = local_pipe(&server_dir).unwrap();
 
     // First request
     let refs = ironvcs::network::ssh::list_refs_ssh(&mut pipe, "heads").unwrap();
@@ -264,7 +271,7 @@ fn test_push_fetch_roundtrip_over_pipe() {
 
     // Push from client A to server via pipe
     {
-        let mut pipe = ironvcs::network::ssh::SshPipe::open_local(server_dir.path()).unwrap();
+        let mut pipe = local_pipe(&server_dir).unwrap();
         let client_store = ironvcs::storage::ObjectStore::new(client_a.path());
 
         // Walk to find all objects
@@ -290,7 +297,7 @@ fn test_push_fetch_roundtrip_over_pipe() {
         ssh_init_bare_repo(client_b.path());
         let client_store = ironvcs::storage::ObjectStore::new(client_b.path());
 
-        let mut pipe = ironvcs::network::ssh::SshPipe::open_local(server_dir.path()).unwrap();
+        let mut pipe = local_pipe(&server_dir).unwrap();
 
         // Get server's main ref
         let server_hash = ironvcs::network::ssh::read_ref_ssh(&mut pipe, "main").unwrap();

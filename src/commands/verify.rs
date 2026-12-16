@@ -219,6 +219,16 @@ fn verify_objects(
             match store.read(&hash) {
                 Ok(object) => {
                     count += 1;
+                    if let Object::Model(model) = &object {
+                        if model.copy_to(store, std::io::sink()).is_err() {
+                            corrupt += 1;
+                            results.push(VerifyResult {
+                                check: format!("model:{}", hash.short()),
+                                status: "error".into(),
+                                details: Some("Missing or corrupt model chunks. Restore the original objects from a trusted copy.".into()),
+                            });
+                        }
+                    }
                     // Mixed histories retain the original hash scheme for each object.
                     let recomputed =
                         crate::core::ObjectHash::recompute(&object.to_bytes(), &hash_str);

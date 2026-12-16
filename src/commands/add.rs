@@ -1,7 +1,6 @@
-use crate::core::{find_repo_root, Blob, Object};
+use crate::core::find_repo_root;
 use crate::response::AddResponse;
 use crate::storage::{Index, ObjectStore};
-use std::fs;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
@@ -108,7 +107,7 @@ fn add_file(
     }
 
     // Read file content
-    let content = fs::read(file_path).map_err(|e| {
+    let hash = store.stage_file(file_path).map_err(|e| {
         // The path is in the authored message for the log, and repeated
         // into `details` -- repository-relative -- for the caller. Before
         // the sanitization fix in `batch` this authored message was what
@@ -120,13 +119,6 @@ fn add_file(
         ))
         .with_details(crate::errors::ErrorDetails::paths(repo_root, [file_path]))
     })?;
-
-    // Create blob object
-    let blob = Blob::new(content);
-    let object = Object::Blob(blob);
-
-    // Write to object store
-    let hash = store.write(&object)?;
 
     let rel_path = rel_path.to_string_lossy().replace('\\', "/");
 

@@ -54,7 +54,7 @@ Git was designed in 2005 for human developers using terminals. Every interface �
 - **Self-hosted server** — `ironvcs server serve` adds named accounts, four roles, expiring sessions, account lockout, TLS, a pre-authentication system use notification, and an HMAC-chained audit record for every authorization decision. Mapped requirement-by-requirement against NIST SP 800-171r3, gaps included, in [`docs/NIST_800-171.md`](docs/NIST_800-171.md)
 - **Confined execution** — run a command against a copy of the working tree, through [`hv2-sandbox`](https://crates.io/crates/hv2-sandbox): namespaces, `pivot_root`, cgroup v2 and `no_new_privs` on Linux; job-object memory, process and CPU caps on Windows. Every run reports which controls the host actually enforced and, for the rest, why not — `--strict` refuses instead of under-confining. See [Sandbox](#sandbox)
 - **Intent → Commit → Converge** — agentic workflow replacing branch/PR with scoped intents, commit attachment, and trust-gated convergence
-- **Universal content types** — 100 built-in types making IronVCS a one-stop VCS for modern engineering: CAD & 3D modeling (STEP, IGES, STL, 3MF, DWG/DXF, SolidWorks, CATIA, Inventor, Fusion 360, Creo, Siemens NX, Solid Edge, Rhino, Parasolid, ACIS, JT, OBJ, FBX, glTF/GLB, USD, COLLADA, PLY, Blender, Alembic), EDA (KiCad, Gerber, Excellon, Altium, EAGLE, OrCAD, Verilog/SystemVerilog, VHDL, GDSII, OASIS, IPC-2581, Touchstone, LEF/DEF, SPICE), CAM (G-code, STEP-NC, APT, Mastercam), simulation/FEA/CFD (Nastran, Abaqus, ANSYS, LS-DYNA, OpenFOAM, COMSOL, Gmsh, VTK, CGNS, Exodus, Modelica, Simulink, FMU), AI/ML models (ONNX, SafeTensors, PyTorch, TensorFlow, Keras, GGUF/GGML, TensorRT, Core ML, TFLite, NumPy, checkpoints), plus manuscripts, databases, scientific data, media, geospatial, legal, and financial formats — each with domain-appropriate diff, merge, and storage strategies
+- **Universal content types** — over 100 built-in types making IronVCS a one-stop VCS for modern engineering: CAD & 3D modeling (STEP, IGES, STL, 3MF, DWG/DXF, SolidWorks, CATIA, Inventor, Fusion 360, Creo, Siemens NX, Solid Edge, Rhino, Parasolid, ACIS, JT, OBJ, FBX, glTF/GLB, USD, COLLADA, PLY, Blender, Alembic), EDA (KiCad, Gerber, Excellon, Altium, EAGLE, OrCAD, Verilog/SystemVerilog, VHDL, GDSII, OASIS, IPC-2581, Touchstone, LEF/DEF, SPICE), CAM (G-code, STEP-NC, APT, Mastercam), simulation/FEA/CFD (Nastran, Abaqus, ANSYS, LS-DYNA, OpenFOAM, COMSOL, Gmsh, VTK, CGNS, Exodus, Modelica, Simulink, FMU), AI/ML models (ONNX, SafeTensors, PyTorch, TensorFlow, Keras, GGUF/GGML, TensorRT, Core ML, TFLite, NumPy, checkpoints), plus manuscripts, databases, scientific data, media, geospatial, legal, and financial formats — each with domain-appropriate diff, merge, and storage strategies
 - **Datacenter deployment** — cluster node management, consistent-hash sharding, configurable replication (sync/async/semi-sync), health monitoring, Prometheus-style metrics, connection pooling, and chunked large-object transfer
 - **Generic agent profiles** — 10 built-in profiles (SWE, CAD designer, EDA engineer, writer, DBA, reviewer, CI bot, security auditor, data scientist, orchestrator) with capabilities, trust levels, content type affinity, resource limits, and path-based access control
 - **Swarm coordination** — multi-agent registration, file leasing, and conflict-free concurrent access
@@ -326,9 +326,36 @@ ironvcs converge <intent-id> --verify                          # Verify commit o
 
 Intents auto-acquire swarm leases for their scope, detect scope conflicts with other active intents, and support hierarchical decomposition (parent/child intents). The `accumulate` strategy waits for all child intents to converge before merging the parent.
 
+### Versioning AI models
+
+IronVCS 4.1 automatically stores GGUF, SafeTensors, PyTorch checkpoints and exports
+(.pt2), ONNX models and external weights (.onnx.data), ONNX Runtime (.ort),
+ExecuTorch (.pte and .ptd), LiteRT (.litertlm) and other registered ML files in
+512 KiB chunks. Sharded weights are tracked file by file. Commit the JSON index
+alongside them so a checkout restores a consistent set.
+
+    ironvcs content-type detect model.gguf
+    ironvcs add model.gguf
+    ironvcs diff --staged
+    ironvcs commit -m "Track quantized model"
+    ironvcs verify
+
+The repository reuses identical chunks and applies its usual encryption settings.
+Diff reports sizes, SHA-512 digests and the number of changed chunk positions.
+Inserting bytes can shift every subsequent chunk. IronVCS treats weights as opaque
+data and never executes a model during staging. Detection can report tensor and
+metadata counts from a little-endian GGUF v2 or v3 header. It does not validate
+tensor contents. Resolve divergent model edits by choosing a complete file.
+
+Upgrade clients and servers to 4.1 or later before adding models. Earlier blobs
+remain readable. Older clients cannot read new manifests or chunks. Checkout
+needs temporary space for the reconstructed files. Git export writes ordinary
+blobs. For very large transfers prefer a local file remote because HTTP request
+size and rate limits also apply to model transfers.
+
 ### Content Type Registry
 
-Register, detect, and manage content types for domain-specific versioning. 100 built-in types make IronVCS a one-stop VCS for modern engineering — covering CAD, 3D modeling, EDA, CAM, simulation (FEA/CFD), AI/ML models, manuscripts, databases, scientific data, media, geospatial, and more — each with appropriate diff, merge, and storage strategies:
+Register, detect, and manage content types for domain-specific versioning. Over 100 built-in types make IronVCS a one-stop VCS for modern engineering — covering CAD, 3D modeling, EDA, CAM, simulation (FEA/CFD), AI/ML models, manuscripts, databases, scientific data, media, geospatial, and more — each with appropriate diff, merge, and storage strategies:
 
 ```bash
 ironvcs content-type list                            # List all registered content types

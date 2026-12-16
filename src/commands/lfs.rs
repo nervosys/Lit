@@ -318,6 +318,11 @@ pub fn execute_migrate(
             continue;
         }
 
+        // Model files already have native chunking. A pointer would hide
+        // their contents from the normal object graph and transport.
+        if crate::commands::content_type::is_model(path, &[]) {
+            continue;
+        }
         // Read file content
         let content = match fs::read(path) {
             Ok(c) => c,

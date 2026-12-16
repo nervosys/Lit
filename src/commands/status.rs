@@ -80,9 +80,10 @@ pub fn execute_at(
         .cloned()
         .collect();
 
+    let store = crate::storage::ObjectStore::new(&repo_root);
     let mut modified = Vec::new();
     for file in &tracked {
-        if is_modified(&repo_root, file, &index)? {
+        if is_modified(&repo_root, file, &index, &store)? {
             modified.push(file.clone());
         }
     }
@@ -285,6 +286,7 @@ fn is_modified(
     repo_root: &Path,
     file: &str,
     index: &Index,
+    store: &crate::storage::ObjectStore,
 ) -> Result<bool, crate::errors::LitError> {
     let file_path = repo_root.join(file);
 
@@ -294,15 +296,10 @@ fn is_modified(
             return Ok(true);
         }
 
-        let current_content =
-            fs::read(&file_path).map_err(|e| format!("Failed to read file {}: {}", file, e))?;
-
-        use crate::core::{Blob, Object};
-        let blob = Blob::new(current_content);
-        let object = Object::Blob(blob);
-        let current_hash = crate::core::ObjectHash::recompute(&object.to_bytes(), &entry.hash);
-
-        Ok(current_hash.to_string() != entry.hash)
+        Ok(!store.file_matches(
+            &file_path,
+            &crate::core::ObjectHash::from_hex(entry.hash.clone()),
+        )?)
     } else {
         Ok(false)
     }

@@ -10,7 +10,7 @@ use std::time::Instant;
 use tiny_http::{Header, Method, Response, Server, StatusCode};
 
 /// Maximum request body size (1 MB)
-const MAX_BODY_SIZE: usize = 1_048_576;
+pub(crate) const MAX_BODY_SIZE: usize = 1_048_576;
 
 /// Maximum requests per IP per window
 const RATE_LIMIT_MAX_REQUESTS: u32 = 100;

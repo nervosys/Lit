@@ -258,7 +258,8 @@ fn export_subgraph(
                     continue;
                 }
                 let deps = match dependencies_of(store, &hash) {
-                    Ok(deps) => deps,
+                    Ok(Some(deps)) => deps,
+                    Ok(None) => continue, // Model chunks are internal storage.
                     Err(e) => {
                         // An unreadable object stays unmapped. Anything
                         // referencing it now fails loudly in the serializers
@@ -291,15 +292,16 @@ fn export_subgraph(
 fn dependencies_of(
     store: &ObjectStore,
     hash: &ObjectHash,
-) -> Result<Vec<ObjectHash>, crate::errors::LitError> {
-    Ok(match store.read(hash)? {
-        Object::Blob(_) => Vec::new(),
+) -> Result<Option<Vec<ObjectHash>>, crate::errors::LitError> {
+    Ok(Some(match store.read(hash)? {
+        Object::Chunk(_) => return Ok(None),
+        Object::Blob(_) | Object::Model(_) => Vec::new(),
         Object::Tree(tree) => tree.entries.iter().map(|e| e.hash.clone()).collect(),
         Object::Commit(commit) => std::iter::once(commit.tree.clone())
             .chain(commit.parents.iter().cloned())
             .collect(),
         Object::Tag(tag) => vec![tag.target.clone()],
-    })
+    }))
 }
 
 /// Look up the Git hash that a referenced Lit object was exported as.
@@ -335,6 +337,25 @@ fn decode_sha1(git_hex: &str) -> Result<Vec<u8>, crate::errors::LitError> {
     Ok(bytes)
 }
 
+// Git hashes the uncompressed header and payload. Feed both to the hash
+// and compressor as each verified chunk arrives.
+struct GitBlobWriter<W: Write> {
+    compressor: flate2::write::ZlibEncoder<W>,
+    hash: sha1::Sha1,
+}
+
+impl<W: Write> Write for GitBlobWriter<W> {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        let n = self.compressor.write(data)?;
+        self.hash.update(&data[..n]);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.compressor.flush()
+    }
+}
+
 /// Export a single Lit object to Git format
 fn export_object(
     store: &ObjectStore,
@@ -346,6 +367,25 @@ fn export_object(
 
     let (type_name, content) = match &obj {
         Object::Blob(blob) => ("blob", blob.content.clone()),
+        Object::Chunk(_) => return Err("Unexpected standalone model chunk".into()),
+        Object::Model(model) => {
+            let objects = dest.join("objects");
+            let temp = tempfile::NamedTempFile::new_in(&objects).map_err(|e| e.to_string())?;
+            let mut writer = GitBlobWriter {
+                compressor: flate2::write::ZlibEncoder::new(temp, flate2::Compression::default()),
+                hash: sha1::Sha1::new(),
+            };
+            write!(writer, "blob {}\0", model.size).map_err(|e| e.to_string())?;
+            model.copy_to(store, &mut writer)?;
+            let temp = writer.compressor.finish().map_err(|e| e.to_string())?;
+            let id = hex::encode(writer.hash.finalize());
+            let folder = objects.join(&id[..2]);
+            fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+            temp.persist(folder.join(&id[2..]))
+                .map_err(|e| e.to_string())?;
+            hash_map.insert(lit_hash.to_string(), id);
+            return Ok(());
+        }
         Object::Tree(tree) => {
             let content = serialize_git_tree(tree, hash_map)?;
             ("tree", content)

@@ -201,3 +201,25 @@ fn test_resolve_missing_strategy() {
         err
     );
 }
+
+#[test]
+fn divergent_models_require_a_complete_version() {
+    use ironvcs::commands::{branch, checkout, merge, resolve};
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+    let name = "model.safetensors";
+    add_and_commit(&temp, name, "base", "base");
+    branch::execute(Some("feature".into()), false, false).unwrap();
+    checkout::execute("feature".into(), false, false).unwrap();
+    add_and_commit(&temp, name, "theirs", "theirs");
+    checkout::execute("main".into(), false, false).unwrap();
+    add_and_commit(&temp, name, "ours", "ours");
+    assert!(
+        merge::execute("feature".into(), Some("recursive".into()))
+            .unwrap()
+            .has_conflicts
+    );
+    assert_eq!(fs::read(name).unwrap(), b"ours");
+    resolve::execute(Some(name.into()), Some("theirs".into()), false, false).unwrap();
+    assert_eq!(fs::read(name).unwrap(), b"theirs");
+}

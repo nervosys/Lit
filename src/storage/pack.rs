@@ -83,6 +83,8 @@ pub fn write_pack(
 
         let type_byte = match obj {
             Object::Blob(_) => 1u8,
+            Object::Model(_) => 5,
+            Object::Chunk(_) => 6,
             Object::Tree(_) => 2u8,
             Object::Commit(_) => 3u8,
             Object::Tag(_) => 4u8,

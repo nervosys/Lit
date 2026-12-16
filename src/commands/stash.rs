@@ -104,9 +104,7 @@ fn collect_files_to_tree(
             // that onto the repo root and creates the parent directories.
             collect_files_to_tree(repo_root, &path, tree, store)?;
         } else if path.is_file() {
-            let content = fs::read(&path).map_err(|e| format!("Failed to read file: {}", e))?;
-            let blob = crate::core::Blob::new(content);
-            let blob_hash = store.write(&Object::Blob(blob))?;
+            let blob_hash = store.stage_file(&path)?;
             let rel_path = path
                 .strip_prefix(repo_root)
                 .unwrap()
@@ -337,20 +335,14 @@ fn apply_stash_entry(
     // subdirectory restored nothing for that file. The recursion now comes from
     // `core::diff::collect_tree_blobs`, the one walk in the crate.
     let blobs = crate::core::diff::collect_tree_blobs(&tree, &store, "")?;
-    let mut to_write: Vec<(std::path::PathBuf, Vec<u8>)> = Vec::new();
+    let mut to_write = Vec::new();
     for (path, hash, _mode) in &blobs {
-        let blob = match store.read(hash)? {
-            Object::Blob(b) => b,
-            _ => continue,
-        };
-        to_write.push((repo_root.join(path), blob.content));
+        let file = store.prepare_file(hash, &repo_root.join(path))?;
+        to_write.push((repo_root.join(path), file));
     }
 
-    for (full_path, content) in &to_write {
-        if let Some(parent) = full_path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("Failed to create directory: {}", e))?;
-        }
-        fs::write(full_path, content).map_err(|e| format!("Failed to write file: {}", e))?;
+    for (full_path, file) in to_write {
+        file.persist(&full_path)?;
     }
 
     // Restore index from stashed index tree

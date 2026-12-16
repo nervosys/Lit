@@ -6,6 +6,22 @@ file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.1.0] - 2026-12-16
+
+### Added
+
+- Native chunked versioning for model files including GGUF, SafeTensors, ONNX,
+  ExecuTorch, LiteRT and PyTorch exports. Model diffs report byte counts,
+  SHA-512 digests and changed chunk positions. Checkout verifies data before
+  replacement. Git export streams the original weights into a standard blob.
+- Upgrade all clients and servers before staging models. Existing files remain
+  readable, but 4.0 cannot read the new model objects.
+
+### Fixed
+
+- Reject Windows drive paths and backslash traversal in Unix error reports.
+- Restore the index when cloning a working tree.
+
 ## [4.0.0] - 2026-12-16
 
 ### Changed

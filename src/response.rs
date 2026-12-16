@@ -924,6 +924,15 @@ impl CommandResponse for DiffResponse {
             };
             out.push_str(&header);
 
+            if let Some(model) = &file.model {
+                out.push_str(&format!(
+                    "Model: {} -> {} bytes, {} changed chunks\n",
+                    model.old_size.unwrap_or(0),
+                    model.new_size.unwrap_or(0),
+                    model.changed_chunks
+                ));
+                continue;
+            }
             if file.is_binary {
                 out.push_str("Binary files differ\n");
                 continue;

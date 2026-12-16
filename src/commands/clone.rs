@@ -167,7 +167,12 @@ fn clone_into(
         // encryption still works, which is exactly what made this silent.
         crate::core::refs::update_head(target, &default_branch)?;
 
-        checkout_tree(target, &ObjectHash::from_hex(hash.clone()), &local_store)?;
+        crate::core::worktree::restore_to_commit(
+            target,
+            &local_store,
+            &ObjectHash::from_hex(hash.clone()),
+            &[],
+        )?;
         head_branch = Some(default_branch.clone());
         head_commit = Some(hash.clone());
     }
@@ -186,59 +191,4 @@ fn clone_into(
             remote_branches.len()
         ),
     })
-}
-
-/// Checkout working tree from a commit
-fn checkout_tree(
-    repo_path: &Path,
-    commit_hash: &ObjectHash,
-    store: &ObjectStore,
-) -> Result<(), crate::errors::LitError> {
-    use crate::core::Object;
-
-    let commit_obj = store.read(commit_hash)?;
-    let commit = match commit_obj {
-        Object::Commit(c) => c,
-        _ => return Err("Expected commit object".into()),
-    };
-
-    let tree_obj = store.read(&commit.tree)?;
-    let tree = match tree_obj {
-        Object::Tree(t) => t,
-        _ => return Err("Expected tree object".into()),
-    };
-
-    checkout_tree_recursive(repo_path, &tree, store, repo_path)
-}
-
-fn checkout_tree_recursive(
-    base_path: &Path,
-    tree: &crate::core::Tree,
-    store: &ObjectStore,
-    _repo_path: &Path,
-) -> Result<(), crate::errors::LitError> {
-    use crate::core::Object;
-
-    for entry in &tree.entries {
-        let entry_path = base_path.join(&entry.name);
-
-        let obj = store.read(&entry.hash)?;
-        match obj {
-            Object::Blob(blob) => {
-                if let Some(parent) = entry_path.parent() {
-                    fs::create_dir_all(parent)
-                        .map_err(|e| format!("Failed to create directory: {}", e))?;
-                }
-                fs::write(&entry_path, &blob.content)
-                    .map_err(|e| format!("Failed to write file '{}': {}", entry.name, e))?;
-            }
-            Object::Tree(subtree) => {
-                fs::create_dir_all(&entry_path)
-                    .map_err(|e| format!("Failed to create directory: {}", e))?;
-                checkout_tree_recursive(&entry_path, &subtree, store, _repo_path)?;
-            }
-            _ => {}
-        }
-    }
-    Ok(())
 }
