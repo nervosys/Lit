@@ -347,7 +347,7 @@ data and never executes a model during staging. Detection can report tensor and
 metadata counts from a little-endian GGUF v2 or v3 header. It does not validate
 tensor contents. Resolve divergent model edits by choosing a complete file.
 
-Upgrade clients and servers to 4.1 or later before adding models. Earlier blobs
+Upgrade clients and servers to 4.1.1 or later before adding models. Earlier blobs
 remain readable. Older clients cannot read new manifests or chunks. Checkout
 needs temporary space for the reconstructed files. Git export writes ordinary
 blobs. For very large transfers prefer a local file remote because HTTP request
