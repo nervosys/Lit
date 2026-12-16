@@ -81,7 +81,29 @@ impl ObjectStore {
 
     /// Write an object to storage
     pub fn write(&self, object: &Object) -> Result<ObjectHash, String> {
-        let hash = object.hash();
+        self.write_bytes(&object.to_bytes(), None)
+    }
+
+    /// A transfer or repack must preserve the referenced ID and verify its content.
+    pub(crate) fn write_existing(
+        &self,
+        object: &Object,
+        expected: &str,
+    ) -> Result<ObjectHash, String> {
+        self.write_bytes(&object.to_bytes(), Some(expected))
+    }
+
+    fn write_bytes(&self, data: &[u8], expected: Option<&str>) -> Result<ObjectHash, String> {
+        let hash = match expected {
+            None => ObjectHash::from_bytes(data),
+            Some(id) => {
+                let actual = ObjectHash::recompute(data, id);
+                if actual.as_str() != id {
+                    return Err("Object content does not match its expected ID".into());
+                }
+                actual
+            }
+        };
         let path = self.object_path(&hash);
 
         // Create parent directory
@@ -91,10 +113,9 @@ impl ObjectStore {
         }
 
         // Serialize and compress
-        let data = object.to_bytes();
         let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
         encoder
-            .write_all(&data)
+            .write_all(data)
             .map_err(|e| format!("Failed to compress object: {}", e))?;
         let compressed = encoder
             .finish()
@@ -228,6 +249,22 @@ mod tests {
     use super::*;
     use crate::core::Blob;
     use tempfile::TempDir;
+
+    #[test]
+    fn transfer_preserves_both_id_formats_and_rejects_mismatched_data() {
+        let tmp = TempDir::new().unwrap();
+        let store = ObjectStore::new(tmp.path());
+        let obj = Object::Blob(Blob::new(b"legacy".to_vec()));
+        let legacy = ObjectHash::recompute(&obj.to_bytes(), &"0".repeat(192));
+        let fresh = store.write(&obj).unwrap();
+        assert_eq!(fresh.len(), 128);
+        assert_eq!(store.write_existing(&obj, legacy.as_str()).unwrap(), legacy);
+        for id in [fresh, legacy] {
+            assert_eq!(store.read(&id).unwrap().to_bytes(), obj.to_bytes());
+            let other = Object::Blob(Blob::new(vec![]));
+            assert!(store.write_existing(&other, id.as_str()).is_err());
+        }
+    }
 
     #[test]
     fn test_object_store() {

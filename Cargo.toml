@@ -1,13 +1,12 @@
 [package]
 name = "ironvcs"
-version = "3.0.0"
+version = "4.0.0"
 edition = "2021"
-rust-version = "1.87"
+rust-version = "1.98.1"
 authors = ["Nervosys"]
 description = "IronVCS - The agentic-first distributed version control system. A complete Git replacement designed for AI agents first and humans second. Formerly Lit; the `lit` command remains as an alias."
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/nervosys/Lit"
-homepage = "https://github.com/nervosys/Lit"
 keywords = [
     "vcs",
     "git",
@@ -51,26 +50,13 @@ clap = { version = "4.5", features = ["derive", "env"] }
 # Cryptography: the IronSecurity stack. IronCrypto implements every primitive
 # Lit uses in pure Rust with no C, no build scripts and no third-party
 # dependencies of its own, and carries the published test vectors for each.
-# 0.2.24 is the first release with the error kinds the signer interface
-# reports; it is also past the Poly1305 defect of 0.2.5-0.2.19
-# (GHSA-xr22-8pqp-gwfh), which Lit never reached but which fixes the floor.
-ic-core = "0.2.24"   # traits, errors, constant-time comparison
-ic-hash = "0.2.24"   # SHA-2 (FIPS 180-4), SHA-3 (FIPS 202)
-ic-mac = "0.2.24"    # HMAC (FIPS 198-1)
-# PBKDF2 (NIST SP 800-132).
-#
-# RELEASE BLOCKER: bump to 0.2.25 before tagging 2.0.0. 0.2.24 re-keys its HMAC
-# on every PBKDF2 iteration, which costs 2.06x -- 614 ms against 298 ms for the
-# 600,000 iterations Lit uses, so 0.6 s on every unlock and every login. It is
-# fixed and committed upstream for 0.2.25, which is not published yet. See the
-# 2.0.0 changelog entry and docs/HANDOFF.md.
-ic-kdf = "0.2.24"
-ic-cipher = "0.2.24" # AES-256-GCM (FIPS 197, NIST SP 800-38D)
-ic-drbg = "0.2.24"   # HMAC_DRBG (NIST SP 800-90A Rev. 1), OS-seeded
-# BLAKE3 is not in IronCrypto, which has BLAKE2 instead. It stays because it
-# is the second half of every object ID Lit has ever written
-# (`sha3_512(data) || blake3(data)`); substituting BLAKE2b would rename every
-# object in every existing repository.
+ic-core = "0.11.0"   # traits, errors, constant-time comparison
+ic-hash = "0.11.0"   # SHA-2 (FIPS 180-4), SHA-3 (FIPS 202)
+ic-mac = "0.11.0"    # HMAC (FIPS 198-1)
+ic-kdf = "0.11.0"    # PBKDF2 (NIST SP 800-132)
+ic-cipher = "0.11.0" # AES-256-GCM (FIPS 197, NIST SP 800-38D)
+ic-drbg = "0.11.0"   # HMAC_DRBG (NIST SP 800-90A Rev. 1), OS-seeded
+# Legacy composite object IDs and existing lease names still require BLAKE3.
 blake3 = "1.5"
 rpassword = "7.3" # Secure password prompting
 flate2 = "1.0"
@@ -87,9 +73,14 @@ regex = "1.10"
 dirs = "5.0"
 shellexpand = "3.1"
 # Post-Quantum Cryptography (NIST standards)
-ic-mldsa = "0.2.24" # ML-DSA-87 (FIPS 204), checked against NIST's ACVP vectors
+ic-mldsa = "0.11.0" # ML-DSA-87 (FIPS 204), checked against NIST's ACVP vectors
 # Phase 3: API Server
-tiny_http = { version = "0.12", features = ["ssl-rustls"] } # Lightweight sync HTTP server
+# The original tiny_http pins rustls 0.20 and cannot use IronCrypto providers.
+tiny_http = { package = "tiny_http_dh", version = "0.12.4", features = ["ssl-rustls"] }
+rustls = { version = "0.23.46", default-features = false, features = ["std"] }
+ic-rustls = "0.11.0"
+ic-mlkem = "0.11.0"
+webpki-roots = "1"
 # HTTPS transport client
 ureq = { version = "2.12", features = [
     "json",
@@ -124,3 +115,4 @@ windows = { version = "0.58", features = [
 [dev-dependencies]
 tempfile = "3.8"
 rand = "0.8"
+rcgen = "0.13.2"

@@ -712,7 +712,7 @@ pub(crate) fn route_request(
         // Check if object exists
         (Method::Get, p) if p.starts_with("/api/v1/transport/objects/") && p.ends_with("/exists") => {
             let hash_str = &p["/api/v1/transport/objects/".len()..p.len() - "/exists".len()];
-            if !is_valid_hex_hash(hash_str) {
+            if !ObjectHash::is_valid_hex(hash_str) {
                 return Err(invalid_field("hash", "Invalid object hash"));
             }
             let store = ObjectStore::new(repo_root);
@@ -723,7 +723,7 @@ pub(crate) fn route_request(
         // Download a single object (serialized bytes, base64 encoded)
         (Method::Get, p) if p.starts_with("/api/v1/transport/objects/") => {
             let hash_str = &p["/api/v1/transport/objects/".len()..];
-            if !is_valid_hex_hash(hash_str) {
+            if !ObjectHash::is_valid_hex(hash_str) {
                 return Err(invalid_field("hash", "Invalid object hash"));
             }
             let store = ObjectStore::new(repo_root);
@@ -758,7 +758,9 @@ pub(crate) fn route_request(
                 decoder.read_to_end(&mut raw)
                     .map_err(|e| crate::errors::LitError::invalid_input(format!("Decompress error: {}", e)))?;
                 let obj = Object::from_bytes(&raw)?;
-                store.write(&obj)?;
+                let expected = entry.get("hash").and_then(|v| v.as_str())
+                    .ok_or_else(|| invalid_field("hash", "Missing object hash"))?;
+                store.write_existing(&obj, expected)?;
                 written += 1;
             }
             Ok((200, serde_json::json!({"written": written}).to_string()))
@@ -980,11 +982,6 @@ fn is_valid_ref(name: &str) -> bool {
     }
     name.chars()
         .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' || c == '/')
-}
-
-/// Validate a hex-encoded object hash (up to 192 hex characters for SHA3-512+BLAKE3 composite).
-fn is_valid_hex_hash(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 192 && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 #[cfg(test)]

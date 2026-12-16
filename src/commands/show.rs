@@ -6,7 +6,7 @@ use crate::storage::ObjectStore;
 ///
 /// Accepts `HEAD`, a branch name, a tag name, or a literal hash. An earlier
 /// version gated the literal-hash case on `object.len() == 64`, but an IronVCS hash
-/// is 192 characters (SHA3-512 followed by BLAKE3), so that arm never ran and
+/// has 128 or 192 characters, so that arm never ran and
 /// hashes only worked by falling through the ref lookups unchanged. `HEAD` had
 /// no case at all and resolved to itself, so `lit show HEAD` always reported
 /// the object as missing.

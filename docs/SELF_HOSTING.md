@@ -113,9 +113,23 @@ ironvcs server serve \
   --audit-log /var/log/lit/audit.log
 ```
 
-The private key must be an unencrypted PEM; IronVCS cannot prompt for a passphrase,
-because IronVCS never prompts for anything. IronVCS tightens the key file to owner-only
-before reading it and refuses to start if it cannot.
+Native HTTPS uses IronCrypto's TLS 1.3 profile. Both peers must support
+`SecP384r1MLKEM1024` and `TLS_AES_256_GCM_SHA384`. Use an ECDSA P-384
+certificate with the server's DNS name or IP address in the subject
+alternative names and a chain signed with ECDSA P-384/SHA-384. Supply
+the matching unencrypted PEM private key. IronVCS restricts key file
+permissions before reading it. RSA and P-256 keys cannot start this server.
+
+Repository clients trust the bundled WebPKI roots. For a private CA, set
+`IRONVCS_TLS_CA_FILE` in the client environment to a PEM file containing
+the additional trust anchors. The CLI also accepts the legacy spelling
+`LIT_TLS_CA_FILE`. Hostname checks still apply. Use the final
+HTTPS URL directly because the client refuses redirects. Plain HTTP does
+not activate TLS.
+
+The server installs its rustls provider once per process. If an embedding
+application has already installed a different default provider, HTTPS
+startup fails. Use a dedicated server process in that case.
 
 **Binding a routable address without TLS is refused:**
 
@@ -147,11 +161,10 @@ ironvcs server serve ... \
 **Read this if your system must demonstrate FIPS-validated cryptography
 protecting CUI in transit (`03.13.11`).**
 
-IronVCS's own TLS uses `rustls`, which is not FIPS-validated. IronVCS's *at-rest*
-cryptography is a different story — it goes through the FIPS module in
-`crypto::fips`, with power-on self-tests — but the TLS is not. Both
-arrangements serve `https://`, so this is not observable from outside; it has to
-be an architectural decision.
+IronVCS uses IronCrypto for native TLS and at-rest cryptography. Neither
+path has CMVP validation. The startup self-tests provide no certificate.
+A separate TLS terminator controls only its own leg of the connection and
+must accept the repository client's hybrid key exchange and certificate profile.
 
 The supported arrangement is to terminate TLS in a validated module:
 

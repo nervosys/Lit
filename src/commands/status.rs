@@ -300,7 +300,7 @@ fn is_modified(
         use crate::core::{Blob, Object};
         let blob = Blob::new(current_content);
         let object = Object::Blob(blob);
-        let current_hash = object.hash();
+        let current_hash = crate::core::ObjectHash::recompute(&object.to_bytes(), &entry.hash);
 
         Ok(current_hash.to_string() != entry.hash)
     } else {

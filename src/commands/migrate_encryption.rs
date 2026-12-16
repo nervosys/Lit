@@ -230,7 +230,7 @@ pub fn execute() -> Result<MigrateEncryptionResponse, crate::errors::LitError> {
                 .or_else(|_| pack::read_pack_object(pack_path, *offset, &encryption))
                 .map_err(|e| format!("Failed to read {} from its pack: {}", &hash[..8], e))?;
 
-            store.write(&object)?;
+            store.write_existing(&object, hash)?;
             objects_unpacked += 1;
         }
 

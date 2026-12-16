@@ -209,6 +209,7 @@ pub fn bind(options: ServerOptions, repo_root: PathBuf) -> Result<BoundServer, L
     let server = match &context.options.tls {
         Some(paths) => {
             let material = TlsMaterial::load(paths).map_err(LitError::Config)?;
+            crate::server::tls::prepare_server().map_err(LitError::Config)?;
             Server::https(
                 &context.options.bind,
                 tiny_http::SslConfig {

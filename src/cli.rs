@@ -120,11 +120,11 @@ enum ServerCommands {
         #[arg(short, long, default_value = "3000")]
         port: u16,
 
-        /// PEM certificate chain
+        /// ECDSA P-384 PEM certificate chain for hybrid TLS 1.3
         #[arg(long, requires = "tls_key")]
         tls_cert: Option<PathBuf>,
 
-        /// PEM private key, unencrypted, owner-readable only
+        /// P-384 PEM private key, unencrypted, owner-readable only
         #[arg(long, requires = "tls_cert")]
         tls_key: Option<PathBuf>,
 

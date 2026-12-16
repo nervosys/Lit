@@ -45,7 +45,7 @@ pub struct ContentId {
 impl ContentId {
     /// Create a CID from raw bytes
     pub fn from_bytes(data: &[u8]) -> Self {
-        let hash = Sha3_256::digest(data);
+        let hash = Sha3_256::digest(data).expect("cannot compute peer ID");
         ContentId {
             algorithm: "sha3-256".to_string(),
             hash: hex::encode(hash),

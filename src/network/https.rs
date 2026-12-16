@@ -12,37 +12,36 @@ pub fn is_https_url(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
 }
 
-/// Create a ureq agent (reusable HTTP client)
-fn agent() -> ureq::Agent {
-    ureq::Agent::new()
+/// Repository requests never follow redirects to a less restrictive endpoint.
+fn request(method: &str, url: &str, token: Option<&str>) -> Result<ureq::Request, String> {
+    let ca = std::env::var_os("IRONVCS_TLS_CA_FILE").map(std::path::PathBuf::from);
+    request_with_ca(method, url, token, ca.as_deref())
 }
 
-/// Build an HTTP request with optional bearer token auth
-fn get(url: &str, token: Option<&str>) -> ureq::Request {
-    let req = agent().get(url);
-    if let Some(t) = token {
+pub(crate) fn request_with_ca(
+    method: &str,
+    url: &str,
+    token: Option<&str>,
+    ca: Option<&std::path::Path>,
+) -> Result<ureq::Request, String> {
+    let mut builder = ureq::AgentBuilder::new().redirects(0);
+    if url
+        .get(..8)
+        .is_some_and(|s| s.eq_ignore_ascii_case("https://"))
+    {
+        builder = builder.tls_config(crate::server::tls::client_config(ca)?);
+    } else if !url
+        .get(..7)
+        .is_some_and(|s| s.eq_ignore_ascii_case("http://"))
+    {
+        return Err("Expected an HTTP or HTTPS repository URL".into());
+    }
+    let req = builder.build().request(method, url);
+    Ok(if let Some(t) = token {
         req.set("Authorization", &format!("Bearer {}", t))
     } else {
         req
-    }
-}
-
-fn post(url: &str, token: Option<&str>) -> ureq::Request {
-    let req = agent().post(url);
-    if let Some(t) = token {
-        req.set("Authorization", &format!("Bearer {}", t))
-    } else {
-        req
-    }
-}
-
-fn put(url: &str, token: Option<&str>) -> ureq::Request {
-    let req = agent().put(url);
-    if let Some(t) = token {
-        req.set("Authorization", &format!("Bearer {}", t))
-    } else {
-        req
-    }
+    })
 }
 
 /// Parse a JSON response body
@@ -65,6 +64,9 @@ fn status_message(code: u16, msg: &str) -> String {
 
 fn check_response(resp: Result<ureq::Response, ureq::Error>) -> Result<ureq::Response, String> {
     match resp {
+        Ok(r) if (300..400).contains(&r.status()) => {
+            Err("Repository redirects are disabled".into())
+        }
         Ok(r) => Ok(r),
         Err(ureq::Error::Status(code, resp)) => {
             let body = resp.into_string().unwrap_or_default();
@@ -91,7 +93,7 @@ pub fn list_refs_http(
     token: Option<&str>,
 ) -> Result<Vec<RemoteRef>, String> {
     let url = format!("{}/api/v1/transport/refs?kind={}", base_url, kind);
-    let resp = check_response(get(&url, token).call())?;
+    let resp = check_response(request("GET", &url, token)?.call())?;
     let json = read_json(resp)?;
 
     let refs = json
@@ -122,7 +124,7 @@ pub fn list_refs_http(
 /// Read a branch ref from a remote server
 pub fn read_ref_http(base_url: &str, branch: &str, token: Option<&str>) -> Result<String, String> {
     let url = format!("{}/api/v1/transport/refs/heads/{}", base_url, branch);
-    let resp = check_response(get(&url, token).call())?;
+    let resp = check_response(request("GET", &url, token)?.call())?;
     let json = read_json(resp)?;
     json.get("hash")
         .and_then(|v| v.as_str())
@@ -133,7 +135,7 @@ pub fn read_ref_http(base_url: &str, branch: &str, token: Option<&str>) -> Resul
 /// Read HEAD from a remote server
 pub fn read_head_http(base_url: &str, token: Option<&str>) -> Result<String, String> {
     let url = format!("{}/api/v1/transport/head", base_url);
-    let resp = check_response(get(&url, token).call())?;
+    let resp = check_response(request("GET", &url, token)?.call())?;
     let json = read_json(resp)?;
     json.get("head")
         .and_then(|v| v.as_str())
@@ -151,7 +153,7 @@ pub fn update_ref_http(
 ) -> Result<(), String> {
     let url = format!("{}/api/v1/transport/refs/heads/{}", base_url, branch);
     let body = serde_json::json!({"hash": hash, "force": force});
-    check_response(put(&url, token).send_json(body))?;
+    check_response(request("PUT", &url, token)?.send_json(body))?;
     Ok(())
 }
 
@@ -164,7 +166,7 @@ pub fn negotiate_http(
 ) -> Result<Vec<ObjectHash>, String> {
     let url = format!("{}/api/v1/transport/negotiate", base_url);
     let body = serde_json::json!({"wants": wants, "haves": haves});
-    let resp = check_response(post(&url, token).send_json(body))?;
+    let resp = check_response(request("POST", &url, token)?.send_json(body))?;
     let json = read_json(resp)?;
 
     let needed = json
@@ -194,7 +196,7 @@ pub fn download_objects_http(
                 continue;
             }
             let url = format!("{}/api/v1/transport/objects/{}", base_url, hash.as_str());
-            let resp = check_response(get(&url, token).call())?;
+            let resp = check_response(request("GET", &url, token)?.call())?;
             let json = read_json(resp)?;
 
             let b64_data = json
@@ -212,7 +214,7 @@ pub fn download_objects_http(
                 .map_err(|e| format!("Decompress error: {}", e))?;
 
             let obj = Object::from_bytes(&raw)?;
-            local_store.write(&obj)?;
+            local_store.write_existing(&obj, hash.as_str())?;
             count += 1;
         }
     }
@@ -249,7 +251,7 @@ pub fn upload_objects_http(
         }
 
         let body = serde_json::json!({"objects": objects_json});
-        let resp = check_response(post(&url, token).send_json(body))?;
+        let resp = check_response(request("POST", &url, token)?.send_json(body))?;
         let json = read_json(resp)?;
         total += json.get("written").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
     }

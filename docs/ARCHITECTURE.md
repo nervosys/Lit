@@ -54,7 +54,7 @@ IronVCS is an agentic-first distributed version control system written in Rust, 
 #### Objects (`objects.rs`)
 Implements the fundamental data structures:
 
-- **ObjectHash**: SHA3-512 + BLAKE3 composite hash
+- **ObjectHash**: SHA-512 hash
   - Content-addressable identifier
   - 128-character hexadecimal string (64 bytes)
   - Short form (8 chars) for display
@@ -442,12 +442,11 @@ Network Request
 
 ### Quantum-Resistant Cryptography
 
-#### Why SHA3-512 + BLAKE3?
-- **SHA3-512**: NIST FIPS 202 approved, quantum-resistant hash function
-- **BLAKE3**: Modern, high-performance cryptographic hash with quantum resistance
-- **Composite Approach**: Defense-in-depth - if one algorithm is compromised, the other provides security
-- **Future-Proof**: Resistant to both classical and quantum computer attacks
-- **Hash Length**: 192 hex chars (96 bytes) provides 2^256 collision resistance even against quantum computers
+#### Why SHA-512?
+
+SHA-512 is a CNSA 2.0 general-purpose hash. New IDs use 128 hex characters.
+Legacy IDs retain their 192-character SHA3-512 and BLAKE3 representation.
+See [cryptography](CRYPTOGRAPHY.md) for mixed histories and rollout guidance.
 
 #### Why ML-DSA (Dilithium5)?
 - **NIST Standard**: FIPS 204 - officially approved post-quantum signature scheme
@@ -459,8 +458,8 @@ Network Request
 #### Post-Quantum vs Classical
 | Feature       | Classical (Git)    | IronVCS (Post-Quantum)  |
 | ------------- | ------------------ | ------------------- |
-| Hash Function | SHA-1 (broken)     | SHA3-512 + BLAKE3   |
-| Hash Length   | 40 hex chars       | 192 hex chars       |
+| Hash Function | SHA-1 (broken)     | SHA-512   |
+| Hash Length   | 40 hex chars       | 128 hex chars       |
 | Signatures    | GPG (RSA/ECC)      | ML-DSA (Dilithium5) |
 | Quantum Safe  | ❌ No               | ✅ Yes               |
 | NIST Approved | ❌ SHA-1 deprecated | ✅ FIPS 202, 204     |
@@ -586,8 +585,8 @@ Some Git features are simplified or use different approaches:
 
 | Feature           | Git                | IronVCS                               |
 | ----------------- | ------------------ | ------------------------------------- |
-| Hash Algorithm    | SHA-1 (broken)     | SHA3-512 + BLAKE3 (quantum-resistant) |
-| Hash Length       | 40 hex chars       | 192 hex chars                         |
+| Hash Algorithm    | SHA-1 (broken)     | SHA-512 (quantum-resistant) |
+| Hash Length       | 40 hex chars       | 128 hex chars                         |
 | Object Storage    | Pack files + loose | Loose objects only                    |
 | Signatures        | GPG (RSA/ECC)      | ML-DSA (Dilithium5) optional          |
 | Quantum Resistant | ❌ No               | ✅ Yes (NIST standards)                |

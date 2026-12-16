@@ -2,7 +2,7 @@
 /// Provides tamper-evident logging for security events
 use crate::crypto::encryption::restrict_to_owner;
 use ic_core::traits::Mac;
-use ic_mac::HmacSha256;
+use ic_mac::{HmacSha256, HmacSha512};
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -123,25 +123,28 @@ impl AuditLog {
         })
     }
 
-    /// Sign a message with HMAC-SHA256
+    /// Sign a message with HMAC-SHA512
     fn sign_message(&self, message: &str) -> Result<Vec<u8>, String> {
-        let mut mac = HmacSha256::new(&self.signing_key)
+        let mut mac = HmacSha512::new(&self.signing_key)
             .map_err(|e| format!("HMAC initialization failed: {}", e))?;
 
         mac.update(message.as_bytes());
-        Ok(mac.finalize().to_vec())
+        Ok(mac.finalize().map_err(|e| e.to_string())?.to_vec())
     }
 
     /// Verify a message signature
     fn verify_signature(&self, message: &str, signature: &[u8]) -> Result<bool, String> {
-        let mut mac = HmacSha256::new(&self.signing_key)
-            .map_err(|e| format!("HMAC initialization failed: {}", e))?;
-
-        mac.update(message.as_bytes());
-
-        // Constant-time, and false on a length mismatch rather than an error:
-        // a wrong-length signature is a failed verification, not a bad call.
-        Ok(ic_core::ct::verify(mac.finalize().as_ref(), signature))
+        let expected = match signature.len() {
+            64 => self.sign_message(message)?,
+            // Historical audit records have a full SHA-256 tag. Never compare a prefix.
+            32 => {
+                let mut mac = HmacSha256::new(&self.signing_key).map_err(|e| e.to_string())?;
+                mac.update(message.as_bytes());
+                mac.finalize().map_err(|e| e.to_string())?.to_vec()
+            }
+            _ => return Ok(false),
+        };
+        Ok(ic_core::ct::verify(&expected, signature))
     }
 
     /// Get or create the HMAC signing key
@@ -225,6 +228,22 @@ impl VerificationResult {
 mod tests {
     use super::*;
     use tempfile::NamedTempFile;
+
+    #[test]
+    fn new_tags_use_sha512_and_legacy_tags_still_verify() {
+        let audit = AuditLog {
+            log_path: PathBuf::new(),
+            signing_key: Zeroizing::new(vec![7; 32]),
+        };
+        let tag = audit.sign_message("event").unwrap();
+        assert_eq!(tag.len(), 64);
+        assert!(!audit.verify_signature("event", &tag[..32]).unwrap());
+        let mut old = HmacSha256::new(&audit.signing_key).unwrap();
+        old.update(b"event");
+        let old = old.finalize().unwrap();
+        assert!(audit.verify_signature("event", &old).unwrap());
+        assert!(!audit.verify_signature("changed", &old).unwrap());
+    }
 
     #[test]
     fn test_audit_log_signing() {

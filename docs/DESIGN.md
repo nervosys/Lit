@@ -102,7 +102,7 @@ Carried forward from the existing architecture — all cryptographic primitives 
 │                                                                     │
 │  ┌──────────────────────────────────────────────────────────┐       │
 │  │                    Security Layer                         │       │
-│  │  AES-256-GCM │ SHA3+BLAKE3 │ ML-DSA │ FIPS 140-3 │ Audit│       │
+│  │  AES-256-GCM │ SHA-512 │ ML-DSA │ FIPS 140-3 │ Audit│       │
 │  └──────────────────────────────────────────────────────────┘       │
 └──────────────────────────────────────────────────────────────────────┘
 ```
@@ -632,7 +632,7 @@ $ ironvcs import-git /path/to/git-repo
 $ ironvcs import-git https://github.com/user/repo.git
 
 # Converts:
-# - Git objects → IronVCS objects (rehashed with SHA3+BLAKE3)
+# - Git objects → IronVCS objects (rehashed with SHA-512)
 # - Git refs → IronVCS refs
 # - Git config → IronVCS config
 # - .gitignore → .litignore (also reads .gitignore for compatibility)
@@ -725,10 +725,10 @@ All errors have a structured code for programmatic handling:
 
 ## Security Model (Unchanged — Carried Forward)
 
-- **Hashing**: SHA3-512 + BLAKE3 composite (192 hex chars, quantum-resistant)
+- **Hashing**: SHA-512 (128 hex chars, quantum-resistant)
 - **Encryption at rest**: AES-256-GCM with PBKDF2-HMAC-SHA512 key derivation (600,000 iterations)
 - **Signatures**: ML-DSA (Dilithium5) — NIST FIPS 204, Security Level 5
-- **Audit logging**: HMAC-SHA256 signed, tamper-evident audit trail
+- **Audit logging**: HMAC-SHA512 signed, tamper-evident audit trail
 - **Airgap mode**: Complete network isolation with physical transport validation
 - **FIPS 140-3**: Level 1 software module compliance
 - **Wire encryption**: TLS 1.3 (HTTPS), SSH (SSH transport), AES-256-GCM (ironvcs:// protocol)
@@ -850,7 +850,7 @@ Pack files, delta compression, parallel I/O, memory-mapped object access, large 
 | **API access**          | Third-party wrappers        | Built-in HTTP/gRPC + MCP server         |
 | **Merge conflicts**     | `<<<<<<<` text markers      | Structured conflict objects             |
 | **Agent metadata**      | Commit message conventions  | First-class metadata field              |
-| **Crypto**              | SHA-1 (deprecated), SHA-256 | SHA3-512 + BLAKE3 (quantum-resistant)   |
+| **Crypto**              | SHA-1 (deprecated), SHA-256 | SHA-512 (quantum-resistant)   |
 | **Signatures**          | GPG/SSH                     | ML-DSA (post-quantum)                   |
 | **Encryption**          | None built-in               | AES-256-GCM at rest, TLS 1.3 in transit |
 | **Interactive prompts** | Frequent                    | Never (zero-prompt by design)           |

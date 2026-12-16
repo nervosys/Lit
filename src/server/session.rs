@@ -2,7 +2,7 @@
 //!
 //! A session is created by a successful authentication and identified by a
 //! 256-bit random token. The token is never stored in the clear: the store
-//! keeps only its SHA3-512 digest, so a copy of server memory or of a future
+//! keeps only its SHA-512 digest, so a copy of server memory or of a future
 //! on-disk session file does not yield usable credentials.
 //!
 //! NIST SP 800-171r3 requirements implemented here:
@@ -15,7 +15,7 @@
 
 use crate::server::auth::Role;
 use ic_core::traits::Digest;
-use ic_hash::Sha3_512;
+use ic_hash::Sha512;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -92,7 +92,7 @@ pub struct SessionSummary {
 
 /// The set of live sessions.
 pub struct SessionStore {
-    /// Keyed by the hex SHA3-512 digest of the bearer token.
+    /// Keyed by the hex SHA-512 digest of the bearer token.
     sessions: HashMap<String, Session>,
     policy: SessionPolicy,
 }
@@ -106,10 +106,10 @@ impl SessionStore {
     }
 
     /// Digest a bearer token for lookup. Never store the token itself.
-    fn digest(token: &str) -> String {
-        let mut hasher = Sha3_512::new();
+    fn digest(token: &str) -> ic_core::Result<String> {
+        let mut hasher = Sha512::new();
         hasher.update(token.as_bytes());
-        hex::encode(hasher.finalize())
+        hasher.finalize().map(hex::encode)
     }
 
     /// Create a session for an authenticated account, returning the bearer
@@ -146,7 +146,7 @@ impl SessionStore {
         let now = Instant::now();
 
         self.sessions.insert(
-            Self::digest(&token),
+            Self::digest(&token).map_err(|e| e.to_string())?,
             Session {
                 username: username.to_string(),
                 role,
@@ -164,7 +164,7 @@ impl SessionStore {
     /// A session that has passed either limit is removed here, so that the
     /// timeout is enforced on use and not merely on a sweep.
     pub fn validate(&mut self, token: &str) -> Result<Session, SessionError> {
-        let key = Self::digest(token);
+        let key = Self::digest(token).map_err(|_| SessionError::Unknown)?;
         let now = Instant::now();
 
         let Some(session) = self.sessions.get(&key) else {
@@ -191,7 +191,7 @@ impl SessionStore {
     /// Terminate one session by its token. Returns the account it belonged to.
     pub fn terminate(&mut self, token: &str) -> Option<String> {
         self.sessions
-            .remove(&Self::digest(token))
+            .remove(&Self::digest(token).ok()?)
             .map(|s| s.username)
     }
 
@@ -277,7 +277,9 @@ mod tests {
         let mut store = SessionStore::new(SessionPolicy::default());
         let token = store.create("alice", Role::Reader, None).unwrap();
         assert!(!store.sessions.contains_key(&token));
-        assert!(store.sessions.contains_key(&SessionStore::digest(&token)));
+        assert!(store
+            .sessions
+            .contains_key(&SessionStore::digest(&token).unwrap()));
     }
 
     #[test]

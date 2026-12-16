@@ -7,10 +7,10 @@ all of it.
 
 §0 was added **2026-09-17** and is about work that came after all of that.
 §-1 was added **2026-10-12** and is later still — it is first because it
-carries the one blocking item in this document.
+records the PBKDF2 regression resolved on 2026-12-16.
 §-2 was added **2026-10-30** for the rename to IronVCS. It is before §-1
 because the compatibility contract in it is the thing another project is most
-likely to need, and because §-1's blocker is still open underneath it.
+likely to need.
 §-3 (**2026-11-03**) and §-4 through §-6 (all **2026-11-04**) came out of a
 pass over the places this tool states something it has not checked. Each
 describes a *shape* rather than a single bug, and gives the grep that
@@ -3254,33 +3254,17 @@ as patterns rather than as fixed bugs:
 
 ## -1. Cryptography moved to IronCrypto (2026-10-12, 2.0.0)
 
-### There is one release blocker, and it is the only thing in this section that needs doing
+### PBKDF2 regression resolved (2026-12-16)
 
-`Cargo.toml` requires `ic-kdf = "0.2.24"`. **Bump it to `0.2.25`**, re-measure,
-and update the two places that name the number (the changelog entry for
-whichever release carries the bump, and `README.md`'s key-derivation note).
+IronVCS and the desktop lockfile now use IronCrypto 0.11.0. On the same
+Windows machine, a release build of PBKDF2-HMAC-SHA512 took a median of
+297 ms with 0.11.0 and 558 ms with 0.2.24. Each measurement used 600,000
+iterations, a 16-byte salt and a 32-byte output. We alternated versions,
+discarded one warm-up pair and timed five more pairs.
 
-This originally read "before tagging 2.0.0". Both 2.0.0 and 3.0.0 have since
-shipped without it, so treat the deadline as gone rather than met: the 0.6 s
-is still paid on every unlock and every login today. It is not forgotten and
-it is not fixed -- 0.2.25 is still unpublished, for the reason in the
-export-notice note below, which is why this is the one item in this document
-that cannot be closed from inside this repository.
-
-Why: 0.2.24's PBKDF2 calls `M::new(password)` inside the iteration loop, which
-for HMAC re-absorbs both pads — four compression calls per iteration where two
-are needed, plus a volatile wipe of a block. At the 600,000 iterations IronVCS uses
-that measured 614 ms against the old `pbkdf2` crate's 298 ms, a 2.06×, and it
-is paid on every repository unlock and every server login. It was reported
-upstream with the benchmark; IronCrypto applied the one-line fix (hoist
-`M::new`, `clone()` per iteration — `Mac` already requires `Clone`), measured
-1.75× there, confirmed the output byte-identical, and committed it for 0.2.25.
-
-0.2.25 is **not on crates.io** as of this writing. Its release needs an
-export-notice determination that belongs to IronCrypto's owner, so there is no
-date. `ic-kdf = "0.2.24"` is a caret requirement and will accept 0.2.25 on a
-`cargo update`, but the pin should say 0.2.25 so a fresh lockfile cannot
-silently resolve back.
+Both versions and .NET Rfc2898DeriveBytes produced identical bytes for
+the input in `key_derivation_matches_legacy_ironcrypto`. Keep that test
+when changing the KDF so existing key files remain readable.
 
 ### What is verified
 

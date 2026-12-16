@@ -8,7 +8,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Import a Git repository into Lit format.
-/// Reads Git objects (SHA-1), converts them to Lit objects (SHA3-512 + BLAKE3),
+/// Reads Git objects (SHA-1), converts them to IronVCS objects (SHA-512),
 /// and imports all refs.
 pub fn execute(source: String) -> Result<ImportGitResponse, crate::errors::LitError> {
     let source_path = PathBuf::from(&source);

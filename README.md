@@ -33,7 +33,7 @@ Git was designed in 2005 for human developers using terminals. Every interface �
 | **Content types**       | Source code only            | CAD, EDA, CAM, simulation, AI models, manuscripts, DBs, media, etc. |
 | **Agent types**         | N/A                         | SWE, CAD, EDA, writer, DBA, reviewer, CI |
 | **Datacenter**          | N/A                         | Sharding, replication, metrics, health   |
-| **Cryptography**        | SHA-1 / SHA-256             | SHA3-512 + BLAKE3 (quantum-resistant)    |
+| **Cryptography**        | SHA-1 / SHA-256             | SHA-512, ML-DSA-87 signatures    |
 | **Signatures**          | GPG / SSH                   | ML-DSA-87 (NIST FIPS 204)                |
 | **Encryption**          | None built-in               | AES-256-GCM at rest, TLS 1.3 in transit  |
 | **Compliance**          | None                        | FIPS 140-3, auto self-test at startup    |
@@ -59,7 +59,7 @@ Git was designed in 2005 for human developers using terminals. Every interface �
 - **Generic agent profiles** — 10 built-in profiles (SWE, CAD designer, EDA engineer, writer, DBA, reviewer, CI bot, security auditor, data scientist, orchestrator) with capabilities, trust levels, content type affinity, resource limits, and path-based access control
 - **Swarm coordination** — multi-agent registration, file leasing, and conflict-free concurrent access
 - **Post-quantum signatures** — ML-DSA-87 (NIST FIPS 204, Security Level 5)
-- **FIPS 140-3 compliance** — AES-256-GCM, PBKDF2-HMAC-SHA512, automatic Known Answer Tests at startup
+- **Cryptographic self-tests** — AES-256-GCM, PBKDF2-HMAC-SHA512, automatic Known Answer Tests at startup
 - **Airgap mode** — complete network isolation for classified environments (USB, file shares only)
 - **Atomic transactions** — begin/commit/rollback multi-operation sequences
 - **Large File Storage** — LFS tracking and migration for binary assets
@@ -67,9 +67,13 @@ Git was designed in 2005 for human developers using terminals. Every interface �
 - **Command ontology** — machine-readable type graph for agent discovery and SDK generation
 - **JSON Schema** — auto-generated draft 2020-12 schemas for all command inputs/outputs
 - **Per-IP rate limiting** — sliding window throttle (100 req/60s) on all server endpoints
-- **Tamper-evident audit logs** — HMAC-SHA256 signed, append-only operation logs
+- **Tamper-evident audit logs** — HMAC-SHA512 signed, append-only operation logs
 
 ## Installation
+
+Building the CLI or desktop client requires Rust 1.98.1 or newer. The HTTP
+server's rustls dependency also builds AWS-LC. Install CMake and a native
+toolchain for your target.
 
 ```bash
 cargo build --release
@@ -661,31 +665,34 @@ Two caveats worth knowing before relying on any of this:
 
 | Layer          | Algorithm                                     | Standard        |
 | -------------- | --------------------------------------------- | --------------- |
-| **Hashing**    | SHA3-512 + BLAKE3 composite (192 hex chars)   | NIST FIPS 202   |
+| **Hashing**    | SHA-512 (128 hex characters)                  | NIST FIPS 180-4   |
 | **Signatures** | ML-DSA-87 (Dilithium5), Security Level 5      | NIST FIPS 204   |
 | **Encryption** | AES-256-GCM                                   | NIST FIPS 197   |
 | **KDF**        | PBKDF2-HMAC-SHA512, 600,000 iterations        | NIST SP 800-132 |
-| **Audit logs** | HMAC-SHA256, tamper-evident                   | NIST FIPS 198-1 |
-| **Compliance** | FIPS 140-3 Level 1, auto self-test at startup | NIST FIPS 140-3 |
+| **Audit logs** | HMAC-SHA512, tamper-evident                   | NIST FIPS 198-1 |
+| **Compliance** | Startup self-tests, no module validation | NIST FIPS 140-3 |
 | **RBG**        | HMAC_DRBG, OS-seeded, self-reseeding          | NIST SP 800-90A |
 | **PQ safety**  | Resistant to Shor's and Grover's algorithms   | —               |
 
-Every one of those is implemented by [IronCrypto](https://github.com/nervosys/IronCrypto),
-the IronSecurity stack: pure Rust, no C, no build scripts, and no third-party
-dependency inside the library. IronVCS keeps two hashes from elsewhere and says why
-in `Cargo.toml` — BLAKE3, because it is half of every object ID already written,
-and SHA-1, because a Git object ID is a SHA-1 digest and `import-git` cannot
-interoperate without computing one.
+**CNSA 2.0 defaults** apply to new object hashes, the signature primitive
+and the cipher used when encryption is enabled. Upgrade clients, servers
+and running passphrase agents together before writing new objects or rotating
+keys. Older clients may lose references when copying SHA-512 objects. Existing
+192-character IDs remain readable. Native repository HTTPS requires TLS 1.3
+with hybrid P-384 and ML-KEM-1024 key exchange, AES-256-GCM and ECDSA P-384
+certificates. Clients do not fall back to classical key exchange.
+See [cryptography and compatibility](docs/CRYPTOGRAPHY.md).
 
-**It is not a validated module.** FIPS 140-3 approves these algorithms, and
-each implementation agrees with the vectors NIST publishes, which is evidence
-it is implemented correctly and is *not* evidence of CAVP validation — no
-pure-Rust cryptographic library holds one. A system that must demonstrate
-validated cryptography needs a validated module in the path; see
-[SELF_HOSTING.md](docs/SELF_HOSTING.md). TLS is a separate matter again: IronVCS
-terminates it through `tiny_http`'s `rustls`, not through IronCrypto.
+[IronCrypto](https://github.com/nervosys/IronCrypto) supplies the core primitives
+and the rustls provider for native repository HTTPS. Git interoperability
+still uses SHA-1. Legacy IDs and lease naming still use BLAKE3.
 
-FIPS Known Answer Tests (SHA-256, SHA-512, SHA3-512, HMAC-SHA-256, RNG health) execute automatically on every startup when `fips_mode = true`.
+**Certification limits.** IronCrypto has no CMVP certificate. TLS authentication
+uses ECDSA P-384, and SSH, external proxies and plaintext connections remain
+outside this profile. See [self-hosting](docs/SELF_HOSTING.md) for certificate
+requirements and trust configuration.
+
+FIPS Known Answer Tests (SHA-256, SHA-512, SHA3-512, HMAC-SHA-256, HMAC-SHA-512, RNG health) execute automatically on every startup when `fips_mode = true`.
 
 See [ENCRYPTION.md](docs/ENCRYPTION.md), [FIPS_140-3_COMPLIANCE.md](docs/FIPS_140-3_COMPLIANCE.md), and [CRYPTOGRAPHY.md](docs/CRYPTOGRAPHY.md) for details.
 
@@ -847,23 +854,21 @@ Three things worth knowing:
   written as a unit, so two processes updating different branches at the same
   moment can race where separate files could not. An unencrypted repository
   keeps the directory, and its concurrency.
-- **One key derivation per command.** PBKDF2 runs 600,000 iterations, which is
-  deliberate and takes a noticeable fraction of a second — about 0.2 s on a
-  current desktop, and 0.6 s against `ic-kdf` 0.2.24, which re-keys its HMAC
-  per iteration. A command opens
-  several stores, so the derived key is cached in memory for the life of the
-  process and the cost is paid once rather than once per store. The cache never
+- **One key derivation per command.** PBKDF2-HMAC-SHA512 runs 600,000 iterations.
+  With IronCrypto 0.11.0 a derivation took about 0.3 seconds on our Windows
+  test machine in release mode. A command opens several stores, so the derived
+  key stays in memory for the life of the process. The cache never
   touches disk, holds only successful derivations — a wrong passphrase still
   meets the rate limiter — and is keyed by passphrase as well as key file, so
   rotating within a process cannot hand back a stale key.
 
 ## Testing
 
-`cargo test` runs 849 tests across unit, integration, and performance suites:
+`cargo test` runs 856 tests across unit, integration, and performance suites:
 
 ```shell
 cargo test                                                       # everything
-cargo test --lib -- --test-threads=1                             # 373 unit tests (1 ignored)
+cargo test --lib -- --test-threads=1                             # 380 active unit tests (1 ignored)
 cargo test --test command_tests -- --test-threads=1              # 399 command tests
 cargo test --test feature_integration_test                       # 38 integration tests
 cargo test --test performance_benchmarks --release               # 9 benchmarks

@@ -8,7 +8,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Export a Lit repository to Git format.
-/// Converts Lit objects (SHA3-512 + BLAKE3) back to Git objects (SHA-1).
+/// Converts IronVCS objects (SHA-512 or legacy composite IDs) back to Git objects (SHA-1).
 pub fn execute(destination: String) -> Result<ExportGitResponse, crate::errors::LitError> {
     let repo_root = find_repo_root()?;
     let dest_path = PathBuf::from(&destination);

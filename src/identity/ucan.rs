@@ -121,7 +121,9 @@ impl UcanToken {
         let mut hasher = Sha3_256::new();
         hasher.update(&private_bytes);
         hasher.update(&payload);
-        let sig = hasher.finalize();
+        let sig = hasher
+            .finalize()
+            .map_err(|e| LitError::Encryption(e.to_string()))?;
         self.signature = hex::encode(sig);
         Ok(())
     }
@@ -135,7 +137,9 @@ impl UcanToken {
         let mut hasher = Sha3_256::new();
         hasher.update(&public_bytes);
         hasher.update(&payload);
-        let expected = hasher.finalize();
+        let expected = hasher
+            .finalize()
+            .map_err(|e| LitError::Encryption(e.to_string()))?;
 
         let sig_bytes = hex::decode(&self.signature)
             .map_err(|e| LitError::general(format!("Invalid signature: {}", e)))?;
@@ -178,7 +182,7 @@ impl UcanToken {
     /// Get the content-addressable ID (hash) of this token
     pub fn cid(&self) -> Result<String, LitError> {
         let bytes = self.payload_bytes()?;
-        let hash = Sha3_256::digest(&bytes);
+        let hash = Sha3_256::digest(&bytes).map_err(|e| LitError::Encryption(e.to_string()))?;
         Ok(hex::encode(hash))
     }
 

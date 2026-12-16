@@ -39,6 +39,7 @@ const RENAMED: &[&str] = &[
     "PASSPHRASE_FILE",
     "PRETTY",
     "SERVER_PASSWORD",
+    "TLS_CA_FILE",
     "TOKEN",
 ];
 

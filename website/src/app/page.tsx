@@ -1,7 +1,7 @@
 import Link from "next/link";
 
 const FEATURES = [
-  { icon: "🔐", title: "Post-Quantum Cryptography", desc: "ML-DSA-87 (FIPS 204), AES-256-GCM, SHA3-512 + BLAKE3 hashing" },
+  { icon: "🔐", title: "Post-Quantum Cryptography", desc: "ML-DSA-87 (FIPS 204), AES-256-GCM, SHA-512 hashing and hybrid ML-KEM-1024 for HTTPS" },
   { icon: "⚡", title: "65+ CLI Commands", desc: "Full Git-compatible command set plus identity, federation, content types, datacenter, and agent profiles" },
   { icon: "🤖", title: "30 MCP Tools", desc: "First-class AI agent integration via Model Context Protocol" },
   { icon: "🎭", title: "Universal Content Types", desc: "30+ built-in types for CAD, EDA, manuscripts, databases, scientific data, media, geospatial, and more" },
@@ -50,7 +50,7 @@ export default function Home() {
       {/* Hero */}
       <section className="text-center mb-20">
         <div className="inline-block mb-4 px-3 py-1 text-xs font-medium rounded-full bg-brand-100 dark:bg-brand-900 text-brand-700 dark:text-brand-300">
-          v3.0.0 — AGPL-3.0-or-later
+          v4.0.0 — AGPL-3.0-or-later
         </div>
         <h1 className="text-5xl font-bold tracking-tight mb-4">
           <span className="text-brand-600 dark:text-brand-400">IronVCS</span> Version Control

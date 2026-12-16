@@ -56,22 +56,25 @@ mod core_objects_tests {
         let obj = Object::Blob(blob);
         let hash = obj.hash();
 
-        // Hash should be 192 hex chars (SHA3-512 + BLAKE3 = 96 bytes)
-        assert_eq!(hash.len(), 192);
+        // New objects use SHA-512.
+        assert_eq!(hash.len(), 128);
     }
 
     #[test]
     fn test_object_hash_from_bytes() {
-        let bytes = vec![0xAB; 96]; // 96 bytes for combined hash
+        let bytes = vec![0xAB; 96];
 
         let hash = ObjectHash::from_bytes(&bytes);
         let hash_str = hash.as_str();
 
-        // Verify correct length
-        assert_eq!(hash_str.len(), 192); // 96 bytes = 192 hex chars
-
-        // Verify it's valid hex
-        assert!(hash_str.chars().all(|c| c.is_ascii_hexdigit()));
+        // SHA-512 reference output from Python hashlib.
+        assert_eq!(
+            hash_str,
+            concat!(
+                "ca0e170504bd63628c84abcc851f824689ed8713fe3c484bc024c77b6ff48bd8",
+                "ceb0835239be2ffe8a1b235ce59bb0cb77912c7e5bf3cc8b09e14554cdc5e1e5"
+            )
+        );
     }
     #[test]
     fn test_object_hash_from_hex() {

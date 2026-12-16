@@ -2,59 +2,56 @@ pub mod agent;
 pub mod encryption;
 pub mod fips;
 pub mod random;
-/// Cryptographic primitives module
-/// Implements NIST-approved post-quantum cryptography standards
-/// Cryptographic operations for IronVCS version control
-///
-/// FIPS 140-3 compliant cryptographic operations
-/// All algorithms are approved for use in validated modules
 pub mod signatures;
 
 use serde::{Deserialize, Serialize};
 
-/// Cryptographic configuration for FIPS 140-3 compliance
+/// Algorithm preferences. These do not certify a module or configure TLS.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CryptoConfig {
     /// Enable post-quantum signatures (ML-DSA/Dilithium)
     pub enable_pq_signatures: bool,
     /// Hash algorithm version
     pub hash_version: HashVersion,
-    /// FIPS 140-3 mode (uses only approved algorithms)
+    /// Request FIPS algorithms for new operations.
     pub fips_mode: bool,
     /// Enable power-on self-tests
     pub enable_self_tests: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum HashVersion {
-    /// SHA3-512 + BLAKE3 composite (quantum-resistant)
+    /// Legacy SHA3-512 + BLAKE3 IDs.
     CompositeV1,
-    /// SHA-512 only (FIPS 140-3 approved, FIPS 180-4)
+    /// SHA-512 (FIPS 180-4).
     Sha512Fips,
 }
 
 impl Default for CryptoConfig {
     fn default() -> Self {
-        CryptoConfig {
-            enable_pq_signatures: true,
-            hash_version: HashVersion::CompositeV1,
-            fips_mode: true, // FIPS mode enabled by default
-            enable_self_tests: true,
-        }
+        Self::cnsa_2_0()
     }
 }
 
 impl CryptoConfig {
-    /// Load from repository or use defaults
     pub fn load() -> Self {
-        // For now, use defaults. Future: load from .lit/crypto_config
         Self::default()
+    }
+
+    /// CNSA 2.0 algorithm choices for new hashes and signature primitives.
+    pub fn cnsa_2_0() -> Self {
+        Self {
+            enable_pq_signatures: true,
+            hash_version: HashVersion::Sha512Fips,
+            fips_mode: true,
+            enable_self_tests: true,
+        }
     }
 
     /// Create FIPS 140-3 strict mode configuration
     pub fn fips_strict() -> Self {
         CryptoConfig {
-            enable_pq_signatures: false, // PQ not yet FIPS 140-3 approved
+            enable_pq_signatures: false,
             hash_version: HashVersion::Sha512Fips,
             fips_mode: true,
             enable_self_tests: true,
@@ -71,4 +68,17 @@ pub enum FipsState {
     Approved,
     /// Self-test failed, cryptographic operations disabled
     Error,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cnsa_defaults_enable_sha512_pq_and_self_tests() {
+        for config in [CryptoConfig::default(), CryptoConfig::load()] {
+            assert_eq!(config.hash_version, HashVersion::Sha512Fips);
+            assert!(config.enable_pq_signatures && config.enable_self_tests && config.fips_mode);
+        }
+    }
 }

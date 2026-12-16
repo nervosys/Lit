@@ -46,7 +46,7 @@
 - ✅ REST API server (`ironvcs serve`)
 
 ### Storage & Objects
-- ✅ Content-addressable storage (SHA3-512 + BLAKE3 composite)
+- ✅ Content-addressable storage (SHA-512)
 - ✅ Blob, Tree, Commit, and Tag objects
 - ✅ Object compression (zlib)
 - ✅ Pack files and garbage collection
@@ -90,7 +90,7 @@ lit/
 
 ### Implementation Details
 - **Language**: Rust (edition 2021)
-- **Hash Algorithm**: SHA3-512 + BLAKE3 composite (192 hex characters)
+- **Hash Algorithm**: SHA-512 (128 hex characters)
 - **Quantum Resistance**: NIST FIPS 202 (SHA-3) + FIPS 204 (ML-DSA)
 - **Compression**: zlib
 - **Serialization**: JSON
@@ -129,7 +129,7 @@ lit/
     └── remotes/            # Remote tracking
 ```
 
-**Note**: Object hashes are 192 hex characters (SHA3-512 + BLAKE3 composite) for quantum resistance.
+**Note**: Object hashes are 128 hex characters (SHA-512) for quantum resistance.
 
 ## Security Model
 
@@ -252,8 +252,8 @@ cargo test -- --test-threads=1
 
 | Feature         | Git                | IronVCS                                  |
 | --------------- | ------------------ | ---------------------------------------- |
-| Hash            | SHA-1              | SHA3-512 + BLAKE3 (quantum-resistant)    |
-| Hash Length     | 40 hex             | 192 hex characters                       |
+| Hash            | SHA-1              | SHA-512 (quantum-resistant)    |
+| Hash Length     | 40 hex             | 128 hex characters                       |
 | Network         | Internet           | Intranet only                            |
 | Protocol        | Multiple           | ironvcs:// or legacy lit:// only                 |
 | Security        | Standard           | Enforced whitelist + quantum-safe crypto |

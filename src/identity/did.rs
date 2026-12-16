@@ -152,11 +152,15 @@ impl DidKeyPair {
         // Derive a deterministic keypair from the random bytes
         let mut hasher = Sha3_256::new();
         hasher.update(&rng_bytes);
-        let private_bytes = hasher.finalize();
+        let private_bytes = hasher
+            .finalize()
+            .map_err(|e| LitError::Encryption(e.to_string()))?;
 
         let mut pub_hasher = Sha3_256::new();
         pub_hasher.update(&private_bytes);
-        let public_bytes = pub_hasher.finalize();
+        let public_bytes = pub_hasher
+            .finalize()
+            .map_err(|e| LitError::Encryption(e.to_string()))?;
 
         let public_hex = hex::encode(public_bytes);
         let private_hex = hex::encode(private_bytes);
@@ -207,7 +211,9 @@ impl DidKeyPair {
         let mut hasher = Sha3_256::new();
         hasher.update(&private_bytes);
         hasher.update(data);
-        let sig = hasher.finalize();
+        let sig = hasher
+            .finalize()
+            .map_err(|e| LitError::Encryption(e.to_string()))?;
         Ok(sig.to_vec())
     }
 
@@ -222,7 +228,9 @@ impl DidKeyPair {
         let mut hasher = Sha3_256::new();
         hasher.update(&public_bytes);
         hasher.update(data);
-        let expected = hasher.finalize();
+        let expected = hasher
+            .finalize()
+            .map_err(|e| LitError::Encryption(e.to_string()))?;
 
         // Constant-time comparison
         Ok(ic_core::ct::verify(expected.as_slice(), signature))
@@ -663,7 +671,7 @@ mod tests {
 
             let mut hasher = Sha3_256::new();
             hasher.update(&private);
-            let expected_public = hasher.finalize();
+            let expected_public = hasher.finalize().unwrap();
 
             assert_eq!(
                 public,

@@ -281,13 +281,12 @@ fn token_of(req: &Request) -> Option<&str> {
 ///
 /// So the client picks a nonce, the server returns this MAC over it, and the
 /// client checks it before sending anything worth stealing.
-fn proof_for(token: &str, nonce: &str) -> String {
+fn proof_for(token: &str, nonce: &str) -> ic_core::Result<String> {
     use ic_core::traits::Mac;
 
-    let mut mac =
-        ic_mac::HmacSha256::new(token.as_bytes()).expect("HMAC accepts keys of any length");
+    let mut mac = ic_mac::HmacSha512::new(token.as_bytes())?;
     mac.update(nonce.as_bytes());
-    hex::encode(mac.finalize())
+    mac.finalize().map(hex::encode)
 }
 
 /// Apply a request that has already been authenticated.
@@ -348,12 +347,10 @@ fn apply(req: Request, store: &Arc<Mutex<Store>>) -> (Response, bool) {
 /// Decide what one request deserves, without touching the connection.
 fn respond_to(req: Request, expected_token: &str, store: &Arc<Mutex<Store>>) -> (Response, bool) {
     match req {
-        Request::Hello { nonce } => (
-            Response::Hello {
-                proof: proof_for(expected_token, &nonce),
-            },
-            false,
-        ),
+        Request::Hello { nonce } => match proof_for(expected_token, &nonce) {
+            Ok(proof) => (Response::Hello { proof }, false),
+            Err(_) => (Response::Denied, false),
+        },
         other => match token_of(&other) {
             // Say only that it was refused. Which field was wrong, or whether
             // the repository is known, is not the caller's business until they
@@ -525,7 +522,7 @@ fn request(req: &Request) -> Result<Response, String> {
     // gets the passphrase.
     let proved = matches!(
         read_response(&mut reader),
-        Ok(Response::Hello { ref proof }) if token_matches(proof, &proof_for(&endpoint.token, &nonce))
+        Ok(Response::Hello { ref proof }) if proof_for(&endpoint.token, &nonce).is_ok_and(|expected| token_matches(proof, &expected))
     );
 
     if !proved {
@@ -746,15 +743,21 @@ mod tests {
             Response::Hello { proof } => proof,
             other => panic!("expected a proof, got {other:?}"),
         };
-        assert!(token_matches(&proof, &proof_for(&real, &nonce)));
+        assert!(token_matches(&proof, &proof_for(&real, &nonce).unwrap()));
 
         // An impostor holding a different token cannot produce it.
         let impostor = generate_token().unwrap();
-        assert!(!token_matches(&proof, &proof_for(&impostor, &nonce)));
+        assert!(!token_matches(
+            &proof,
+            &proof_for(&impostor, &nonce).unwrap()
+        ));
 
         // Nor can a proof for one nonce be replayed against another.
         let other_nonce = generate_token().unwrap();
-        assert!(!token_matches(&proof, &proof_for(&real, &other_nonce)));
+        assert!(!token_matches(
+            &proof,
+            &proof_for(&real, &other_nonce).unwrap()
+        ));
     }
 
     /// The handshake needs no token, which is the point — but it must not

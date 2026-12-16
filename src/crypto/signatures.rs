@@ -113,6 +113,9 @@ impl PQKeyPair {
 impl PQSignature {
     /// Verify a post-quantum signature.
     pub fn verify(&self, message: &[u8]) -> Result<(), String> {
+        if self.algorithm != "ML-DSA-87" {
+            return Err("Expected an ML-DSA-87 signature".into());
+        }
         let pk: &[u8; sign87::PUBLIC_KEY_LEN] = self
             .public_key
             .as_slice()
@@ -147,6 +150,9 @@ mod tests {
         // Verify wrong message fails
         let wrong_message = b"Wrong message";
         assert!(signature.verify(wrong_message).is_err());
+        let mut mislabeled = signature;
+        mislabeled.algorithm = "ML-DSA-44".into();
+        assert!(mislabeled.verify(message).is_err());
     }
 
     /// The encodings FIPS 204 tabulates for ML-DSA-87. A key or signature of

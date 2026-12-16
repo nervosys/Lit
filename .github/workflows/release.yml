@@ -23,7 +23,7 @@ jobs:
             artifact: ironvcs lit
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            artifact: ironvcs.exe lit.exe
+            artifact: ironvcs.exe,lit.exe
           - os: macos-latest
             target: x86_64-apple-darwin
             artifact: ironvcs lit
@@ -56,7 +56,7 @@ jobs:
           key: ${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Build release binary
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --release --locked --target ${{ matrix.target }}
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
 

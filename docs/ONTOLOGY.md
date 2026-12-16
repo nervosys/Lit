@@ -45,8 +45,8 @@ Capabilities are top-level functional axes. Each maps to one or more command cat
 | ID                       | Name                        | Description                                                                             |
 | ------------------------ | --------------------------- | --------------------------------------------------------------------------------------- |
 | `version-control`        | Distributed Version Control | Full DAG-based version control with branches, merges, commits, and tags                 |
-| `post-quantum-crypto`    | Post-Quantum Cryptography   | ML-DSA-87 (FIPS 204) signatures and quantum-resistant hashing (SHA3-512 + BLAKE3). No key encapsulation: ML-KEM is not implemented. |
-| `fips-approved-algorithms` | FIPS-Approved Algorithms  | SHA3-512, AES-256-GCM, HMAC-SHA-256, PBKDF2-HMAC-SHA512, HMAC_DRBG, with secure zeroization. **Not** a CMVP-validated module, and object IDs also use BLAKE3, which is not approved. |
+| `post-quantum-crypto`    | Post-Quantum Cryptography   | ML-DSA-87 (FIPS 204) signatures and SHA-512 hashing. Native HTTPS requires hybrid P-384 and ML-KEM-1024. |
+| `fips-approved-algorithms` | FIPS-Approved Algorithms  | SHA-512, AES-256-GCM, HMAC-SHA-512, PBKDF2-HMAC-SHA512, HMAC_DRBG, with secure zeroization. **Not** a CMVP-validated module, and legacy object IDs also use BLAKE3, which is not approved. |
 | `structured-io`          | Structured I/O              | All commands produce structured JSON output by default, with human-readable alternative |
 | `batch-mode`             | Batch Operations            | Execute multiple operations from JSONL stdin with atomic and dry-run modes              |
 | `transactions`           | Transaction Markers         | Begin/commit/rollback markers that serialize writers. Rollback undoes nothing (see below) |
@@ -147,12 +147,8 @@ vcs:Reference (abstract)
 ### 3.4 Derived / Supporting Types
 
 #### `ironvcs:ObjectHash`
-192-character hex string: SHA3-512 (128 chars) + BLAKE3 (64 chars) concatenated.
-
-| Segment      | Algorithm | Length  | Standard      |
-| ------------ | --------- | ------- | ------------- |
-| `[0..128)`   | SHA3-512  | 128 hex | NIST FIPS 202 |
-| `[128..192)` | BLAKE3    | 64 hex  | —             |
+New IDs are 128 hex characters encoding SHA-512. Historical IDs are 192
+hex characters encoding SHA3-512 followed by BLAKE3. Both can occur within a tree.
 
 #### `ironvcs:AgentMetadata`
 | Property        | Type     | Required | Description                                           |
@@ -478,12 +474,12 @@ All MCP tools are prefixed `lit_` and exposed via JSON-RPC 2.0 over stdio or HTT
 
 | Category           | Algorithm          | Standard                  | Quantum-Resistant | Use in IronVCS                    |
 | ------------------ | ------------------ | ------------------------- | ----------------- | ----------------------------- |
-| Primary hashing    | SHA3-512           | NIST FIPS 202             | ✅ (256-bit)       | First 128 hex of object hash  |
-| Secondary hashing  | BLAKE3             | —                         | ✅ (128-bit)       | Last 64 hex of object hash    |
+| Primary hashing    | SHA-512            | NIST FIPS 180-4             | ✅ (256-bit)       | New 128-character object IDs  |
+| Legacy hashing     | BLAKE3             | —                         | ✅ (128-bit)       | Last 64 hex of legacy IDs    |
 | Digital signatures | ML-DSA-87          | NIST FIPS 204             | ✅ (256-bit)       | Commit/tag signing            |
 | Encryption         | AES-256-GCM        | NIST FIPS 197, SP 800-38D | ✅ (128-bit)       | At-rest object/ref encryption |
 | Key derivation     | PBKDF2-HMAC-SHA512 | NIST SP 800-132           | ✅                 | Passphrase → 256-bit key      |
-| Audit integrity    | HMAC-SHA-256       | NIST FIPS 198-1           | ✅                 | Tamper-evident audit log      |
+| Audit integrity    | HMAC-SHA-512       | NIST FIPS 198-1           | ✅                 | Tamper-evident audit log      |
 | Legacy (interop)   | SHA-1              | Deprecated                | ❌                 | Git import/export only        |
 
 ### 7.2 FIPS 140-3 Self-Tests (Power-On)
@@ -500,7 +496,7 @@ All MCP tools are prefixed `lit_` and exposed via JSON-RPC 2.0 over stdio or HTT
 
 | Component     | Size               |
 | ------------- | ------------------ |
-| Object hash   | 768 bits (192 hex) |
+| Object hash   | 512 bits (128 hex), legacy 768 bits (192 hex) |
 | AES key       | 256 bits           |
 | PBKDF2 salt   | 256 bits           |
 | PBKDF2 iters  | 600,000            |
@@ -787,7 +783,7 @@ cache_timeout_secs = 300         # Passphrase cache TTL (0 = disabled)
 | **NIST FIPS 198-1** | HMAC              | ✅ Approved        |
 | **NIST SP 800-132** | PBKDF2            | ✅ 600K iterations |
 | **NIST SP 800-38D** | AES-GCM           | ✅ 96-bit nonce    |
-| **NSA CNSA 2.0**    | Quantum-resistant | ✅ Compatible      |
+| **NSA CNSA 2.0**    | Quantum-resistant | Algorithm defaults with hybrid HTTPS, no validation      |
 | **CMMC 2.0**        | —                 | ✅ Aligned         |
 
 ---
@@ -799,20 +795,20 @@ cache_timeout_secs = 300         # Passphrase cache TTL (0 = disabled)
 | Crate             | Version | Purpose                                 |
 | ----------------- | ------- | --------------------------------------- |
 | `clap`            | 4.5     | CLI argument parsing (derive macros)    |
-| `ic-hash`         | 0.2     | SHA-3 (FIPS 202), SHA-2 (FIPS 180-4)    |
-| `ic-cipher`       | 0.2     | AES-256-GCM (FIPS 197, SP 800-38D)      |
-| `ic-kdf`          | 0.2     | PBKDF2 key derivation (SP 800-132)      |
-| `ic-mac`          | 0.2     | HMAC (FIPS 198-1)                       |
-| `ic-drbg`         | 0.2     | HMAC_DRBG (SP 800-90A Rev. 1)           |
-| `ic-mldsa`        | 0.2     | ML-DSA-87 signatures (FIPS 204)         |
-| `ic-core`         | 0.2     | Traits, errors, constant-time compare   |
-| `blake3`          | 1.5     | BLAKE3 hashing (object-ID second half)  |
+| `ic-hash`         | 0.11.0  | SHA-3 (FIPS 202), SHA-2 (FIPS 180-4)    |
+| `ic-cipher`       | 0.11.0  | AES-256-GCM (FIPS 197, SP 800-38D)      |
+| `ic-kdf`          | 0.11.0  | PBKDF2 key derivation (SP 800-132)      |
+| `ic-mac`          | 0.11.0  | HMAC (FIPS 198-1)                       |
+| `ic-drbg`         | 0.11.0  | HMAC_DRBG (SP 800-90A Rev. 1)           |
+| `ic-mldsa`        | 0.11.0  | ML-DSA-87 signatures (FIPS 204)         |
+| `ic-core`         | 0.11.0  | Traits, errors, constant-time compare   |
+| `blake3`          | 1.5     | Legacy object IDs and lease names  |
 | `serde`           | 1.x     | Serialization framework                 |
 | `serde_json`      | 1.x     | JSON serialization                      |
 | `rmp-serde`       | 1.x     | MsgPack serialization                   |
 | `flate2`          | 1.x     | zlib compression                        |
 | `chrono`          | 0.4     | Timestamp handling                      |
-| `tiny_http`       | 0.12    | Minimal HTTP server                     |
+| `tiny_http_dh`    | 0.12.4  | HTTP server with rustls 0.23                     |
 | `ureq`            | 2.x     | HTTP client (pure Rust TLS)             |
 | `rayon`           | 1.x     | Parallel I/O                            |
 | `zeroize`         | 1.8     | Secure memory zeroization               |

@@ -85,9 +85,9 @@ that must demonstrate validated cryptography needs a validated module, and
 | **PBKDF2-HMAC-SHA512** | SP 800-132, FIPS 198-1 | Key derivation           | `ic-kdf`       |
 | **SHA-256**            | FIPS 180-4             | Hashing                  | `ic-hash`      |
 | **SHA-512**            | FIPS 180-4             | Hashing                  | `ic-hash`      |
-| **SHA3-512**           | FIPS 202               | Hashing                  | `ic-hash`      |
-| **HMAC-SHA-256**       | FIPS 198-1             | Message authentication   | `ic-mac`       |
-| **HMAC-SHA-512**       | FIPS 198-1             | Message authentication   | `ic-mac`       |
+| **SHA3-512**           | FIPS 202               | Legacy object IDs                  | `ic-hash`      |
+| **HMAC-SHA-256**       | FIPS 198-1             | Legacy audit verification   | `ic-mac`       |
+| **HMAC-SHA-512**       | FIPS 198-1             | Legacy audit verification   | `ic-mac`       |
 | **HMAC_DRBG**          | SP 800-90A Rev. 1      | Random bit generation    | `ic-drbg`      |
 | **ML-DSA-87**          | FIPS 204               | Signatures               | `ic-mldsa`     |
 
@@ -169,6 +169,7 @@ The `fips_mode` flag does not currently gate either algorithm: it is recorded bu
     - SHA-256 KAT (NIST CAVP test vector)
     - SHA-512 KAT (NIST CAVP test vector)
     - SHA3-512 KAT (NIST CAVP test vector)
+    - HMAC-SHA-512 KAT (RFC 4231 test case 1)
     - HMAC-SHA-256 KAT (NIST CAVP test vector)
   - Module enters error state if any test fails
 
@@ -237,7 +238,7 @@ The `fips_mode` flag does not currently gate either algorithm: it is recorded bu
 - **Output key length**: 256 bits (32 bytes)
 
 **Security Properties**:
-- Slow key derivation: 600,000 iterations take 614 ms with the pinned `ic-kdf` 0.2.24 and 298 ms with `ic-kdf` 0.2.25 (the two measurements recorded in `Cargo.toml`)
+- With `ic-kdf` 0.11.0, 600,000 iterations took a median of 297 ms in a Windows release build. See [the benchmark notes](HANDOFF.md#pbkdf2-regression-resolved-2026-12-16).
 - Random salt prevents rainbow table attacks
 - Output key suitable for AES-256
 

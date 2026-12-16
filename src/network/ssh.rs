@@ -418,7 +418,7 @@ pub fn download_objects_ssh(
             .map_err(|e| format!("Decompress error: {}", e))?;
 
         let obj = Object::from_bytes(&raw)?;
-        local_store.write(&obj)?;
+        local_store.write_existing(&obj, hash.as_str())?;
         count += 1;
     }
     Ok(count)

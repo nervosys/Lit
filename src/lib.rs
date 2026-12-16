@@ -7,7 +7,7 @@
 //! ## Key Features
 //!
 //! - **Structured output**: All commands return typed JSON responses via [`response`] types
-//! - **Post-quantum cryptography**: SHA3-512 + BLAKE3 hashing, ML-DSA signatures, AES-256-GCM encryption
+//! - **Post-quantum cryptography**: SHA-512 hashing, ML-DSA signatures, AES-256-GCM encryption
 //! - **MCP server**: JSON-RPC 2.0 tool server with 30 tools via [`commands::mcp_serve`]
 //! - **Machine-readable ontology**: Full command/type discovery via [`ontology`]
 //! - **Typed errors**: [`errors::LitError`] with error codes, user messages, and remediation hints

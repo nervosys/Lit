@@ -9,7 +9,7 @@ use std::path::Path;
 pub struct LfsPointer {
     /// LFS spec version
     pub version: String,
-    /// SHA3+BLAKE3 hash of the original content
+    /// Content hash of the original content
     pub oid: String,
     /// Original file size in bytes
     pub size: u64,
@@ -29,8 +29,15 @@ impl LfsPointer {
     /// Serialize to pointer file text
     pub fn to_pointer_text(&self) -> String {
         format!(
-            "version {}\noid sha3-blake3:{}\nsize {}\n",
-            self.version, self.oid, self.size
+            "version {}\noid {}:{}\nsize {}\n",
+            self.version,
+            if self.oid.len() == ObjectHash::LEGACY_HEX_LEN {
+                "sha3-blake3"
+            } else {
+                "sha512"
+            },
+            self.oid,
+            self.size
         )
     }
 
@@ -43,7 +50,17 @@ impl LfsPointer {
         for line in text.lines() {
             if let Some(v) = line.strip_prefix("version ") {
                 version = Some(v.to_string());
-            } else if let Some(o) = line.strip_prefix("oid sha3-blake3:") {
+            } else if let Some(field) = line.strip_prefix("oid ") {
+                let (algorithm, o) = field.split_once(':')?;
+                if !ObjectHash::is_valid_hex(o)
+                    || !matches!(
+                        (algorithm, o.len()),
+                        ("sha512", ObjectHash::HEX_LEN)
+                            | ("sha3-blake3", ObjectHash::LEGACY_HEX_LEN)
+                    )
+                {
+                    return None;
+                }
                 oid = Some(o.to_string());
             } else if let Some(s) = line.strip_prefix("size ") {
                 size = s.parse::<u64>().ok();
@@ -60,7 +77,7 @@ impl LfsPointer {
     /// Check if a byte slice looks like an LFS pointer
     pub fn is_pointer(data: &[u8]) -> bool {
         if let Ok(text) = std::str::from_utf8(data) {
-            text.starts_with("version ") && text.contains("oid sha3-blake3:")
+            text.starts_with("version ") && Self::from_pointer_text(text).is_some()
         } else {
             false
         }
@@ -322,7 +339,7 @@ pub fn execute_migrate(
         fs::write(path, &pointer_text)
             .map_err(|e| format!("Failed to write pointer for {}: {}", rel_path, e))?;
 
-        bytes_saved += original_size - pointer_text.len() as u64;
+        bytes_saved += original_size.saturating_sub(pointer_text.len() as u64);
         files_migrated += 1;
     }
 
@@ -334,4 +351,27 @@ pub fn execute_migrate(
             files_migrated, bytes_saved
         ),
     })
+}
+
+#[cfg(test)]
+mod pointer_tests {
+    use super::*;
+
+    #[test]
+    fn pointer_algorithm_must_match_the_full_digest() {
+        let mut pointer = LfsPointer::from_content(b"example");
+        let new = pointer.to_pointer_text();
+        assert!(new.contains("oid sha512:"));
+        assert!(LfsPointer::is_pointer(new.as_bytes()));
+        assert!(!LfsPointer::is_pointer(
+            new.replace("sha512:", "sha3-blake3:").as_bytes()
+        ));
+        pointer.oid = "a".repeat(192);
+        let old = pointer.to_pointer_text();
+        assert!(old.contains("oid sha3-blake3:"));
+        assert_eq!(
+            LfsPointer::from_pointer_text(&old).unwrap().oid,
+            pointer.oid
+        );
+    }
 }

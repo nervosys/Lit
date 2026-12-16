@@ -682,7 +682,8 @@ fn every_decision_reaches_the_audit_log_attributed() {
     for line in log.lines().filter(|l| !l.trim().is_empty()) {
         let fields: Vec<&str> = line.split(" | ").collect();
         assert_eq!(fields.len(), 4, "malformed audit line: {}", line);
-        assert_eq!(fields[3].len(), 64, "expected a hex HMAC: {}", line);
+        assert_eq!(fields[3].len(), 128, "expected HMAC-SHA-512: {}", line);
+        assert!(fields[3].bytes().all(|b| b.is_ascii_hexdigit()));
     }
 }
 

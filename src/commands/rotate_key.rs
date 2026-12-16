@@ -190,7 +190,7 @@ pub fn rotate_with_passphrases(
     for (hash, (pack_path, offset)) in &packed {
         let object: crate::core::Object = pack::read_pack_object(pack_path, *offset, &old_manager)
             .map_err(|e| format!("Failed to read {} from its pack: {}", &hash[..8], e))?;
-        unpacked.push(object);
+        unpacked.push((hash, object));
     }
 
     let objects_count = objects.len() + unpacked.len();
@@ -224,8 +224,8 @@ pub fn rotate_with_passphrases(
     // straight to their final path. Nothing reads them until the pack is gone.
     if !unpacked.is_empty() {
         let store = ObjectStore::with_encryption_manager(&repo_path, new_manager);
-        for object in &unpacked {
-            store.write(object)?;
+        for (hash, object) in unpacked {
+            store.write_existing(&object, hash)?;
         }
     }
 

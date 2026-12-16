@@ -139,7 +139,7 @@ pub fn execute_at(
                 if !ObjectHash::is_valid_hex(&target) {
                     return Err(format!(
                         "'{}' is not a branch, a remote branch, or a commit hash. \
-                         Branch names come from `branch`; a commit hash is {} hex characters.",
+                         Branch names come from `branch`; a commit hash is {} hex characters (192 for legacy IDs).",
                         target,
                         ObjectHash::HEX_LEN
                     )

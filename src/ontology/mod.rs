@@ -275,8 +275,7 @@ fn build_capabilities() -> Vec<Capability> {
         cap(
             "post-quantum-crypto",
             "Post-Quantum Cryptography",
-            "ML-DSA-87 (FIPS 204) signing primitive and quantum-resistant hashing (SHA3-512 + \
-             BLAKE3). No key encapsulation: ML-KEM is not implemented. IMPORTANT: a tag \
+            "ML-DSA-87 (FIPS 204) signing primitive and SHA-512 hashing. Native HTTPS requires hybrid P-384 and ML-KEM-1024. IMPORTANT: a tag \
              signature does NOT establish authorship. `tag --sign` generates a throwaway \
              keypair per call and embeds the public key in the tag; verification reads that \
              same embedded key and consults no trust store, so a \"Good signature\" means the \
@@ -285,7 +284,7 @@ fn build_capabilities() -> Vec<Capability> {
              and is not covered by any identity check. Commit signing is implemented but no \
              command calls it.",
         ),
-        cap("fips-approved-algorithms", "FIPS-Approved Algorithms", "SHA3-512, AES-256-GCM, HMAC-SHA-256, PBKDF2-HMAC-SHA512, HMAC_DRBG, with secure zeroization. Not a CMVP-validated module, and object IDs also use BLAKE3, which is not approved -- so this does not satisfy a control requiring FIPS-validated cryptography."),
+        cap("fips-approved-algorithms", "FIPS-Approved Algorithms", "SHA-512, AES-256-GCM, HMAC-SHA-512, PBKDF2-HMAC-SHA512, HMAC_DRBG, with secure zeroization. Not a CMVP-validated module, and legacy object IDs also use BLAKE3, which is not approved -- so this does not satisfy a control requiring FIPS-validated cryptography."),
         cap("structured-io", "Structured I/O", "All commands produce structured JSON output by default, with human-readable alternative"),
         cap("batch-mode", "Batch Operations", "Execute multiple operations from JSONL stdin with atomic and dry-run modes"),
         // Not "with write-ahead log for crash recovery". The log type exists
@@ -346,22 +345,8 @@ fn build_types() -> Vec<TypeDef> {
             id: "ObjectHash".to_string(),
             name: "Object Hash".to_string(),
             description:
-                "192-character hex string: SHA3-512 (128 chars) + BLAKE3 (64 chars) concatenated"
-                    .to_string(),
-            properties: vec![
-                prop(
-                    "sha3_512",
-                    "string",
-                    "First 128 hex characters — SHA3-512 digest",
-                    true,
-                ),
-                prop(
-                    "blake3",
-                    "string",
-                    "Last 64 hex characters — BLAKE3 digest",
-                    true,
-                ),
-            ],
+                "SHA-512 (128 hex characters) or legacy SHA3-512 + BLAKE3 (192 hex characters)".to_string(),
+            properties: vec![prop("digest", "string", "Full hexadecimal object ID", true)],
         },
         TypeDef {
             id: "Commit".to_string(),
@@ -580,7 +565,7 @@ fn build_types() -> Vec<TypeDef> {
             description: "Lightweight pointer replacing large file content, referencing the actual data stored separately".to_string(),
             properties: vec![
                 prop("version", "string", "LFS pointer format version", true),
-                prop("oid", "string", "Object identifier (sha3-blake3:hash)", true),
+                prop("oid", "string", "Object identifier (sha512:hash or legacy sha3-blake3:hash)", true),
                 prop("size", "integer", "Original file size in bytes", true),
             ],
         },
@@ -1079,8 +1064,8 @@ fn build_commands() -> Vec<CommandDef> {
             vec![
                 param("bind", "string", "Address to bind; a routable address requires TLS", false, Some("127.0.0.1")),
                 param("port", "integer", "Port to listen on", false, Some("3000")),
-                param("tls-cert", "string", "PEM certificate chain", false, None),
-                param("tls-key", "string", "PEM private key, unencrypted, owner-readable only", false, None),
+                param("tls-cert", "string", "ECDSA P-384 PEM certificate chain for hybrid TLS 1.3", false, None),
+                param("tls-key", "string", "P-384 PEM private key, unencrypted, owner-readable only", false, None),
                 param("banner", "string", "System use notification shown before authentication (NIST SP 800-171r3 03.01.09)", false, None),
                 param("users", "string", "Account store path", false, Some("~/.ironvcs/server/users.json")),
                 param("audit-log", "string", "Audit log path", false, Some("~/.ironvcs/audit.log")),
@@ -1121,7 +1106,7 @@ fn build_commands() -> Vec<CommandDef> {
             ],
             vec!["server serve"], vec![], false, false),
         // Git interop
-        cmd("import-git", "Import Git Repository", "interop", "Import a Git repository into IronVCS format, converting SHA-1 objects to SHA3-512+BLAKE3 composite hashes",
+        cmd("import-git", "Import Git Repository", "interop", "Import a Git repository into IronVCS format, converting SHA-1 objects to SHA-512 hashes",
             vec![param("source", "string", "Path to Git repository (directory containing .git)", true, None)],
             "ImportGitResponse", vec!["Creates IronVCS objects from Git objects", "Creates IronVCS refs from Git refs"], vec!["Source must be a valid Git repository"],
             vec![ex("Import", "ironvcs import-git /path/to/git-repo", serde_json::json!({"source": "/path/to/git-repo"}))],

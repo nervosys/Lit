@@ -188,7 +188,7 @@ pub fn transfer_objects(
     for hash in objects {
         if !dst_store.exists(hash) {
             let obj = src_store.read(hash)?;
-            dst_store.write(&obj)?;
+            dst_store.write_existing(&obj, hash.as_str())?;
             count += 1;
         }
     }

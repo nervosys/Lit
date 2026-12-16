@@ -219,16 +219,9 @@ fn verify_objects(
             match store.read(&hash) {
                 Ok(object) => {
                     count += 1;
-                    // The check below is called `object_hashes`, and until now
-                    // nothing in it hashed anything: a successful `read` means
-                    // the bytes decrypted, decompressed and parsed, not that
-                    // they are the object this filename claims. The name under
-                    // which an object is stored IS its hash, so the comparison
-                    // was always available -- and `object.hash()` is the same
-                    // function `ObjectStore::write` names it by, so a mismatch
-                    // means the content and the name genuinely disagree rather
-                    // than that two hashers differ.
-                    let recomputed = object.hash();
+                    // Mixed histories retain the original hash scheme for each object.
+                    let recomputed =
+                        crate::core::ObjectHash::recompute(&object.to_bytes(), &hash_str);
                     if recomputed.as_str() != hash_str {
                         corrupt += 1;
                         eprintln!(

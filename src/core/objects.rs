@@ -5,33 +5,37 @@ use ic_hash::Sha3_512;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// Object hash type (SHA3-512 + BLAKE3 composite)
-/// Uses NIST-approved SHA-3 as primary hash with BLAKE3 for quantum resistance
-///
-/// Format: `sha3_512(data) || blake3(data)`, hex, [`ObjectHash::HEX_LEN`]
-/// characters. That is 128 + 64: SHA3-512 produces 64 *bytes*, which is 128 hex
-/// characters, and BLAKE3's default output is 32 bytes, which is 64. The
-/// comment here previously said "128 hex chars (64 + 64)", conflating bytes
-/// with characters in the first term and understating the total by a third.
+/// New IDs are SHA-512. Legacy IDs concatenate SHA3-512 and BLAKE3.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ObjectHash(pub String);
 
 impl ObjectHash {
-    /// Length of the hex form, in characters.
-    ///
-    /// Callers that have to tell a hash from a branch name need this, and a
-    /// number written out at the call site drifts from the hash it describes --
-    /// which is exactly what happened to the comment above. Pinned by
-    /// `the_published_length_matches_a_real_hash`.
-    pub const HEX_LEN: usize = 192;
+    pub const HEX_LEN: usize = 128;
+    pub const LEGACY_HEX_LEN: usize = 192;
 
-    /// Create a quantum-resistant hash from bytes
-    /// Combines SHA3-512 (NIST FIPS 202) and BLAKE3 for defense-in-depth
     pub fn from_bytes(data: &[u8]) -> Self {
+        Self::with_version(data, crate::crypto::CryptoConfig::load().hash_version)
+    }
+
+    /// Preserve the ID scheme of an existing reference, including in mixed histories.
+    pub(crate) fn recompute(data: &[u8], expected: &str) -> Self {
+        if expected.len() == Self::LEGACY_HEX_LEN {
+            Self::with_version(data, crate::crypto::HashVersion::CompositeV1)
+        } else {
+            Self::from_bytes(data)
+        }
+    }
+
+    fn with_version(data: &[u8], version: crate::crypto::HashVersion) -> Self {
+        if version == crate::crypto::HashVersion::Sha512Fips {
+            return Self(hex::encode(
+                ic_hash::Sha512::digest(data).expect("cannot compute object ID"),
+            ));
+        }
         // SHA3-512 (NIST standard, quantum-resistant hash function)
         let mut sha3_hasher = Sha3_512::new();
         sha3_hasher.update(data);
-        let sha3_result = sha3_hasher.finalize();
+        let sha3_result = sha3_hasher.finalize().expect("cannot compute object ID");
 
         // BLAKE3 (additional quantum-resistant security)
         let blake3_result = blake3::hash(data);
@@ -71,7 +75,8 @@ impl ObjectHash {
     /// "Reference not found", whose suggestions point the caller at branch and
     /// tag listings for what was clearly a commit prefix.
     pub fn is_valid_hex(candidate: &str) -> bool {
-        candidate.len() == ObjectHash::HEX_LEN && candidate.chars().all(|c| c.is_ascii_hexdigit())
+        matches!(candidate.len(), Self::HEX_LEN | Self::LEGACY_HEX_LEN)
+            && candidate.chars().all(|c| c.is_ascii_hexdigit())
     }
 
     /// Get short hash (first 16 characters for quantum-resistant display)
@@ -528,9 +533,16 @@ mod tests {
     fn test_object_hash() {
         let data = b"test content";
         let hash = ObjectHash::from_bytes(data);
-        // SHA3-512 (128 hex) + BLAKE3 (64 hex) = 192 hex chars total
-        // Note: BLAKE3 produces 32 bytes = 64 hex chars
-        assert_eq!(hash.as_str().len(), 192); // Composite quantum-resistant hash
+        assert_eq!(hash.len(), 128);
+        assert_eq!(
+            hash.as_str(),
+            hex::encode(ic_hash::Sha512::digest(data).unwrap())
+        );
+        let old = ObjectHash::recompute(data, &"a".repeat(192));
+        assert_eq!(old.len(), 192);
+        assert!(ObjectHash::is_valid_hex(old.as_str()));
+        assert!(ObjectHash::is_valid_hex(hash.as_str()));
+        assert!(!ObjectHash::is_valid_hex(&"a".repeat(127)));
     }
 
     #[test]

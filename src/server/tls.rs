@@ -26,15 +26,56 @@
 //! stated in the code as well as the docs because the difference is invisible
 //! from the outside: both arrangements serve `https://`.
 //!
-//! There is a second reason this file is where TLS stops: `tiny_http`'s
-//! `ssl-rustls` feature pins `rustls` 0.20, which predates the
-//! `CryptoProvider` interface an IronCrypto provider would plug into. Pointing
-//! IronVCS's TLS at its own cryptography is a change to the HTTP server, not a
-//! change to a dependency version.
+//! The HTTPS server and repository client use IronCrypto's CNSA profile.
+//! TLS authentication remains ECDSA P-384. Key exchange is hybrid P-384
+//! with ML-KEM-1024 and has no classical-only fallback.
+
+use rustls::pki_types::{pem::PemObject, CertificateDer};
+use std::sync::{Arc, OnceLock};
 
 use crate::crypto::encryption::restrict_to_owner;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+fn provider() -> rustls::crypto::CryptoProvider {
+    ic_rustls::cnsa2_provider::<ic_mlkem::MlKem1024>()
+}
+
+/// The HTTP server uses ServerConfig::builder(), which consults the
+/// process default. Never serve under a provider installed by another caller.
+pub(crate) fn prepare_server() -> Result<(), String> {
+    static INSTALLED: OnceLock<Result<(), String>> = OnceLock::new();
+    INSTALLED.get_or_init(|| {
+        provider().install_default().map_err(|_| {
+            "A different rustls provider is already installed. Refusing to serve HTTPS without the IronCrypto CNSA profile.".to_string()
+        })
+    }).clone()
+}
+
+/// Use explicit configuration for clients, independent of the process default.
+pub(crate) fn client_config(extra_ca: Option<&Path>) -> Result<Arc<rustls::ClientConfig>, String> {
+    let mut roots =
+        rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    if let Some(path) = extra_ca {
+        let pem = read_pem(path, "CA certificate")?;
+        let mut found = false;
+        for cert in CertificateDer::pem_slice_iter(&pem) {
+            roots
+                .add(cert.map_err(|_| "Invalid TLS CA certificate PEM")?)
+                .map_err(|e| format!("Invalid TLS CA certificate: {e}"))?;
+            found = true;
+        }
+        if !found {
+            return Err("No certificates in IRONVCS_TLS_CA_FILE".into());
+        }
+    }
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(provider()))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|e| format!("IronCrypto CNSA TLS configuration failed: {e}"))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(Arc::new(config))
+}
 
 /// Paths to the server's TLS material.
 #[derive(Debug, Clone)]
@@ -164,6 +205,94 @@ mod tests {
     }
 
     #[test]
+    fn https_requires_hybrid_mlkem1024_and_a_trusted_certificate() {
+        use std::io::{Read, Write};
+        use std::time::Duration;
+        let dir = TempDir::new().unwrap();
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).unwrap();
+        let cert =
+            rcgen::CertificateParams::new(vec!["localhost".to_string(), "127.0.0.1".to_string()])
+                .unwrap()
+                .self_signed(&key)
+                .unwrap();
+        let ca = write(&dir, "ca.pem", &cert.pem());
+        prepare_server().unwrap();
+        let server = tiny_http::Server::https(
+            "127.0.0.1:0",
+            tiny_http::SslConfig {
+                certificate: cert.pem().into_bytes(),
+                private_key: key.serialize_pem().into_bytes(),
+            },
+        )
+        .unwrap();
+        let addr = server.server_addr().to_ip().unwrap();
+        let timeout = Duration::from_secs(20);
+        let connect = |config| {
+            let mut socket = std::net::TcpStream::connect_timeout(&addr, timeout).unwrap();
+            socket.set_read_timeout(Some(timeout)).unwrap();
+            socket.set_write_timeout(Some(timeout)).unwrap();
+            let mut tls =
+                rustls::ClientConnection::new(config, "localhost".try_into().unwrap()).unwrap();
+            while tls.is_handshaking() {
+                tls.complete_io(&mut socket)?;
+            }
+            Ok::<_, std::io::Error>(rustls::StreamOwned::new(tls, socket))
+        };
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(cert.der().clone()).unwrap();
+        let classical =
+            rustls::ClientConfig::builder_with_provider(Arc::new(ic_rustls::compat_provider()))
+                .with_protocol_versions(&[&rustls::version::TLS13])
+                .unwrap()
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+        assert!(connect(Arc::new(classical)).is_err());
+        assert!(connect(client_config(None).unwrap()).is_err());
+        let mut stream = connect(client_config(Some(&ca)).unwrap()).unwrap();
+        assert_eq!(
+            stream.conn.protocol_version(),
+            Some(rustls::ProtocolVersion::TLSv1_3)
+        );
+        assert_eq!(
+            stream.conn.negotiated_cipher_suite().unwrap().suite(),
+            rustls::CipherSuite::TLS13_AES_256_GCM_SHA384
+        );
+        assert_eq!(
+            u16::from(stream.conn.negotiated_key_exchange_group().unwrap().name()),
+            0x11ed
+        );
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        stream.flush().unwrap();
+        let req = server.recv_timeout(timeout).unwrap().unwrap();
+        assert_eq!(req.url(), "/");
+        req.respond(tiny_http::Response::from_string("ok")).unwrap();
+        let mut status = [0; 12];
+        stream.read_exact(&mut status).unwrap();
+        assert_eq!(&status, b"HTTP/1.1 200");
+        drop(stream);
+
+        // Exercise the same ureq configuration used by fetch and push.
+        let request = crate::network::https::request_with_ca(
+            "GET",
+            &format!("https://{addr}/refs"),
+            None,
+            Some(&ca),
+        )
+        .unwrap()
+        .timeout(timeout);
+        let peer = std::thread::spawn(move || {
+            let req = server.recv_timeout(timeout).unwrap().unwrap();
+            assert_eq!(req.url(), "/refs");
+            req.respond(tiny_http::Response::from_string("refs"))
+                .unwrap();
+        });
+        assert_eq!(request.call().unwrap().into_string().unwrap(), "refs");
+        peer.join().unwrap();
+    }
+
+    #[test]
     fn well_formed_material_loads() {
         let dir = TempDir::new().unwrap();
         let paths = TlsPaths {
@@ -211,7 +340,7 @@ mod tests {
     }
 
     #[test]
-    fn an_rsa_private_key_block_is_accepted() {
+    fn pem_scan_does_not_decide_algorithm_support() {
         let dir = TempDir::new().unwrap();
         let rsa = "-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----\n";
         let paths = TlsPaths {

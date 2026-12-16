@@ -1975,8 +1975,8 @@ impl LitError {
             {
                 vec![
                     "The key file is present but its contents are not a key file of a size this version can read, so the passphrase was never the question",
-                    "A current key file is 49 bytes: a 16-byte salt, a version byte, and a 32-byte verification hash; restore it from backup rather than replacing it, because a new key cannot open data the old one encrypted",
-                    "A 17-byte file is the pre-verification-hash format and is still accepted; this error means the size matches neither layout",
+                    "A version 2 key file contains 81 bytes including a 64-byte SHA-512 verifier. Restore the original file from backup because a new key cannot open existing data.",
+                    "Version 1 accepts 49 bytes with a SHA-256 verifier or 17 bytes without a verifier.",
                 ]
             }
             LitError::Encryption(_) => {
@@ -2871,7 +2871,7 @@ mod suggestion_guard_tests {
                 collect(&path, skip, out);
             } else if path.extension().is_some_and(|e| e == "rs") && path != skip {
                 if let Ok(text) = std::fs::read_to_string(&path) {
-                    out.push_str(&join_continuations(&text));
+                    out.push_str(&join_continuations(&text.replace("\r\n", "\n")));
                     out.push('\n');
                 }
             }

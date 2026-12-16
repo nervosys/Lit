@@ -77,6 +77,8 @@ const SALT_SIZE: usize = 16;
 
 /// Encrypted data header version
 const ENCRYPTION_VERSION: u8 = 1;
+/// Key files have their own version independent of the AES-GCM data header.
+const KEY_FILE_VERSION: u8 = 2;
 
 /// Encryption configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -160,7 +162,7 @@ pub fn default_key_file(repo_path: &Path) -> String {
 
     let mut hasher = Sha256::new();
     hasher.update(absolute.to_string_lossy().as_bytes());
-    let digest = hex::encode(hasher.finalize());
+    let digest = hex::encode(hasher.finalize().expect("cannot hash repository path"));
 
     format!(
         "{}/keys/{}-{}.key",
@@ -459,14 +461,17 @@ pub(crate) fn allow_replacement(path: &Path) -> Result<(), String> {
 ///
 /// Both parts matter: the file alone would hand back the wrong key after a
 /// `rotate-key` within one process.
-fn derived_key_id(key_file: &str, passphrase: &str) -> String {
+fn derived_key_id(key_file: &str, passphrase: &str) -> Result<String, String> {
     use ic_core::traits::Digest;
-    use ic_hash::Sha3_256;
-    let mut hasher = Sha3_256::new();
+    use ic_hash::Sha512;
+    let mut hasher = Sha512::new();
     hasher.update(key_file.as_bytes());
     hasher.update(&[0u8]); // keep the two fields from running together
     hasher.update(passphrase.as_bytes());
-    hex::encode(hasher.finalize())
+    hasher
+        .finalize()
+        .map(hex::encode)
+        .map_err(|e| e.to_string())
 }
 
 /// A key already derived in this process, if there is one.
@@ -738,7 +743,7 @@ impl EncryptionKey {
         let salt = &encrypted_data[0..SALT_SIZE];
         let version = encrypted_data[SALT_SIZE];
 
-        if version != ENCRYPTION_VERSION {
+        if !matches!(version, 1 | KEY_FILE_VERSION) {
             return Err(format!("Unsupported key file version: {}", version));
         }
 
@@ -771,7 +776,7 @@ impl EncryptionKey {
         // failed-attempt record that `check_rate_limit` reads, and the
         // rate limiter it is supposed to trip got cleaner the more an attacker
         // guessed. Nothing was verified, so nothing is cleared.
-        if encrypted_data.len() == SALT_SIZE + 1 {
+        if version == 1 && encrypted_data.len() == SALT_SIZE + 1 {
             eprintln!(
                 "encryption: {} predates passphrase verification hashes, so a wrong passphrase cannot be detected when the key is loaded and will instead surface later as data that will not decrypt. `rotate-key` rewrites it in the current format.",
                 key_file.display()
@@ -779,25 +784,20 @@ impl EncryptionKey {
             return Self::from_passphrase(passphrase, salt);
         }
 
-        if encrypted_data.len() < SALT_SIZE + 1 + 32 {
+        let verifier_len = if version == 1 { 32 } else { 64 };
+        if encrypted_data.len() != SALT_SIZE + 1 + verifier_len {
             return Err("Invalid key file format (unexpected size)".to_string());
         }
 
-        let stored_verification = &encrypted_data[SALT_SIZE + 1..SALT_SIZE + 1 + 32];
+        let stored_verification = &encrypted_data[SALT_SIZE + 1..];
 
         // Derive key from passphrase
         let key = Self::from_passphrase(passphrase, salt)?;
 
-        // Verify passphrase using constant-time comparison
-        use ic_core::traits::Digest;
-        use ic_hash::Sha256;
-        let mut hasher = Sha256::new();
-        hasher.update(b"lit-passphrase-verification-v1");
-        hasher.update(&key.key_bytes);
-        let verification_hash = hasher.finalize();
+        let verification_hash = key.verifier(version)?;
 
         // Constant-time comparison to prevent timing attacks
-        if !ic_core::ct::verify(verification_hash.as_ref(), stored_verification) {
+        if !ic_core::ct::verify(&verification_hash, stored_verification) {
             // SECURITY: Record failed attempt — test bypass only in test builds (FINDING-001)
             #[cfg(not(test))]
             record_failed_attempt(&key_file_str);
@@ -815,6 +815,20 @@ impl EncryptionKey {
         Ok(key)
     }
 
+    fn verifier(&self, version: u8) -> Result<Vec<u8>, String> {
+        use ic_core::traits::Digest;
+        if version == 1 {
+            let mut digest = ic_hash::Sha256::new();
+            digest.update(b"lit-passphrase-verification-v1");
+            digest.update(&self.key_bytes);
+            return Ok(digest.finalize().map_err(|e| e.to_string())?.to_vec());
+        }
+        let mut digest = ic_hash::Sha512::new();
+        digest.update(b"ironvcs-passphrase-verification-v2");
+        digest.update(&self.key_bytes);
+        Ok(digest.finalize().map_err(|e| e.to_string())?.to_vec())
+    }
+
     /// Save key to encrypted key file
     /// SECURITY: Uses atomic write (temp file + rename) to prevent corruption
     /// on crash or power loss. Includes verification hash for passphrase validation.
@@ -822,13 +836,7 @@ impl EncryptionKey {
         let expanded = shellexpand::tilde(key_file_str);
         let key_file = Path::new(expanded.as_ref());
 
-        // Generate verification hash using current key
-        use ic_core::traits::Digest;
-        use ic_hash::Sha256;
-        let mut hasher = Sha256::new();
-        hasher.update(b"lit-passphrase-verification-v1");
-        hasher.update(&self.key_bytes);
-        let verification_hash = hasher.finalize();
+        let verification_hash = self.verifier(KEY_FILE_VERSION)?;
 
         // Create key file directory if needed
         if let Some(parent) = key_file.parent() {
@@ -843,7 +851,7 @@ impl EncryptionKey {
         // Store: salt + version + verification_hash
         let mut data = Vec::new();
         data.extend_from_slice(&self.salt);
-        data.push(ENCRYPTION_VERSION);
+        data.push(KEY_FILE_VERSION);
         data.extend_from_slice(&verification_hash);
 
         // Atomic write: write to temp file then rename to prevent corruption
@@ -1378,7 +1386,7 @@ impl EncryptionManager {
         // window that holding the key for the length of one command already
         // opens. Only successful derivations are stored, so a wrong passphrase
         // still goes the long way round and still meets the rate limiter.
-        let cache_id = derived_key_id(expanded.as_ref(), passphrase);
+        let cache_id = derived_key_id(expanded.as_ref(), passphrase)?;
         if let Some(key) = cached_derived_key(&cache_id) {
             self.engine = Some(EncryptionEngine::new(&key)?);
             return Ok(());
@@ -1589,6 +1597,39 @@ mod tests {
         ));
         let _ = fs::remove_file(&path);
         path
+    }
+
+    #[test]
+    fn legacy_verifiers_load_and_new_key_files_require_full_sha512() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("key");
+        let pass = "test-IronVCS-2026!";
+        let key = EncryptionKey::from_passphrase(pass, &[8; SALT_SIZE]).unwrap();
+        let mut legacy = key.salt.to_vec();
+        legacy.push(1);
+        legacy.extend(key.verifier(1).unwrap());
+        fs::write(&path, legacy).unwrap();
+        assert_eq!(
+            EncryptionKey::load(&path, pass).unwrap().as_bytes(),
+            key.as_bytes()
+        );
+        key.save(path.to_str().unwrap(), pass).unwrap();
+        let data = fs::read(&path).unwrap();
+        assert_eq!(data[SALT_SIZE], 2);
+        assert_eq!(data.len(), SALT_SIZE + 1 + 64);
+        fs::write(&path, &data[..SALT_SIZE + 1]).unwrap();
+        assert!(EncryptionKey::load(&path, pass).is_err());
+    }
+
+    #[test]
+    fn key_derivation_matches_legacy_ironcrypto() {
+        // ic-kdf 0.2.24, independently checked with .NET Rfc2898DeriveBytes.
+        let key =
+            EncryptionKey::from_passphrase("test-IronVCS-2026!", b"0123456789abcdef").unwrap();
+        assert_eq!(
+            hex::encode(key.as_bytes()),
+            "a9421596c44ae51b8d3a0c189ab66cedd43c0d934ebf9d8b835ff782f31651fe"
+        );
     }
 
     #[test]
@@ -1851,7 +1892,7 @@ mod tests {
 
         // Salt + version and nothing else: exactly what a pre-verification-hash
         // key file held. Built by hand because no current writer produces one --
-        // `EncryptionKey::save` writes 49 bytes.
+        // `EncryptionKey::save` writes 81 bytes.
         let mut legacy = Vec::new();
         legacy.extend_from_slice(&[7u8; SALT_SIZE]);
         legacy.push(ENCRYPTION_VERSION);

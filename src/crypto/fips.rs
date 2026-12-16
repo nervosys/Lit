@@ -113,6 +113,7 @@ impl FipsModule {
 
         // Test 4: HMAC-SHA-256 Known Answer Test (CAVP)
         let hmac_sha256_result = self.test_hmac_sha256()?;
+        self.test_hmac_sha512()?;
 
         // Test 5: DRBG Continuous Random Number Generator Test (SP 800-90A Rev. 1)
         let rng_result = self.test_rng()?;
@@ -135,7 +136,7 @@ impl FipsModule {
 
         let mut hasher = Sha256::new();
         hasher.update(test_input);
-        let result = hasher.finalize();
+        let result = hasher.finalize().map_err(|e| e.to_string())?;
         let result_hex = hex::encode(result);
 
         if result_hex == expected_output {
@@ -153,7 +154,7 @@ impl FipsModule {
 
         let mut hasher = Sha512::new();
         hasher.update(test_input);
-        let result = hasher.finalize();
+        let result = hasher.finalize().map_err(|e| e.to_string())?;
         let result_hex = hex::encode(result);
 
         if result_hex == expected_output {
@@ -171,7 +172,7 @@ impl FipsModule {
 
         let mut hasher = Sha3_512::new();
         hasher.update(test_input);
-        let result = hasher.finalize();
+        let result = hasher.finalize().map_err(|e| e.to_string())?;
         let result_hex = hex::encode(result);
 
         if result_hex == expected_output {
@@ -190,13 +191,27 @@ impl FipsModule {
 
         let mut mac = HmacSha256::new(key).map_err(|_| "HMAC initialization failed")?;
         mac.update(message);
-        let result_hex = hex::encode(mac.finalize());
+        let result_hex = hex::encode(mac.finalize().map_err(|e| e.to_string())?);
 
         if result_hex == expected_output {
             Ok(true)
         } else {
             Err("HMAC-SHA-256 KAT failed".to_string())
         }
+    }
+
+    /// RFC 4231 test case 1.
+    fn test_hmac_sha512(&self) -> Result<(), String> {
+        let tag = FipsHmac::hmac_sha512(&[0x0b; 20], b"Hi There")?;
+        if hex::encode(tag)
+            != concat!(
+                "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cde",
+                "daa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854"
+            )
+        {
+            return Err("HMAC-SHA-512 KAT failed".into());
+        }
+        Ok(())
     }
 
     /// Continuous Random Number Generator Test
@@ -242,6 +257,7 @@ impl FipsModule {
             FipsApprovedAlgorithm::Sha256 => self.test_sha256().map(|_| ()),
             FipsApprovedAlgorithm::Sha512 => self.test_sha512().map(|_| ()),
             FipsApprovedAlgorithm::Sha3_512 => self.test_sha3_512().map(|_| ()),
+            FipsApprovedAlgorithm::HmacSha512 => self.test_hmac_sha512(),
             FipsApprovedAlgorithm::HmacSha256 => self.test_hmac_sha256().map(|_| ()),
             _ => Ok(()),
         }
@@ -301,21 +317,21 @@ impl FipsHash {
     pub fn sha512(data: &[u8]) -> Vec<u8> {
         let mut hasher = Sha512::new();
         hasher.update(data);
-        hasher.finalize().to_vec()
+        hasher.finalize().expect("IronCrypto hash failed").to_vec()
     }
 
     /// SHA3-512 hash (FIPS 202 approved)
     pub fn sha3_512(data: &[u8]) -> Vec<u8> {
         let mut hasher = Sha3_512::new();
         hasher.update(data);
-        hasher.finalize().to_vec()
+        hasher.finalize().expect("IronCrypto hash failed").to_vec()
     }
 
     /// SHA-256 hash (FIPS 180-4 approved)
     pub fn sha256(data: &[u8]) -> Vec<u8> {
         let mut hasher = Sha256::new();
         hasher.update(data);
-        hasher.finalize().to_vec()
+        hasher.finalize().expect("IronCrypto hash failed").to_vec()
     }
 }
 
@@ -328,7 +344,7 @@ impl FipsHmac {
         let mut mac =
             HmacSha512::new(key).map_err(|_| "HMAC key initialization failed".to_string())?;
         mac.update(data);
-        Ok(mac.finalize().to_vec())
+        Ok(mac.finalize().map_err(|e| e.to_string())?.to_vec())
     }
 
     /// Verify HMAC-SHA-512
@@ -336,7 +352,7 @@ impl FipsHmac {
         let mut mac =
             HmacSha512::new(key).map_err(|_| "HMAC key initialization failed".to_string())?;
         mac.update(data);
-        if ic_core::ct::verify(mac.finalize().as_ref(), tag) {
+        if ic_core::ct::verify(mac.finalize().map_err(|e| e.to_string())?.as_ref(), tag) {
             Ok(())
         } else {
             Err("HMAC verification failed".to_string())

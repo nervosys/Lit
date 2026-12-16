@@ -6,6 +6,22 @@ file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.0] - 2026-12-16
+
+### Changed
+
+- Native repository HTTPS now requires IronCrypto hybrid ML-KEM-1024 and
+  P-384 key exchange, TLS 1.3 and AES-256-GCM. Configure P-384 certificates
+  and upgrade both endpoints. The minimum Rust version is now 1.98.1.
+- **Breaking change.** New objects and LFS pointers use SHA-512. New key
+  files use a version 2 SHA-512 verifier. Upgrade all peers before writing
+  new data and restart passphrase agents for HMAC-SHA-512 proofs. Legacy
+  objects, key files and audit tags remain readable. See [compatibility](docs/CRYPTOGRAPHY.md).
+- Upgraded all seven IronCrypto crates from 0.2.24 to 0.11.0. Median time
+  for 600,000 iterations of PBKDF2-HMAC-SHA512 fell from 558 ms to 297 ms
+  on the same Windows machine in release mode. The derived key matched
+  the previous version and .NET for the new regression test vector.
+
 ## [3.0.0] - 2026-10-31
 
 > **Lit is now IronVCS, and `lit` still works.** The project, the crate, the
