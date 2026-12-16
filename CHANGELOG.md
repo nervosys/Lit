@@ -271,6 +271,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`lfs track` created files under the old brand, and had no new name at
+  all.** `.litattributes` is the one user-visible file this tool writes whose
+  name the rename never reached: both `load_track_patterns` and
+  `save_track_patterns` joined the literal `".litattributes"`, there was no
+  `.ironvcsattributes` anywhere in the codebase, and `layout.rs` had no
+  constant for it beside `IGNORE_FILES` and `USER_CONFIG_FILES`. A repository
+  initialised by IronVCS and then given LFS patterns ended up with a committed
+  file called `.litattributes`.
+
+  There is now an `ATTRIBUTE_FILES` constant, new name first, and the read
+  side goes through `first_existing` so an existing `.litattributes` keeps
+  being honoured.
+
+  **The write side could not just take the new name, and this is the part
+  worth reading.** `save_track_patterns` rewrites the file whole. Writing
+  `.ironvcsattributes` in a repository that already had `.litattributes` would
+  have left two attributes files -- the new one holding the patterns, the old
+  one still listing whatever it listed before -- and the loader reads only the
+  first of the two. The patterns the user had written would have stopped
+  taking effect without their file being changed or removed, which is the same
+  silent substitution as the config-file case above, arriving by a different
+  route. So the writer writes back to whichever name is already there, and
+  creates `.ironvcsattributes` only when neither exists. A test pins that:
+  with a legacy file present it asserts no second file appears, the new
+  pattern lands in the existing one, and a non-LFS line the user wrote
+  survives the rewrite.
+
+  Also fixed while there: the write error hard-coded `Failed to write
+  .litattributes` regardless of which file it had failed to write, and two
+  `errors.rs` suggestions named `.litattributes` as though it were the only
+  possibility. Both now defer to the path in the message.
+
 - **The sample network policy could not be parsed by the code that reads it,
   and the installers copied it into place.** `NetworkConfig` kept
   `allowed_networks`, `allowed_hosts`, `audit_log` and `audit_log_path` as

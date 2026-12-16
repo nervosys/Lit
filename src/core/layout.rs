@@ -177,6 +177,18 @@ pub const IGNORE_FILES: [&str; 2] = [".ironvcsignore", ".litignore"];
 /// The user-level config file, new name first.
 pub const USER_CONFIG_FILES: [&str; 2] = [".ironvcsconfig.toml", ".litconfig.toml"];
 
+/// The per-repository attributes file, new name first.
+///
+/// Unlike the other entries here, this is a file the tool WRITES: `lfs track`
+/// creates it. So the write side has to pick a name too, and it must not
+/// simply prefer the new one -- see `save_track_patterns` in
+/// `commands/lfs.rs`, which writes back to whichever name is already there.
+/// Creating `.ironvcsattributes` beside an existing `.litattributes` would
+/// leave two files with [`first_existing`] preferring the new one, so the
+/// patterns the user had written would stop applying while the old file sat
+/// there still listing them.
+pub const ATTRIBUTE_FILES: [&str; 2] = [".ironvcsattributes", ".litattributes"];
+
 /// The first of `candidates` that exists under `dir`, for a file that was
 /// renamed and whose old name is still honoured.
 ///
@@ -295,6 +307,17 @@ mod tests {
     /// Both spellings must be skipped by every tree walk. A walk that
     /// descended into one would copy repository metadata into a sandbox, or
     /// stash it as if it were the user's own files.
+    #[test]
+    fn the_attributes_file_is_looked_for_under_the_new_name_first() {
+        // Order is the contract: `first_existing` returns the first match, so
+        // a repository carrying both is configured by the new one. This
+        // constant differs from the others here in that the tool WRITES the
+        // file, so `save_track_patterns` deliberately does not just take
+        // index 0 -- see its doc comment.
+        assert_eq!(ATTRIBUTE_FILES[0], ".ironvcsattributes");
+        assert_eq!(ATTRIBUTE_FILES[1], ".litattributes");
+    }
+
     #[test]
     fn both_metadata_names_are_recognised_for_skipping() {
         assert!(is_metadata_dir_name(".ironvcs"));

@@ -112,6 +112,32 @@ And the reverse hazard, once the installer is fixed: writing the new name
 beside an existing legacy file silently takes precedence over it. The
 installer now refuses to write anything in that case and says why.
 
+### The second instance, found by applying the rule
+
+`.litattributes` turned out to be the same shape and worse: not an installer
+writing the legacy name, but the tool itself. `lfs track` both read and wrote
+a hard-coded `".litattributes"`, with no new-name support on either side and
+no constant in `layout.rs`, so a repository created by IronVCS acquired a
+committed file under the old brand.
+
+The lesson for the next rename in this tree: **separate the renamed files the
+tool only READS from the ones it WRITES.** For a read-only file, "new name
+first, legacy if present" is the whole fix. For a file the tool creates, that
+precedence is only half of it, and the obvious other half is wrong -- writing
+the new name in a repository holding the old one leaves two files where the
+loader reads one, and the user's file stops taking effect without being
+touched. The writer has to write back to the name that is already there.
+
+To enumerate which is which:
+
+```
+grep -rn "fs::write\|File::create\|create_dir_all" src/ | grep -i "attribut\|ignore\|config"
+```
+
+Anything that both appears in a `*_FILES` constant and shows up in that grep
+needs the write-back rule, not just the fallback.
+
+
 ## -5. A security control that ran backwards on the one path it was needed on (2026-11-04, 3.0.0)
 
 `EncryptionKey::load` handles a key file of 17 bytes -- a 16-byte salt and a

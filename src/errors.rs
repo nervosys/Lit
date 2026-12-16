@@ -1120,15 +1120,17 @@ impl LitError {
                 if msg.contains("so which patterns are tracked by LFS is unknown") =>
             {
                 vec![
-                    "`.litattributes` is present but unreadable, which is not the same \
-                     as no patterns being tracked",
+                    "The attributes file is present but unreadable, which is not the \
+                     same as no patterns being tracked. The error names the file; it is \
+                     `.ironvcsattributes`, or `.litattributes` in a repository that \
+                     still has the older name",
                     "The usual cause on Windows is a UTF-16 file: PowerShell's `>` and \
                      `Out-File` write UTF-16 by default. Re-save it as UTF-8",
                 ]
             }
             LitError::General(msg) if msg.contains("would discard every line already in it") => {
                 vec![
-                    "Nothing was written -- `.litattributes` is unchanged",
+                    "Nothing was written -- the attributes file is unchanged",
                     "This command rewrites that file whole, so it cannot proceed without \
                      reading what is already there; your non-LFS lines would be lost",
                     "The usual cause on Windows is a UTF-16 file: PowerShell's `>` and \

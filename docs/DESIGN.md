@@ -576,7 +576,7 @@ lfs_threshold = 10485760           # 10 MiB -- read by `lfs migrate`
 
 [lfs]
 enabled = false                    # accepted; there is no automatic LFS path
-track_patterns = []                # accepted; `lfs track` writes .litattributes
+track_patterns = []                # accepted; `lfs track` writes .ironvcsattributes
 ```
 
 ---

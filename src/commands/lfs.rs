@@ -67,18 +67,24 @@ impl LfsPointer {
     }
 }
 
-/// Get LFS tracking patterns from .litattributes
-/// An absent `.litattributes` has no patterns; one that is present and
+/// Get LFS tracking patterns from the attributes file.
+///
+/// An absent attributes file has no patterns; one that is present and
 /// unreadable is an error.
 ///
 /// Both used to yield an empty list, and the caller presents the result as the
 /// full tracked set -- so an unreadable file reported "no patterns tracked"
 /// about a file full of them.
+///
+/// Reads `.ironvcsattributes`, falling back to `.litattributes` where that is
+/// what the repository already has.
 fn load_track_patterns(repo_root: &Path) -> Result<Vec<String>, crate::errors::LitError> {
-    let attrs_path = repo_root.join(".litattributes");
-    if !attrs_path.exists() {
-        return Ok(Vec::new());
-    }
+    let attrs_path =
+        match crate::core::layout::first_existing(repo_root, &crate::core::layout::ATTRIBUTE_FILES)
+        {
+            Some(path) => path,
+            None => return Ok(Vec::new()),
+        };
     let content = fs::read_to_string(&attrs_path).map_err(|e| {
         crate::errors::LitError::general(format!(
             "{} exists but could not be read ({}), so which patterns are tracked by LFS \
@@ -102,12 +108,23 @@ fn load_track_patterns(repo_root: &Path) -> Result<Vec<String>, crate::errors::L
         .collect())
 }
 
-/// Save LFS tracking patterns to .litattributes
+/// Save LFS tracking patterns to the attributes file.
+///
+/// Writes back to whichever name the repository already has, and creates
+/// `.ironvcsattributes` only when neither is present. Preferring the new name
+/// unconditionally would be wrong: this function rewrites the file whole, so
+/// writing `.ironvcsattributes` next to an existing `.litattributes` would
+/// leave the repository with two attributes files, the new one holding the
+/// patterns and the old one still listing the patterns it used to have --
+/// and `load_track_patterns` reads only the first of the two. The user's
+/// original file would stop taking effect without being changed or removed.
 fn save_track_patterns(
     repo_root: &Path,
     patterns: &[String],
 ) -> Result<(), crate::errors::LitError> {
-    let attrs_path = repo_root.join(".litattributes");
+    let attrs_path =
+        crate::core::layout::first_existing(repo_root, &crate::core::layout::ATTRIBUTE_FILES)
+            .unwrap_or_else(|| repo_root.join(crate::core::layout::ATTRIBUTE_FILES[0]));
 
     // Read existing non-LFS lines.
     //
@@ -142,7 +159,7 @@ fn save_track_patterns(
     }
 
     fs::write(&attrs_path, lines.join("\n") + "\n")
-        .map_err(|e| format!("Failed to write .litattributes: {}", e).into())
+        .map_err(|e| format!("Failed to write {}: {}", attrs_path.display(), e).into())
 }
 
 /// Check if a file matches any LFS pattern

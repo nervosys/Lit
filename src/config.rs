@@ -212,7 +212,7 @@ pub struct LfsConfig {
     /// Glob patterns for files to track as LFS.
     ///
     /// Read by nothing yet, and the open question is precedence rather than
-    /// plumbing: `lfs track` writes `.litattributes`, which is committed and
+    /// plumbing: `lfs track` writes `.ironvcsattributes`, which is committed and
     /// so applies to everyone who clones the repository, while this list can
     /// come from a user-global file. Nothing synchronises the two.
     pub track_patterns: Vec<String>,

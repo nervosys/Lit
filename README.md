@@ -651,7 +651,7 @@ Two caveats worth knowing before relying on any of this:
   | `performance.parallel_io`, `performance.threads` | No parallel I/O exists to switch on. |
   | `performance.auto_pack_threshold` | No automatic packing exists to trigger. |
   | `lfs.enabled` | Nothing to gate: there is no automatic LFS path. |
-  | `lfs.track_patterns` | Not read; `.litattributes` is what `lfs track` writes. |
+  | `lfs.track_patterns` | Not read; `.ironvcsattributes` is what `lfs track` writes (`.litattributes` where a repository already has that name). |
 
   The last four are not pending plumbing. Connecting them means building the
   feature they would configure, so they are listed here rather than shipped
@@ -859,12 +859,12 @@ Three things worth knowing:
 
 ## Testing
 
-`cargo test` runs 846 tests across unit, integration, and performance suites:
+`cargo test` runs 849 tests across unit, integration, and performance suites:
 
 ```shell
 cargo test                                                       # everything
-cargo test --lib -- --test-threads=1                             # 372 unit tests (1 ignored)
-cargo test --test command_tests -- --test-threads=1              # 397 command tests
+cargo test --lib -- --test-threads=1                             # 373 unit tests (1 ignored)
+cargo test --test command_tests -- --test-threads=1              # 399 command tests
 cargo test --test feature_integration_test                       # 38 integration tests
 cargo test --test performance_benchmarks --release               # 9 benchmarks
 cargo test --test adversarial_test -- --test-threads=1           # 6 security tests
