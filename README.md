@@ -362,6 +362,20 @@ the reconstructed files. Git export writes ordinary blobs. For very large
 transfers prefer a local file remote because HTTP request size and rate limits
 also apply to model transfers.
 
+### CAD Assembly Review & Visual Surface Diffing
+
+Validate committed CAD bundles (`review.json` v1 + glTF 2.0 `model.glb`), detect solid bound/bore/triangle-mesh/interface/parameter changes, render pure-Rust 2× supersampled orthographic surface-diff PNGs (coral former, teal revised, gray matched at `0.001 mm` display threshold with cylinder-wall topology verification, assembly context x-ray, and auto close-up), and post safe review comments on local IronVCS PRs or GitHub Actions CI:
+
+```bash
+ironvcs cad validate cad/assembly                              # Reconcile review.json, GLB (<=0.33 mm), and exchanges (<=0.05 mm)
+ironvcs cad compare before/cad after/cad --out review-out      # Compare two bundle directories and render PNGs + manifest
+ironvcs cad review cad/assembly --base main --head HEAD        # Compare two committed IronVCS revisions directly
+ironvcs cad review cad/assembly --pr 1 --out review-out        # Post or update the CAD review comment on local PR #1
+ironvcs cad comment review-out/manifest.json --title Assembly  # Rebuild safe Markdown strictly from manifest.json
+```
+
+See [CAD_REVIEW.md](docs/CAD_REVIEW.md) and the two-workflow CI templates in `templates/cad-review.yml` and `templates/cad-comment.yml`.
+
 ### Content Type Registry
 
 Register, detect, and manage content types for domain-specific versioning. Over 100 built-in types make IronVCS a one-stop VCS for modern engineering — covering CAD, 3D modeling, EDA, CAM, simulation (FEA/CFD), AI/ML models, manuscripts, databases, scientific data, media, geospatial, and more — each with appropriate diff, merge, and storage strategies:
@@ -936,6 +950,7 @@ for a release run on a slow or heavily loaded machine.
 ## Documentation
 
 - [QUICKSTART.md](docs/QUICKSTART.md) — Getting started guide
+- [CAD_REVIEW.md](docs/CAD_REVIEW.md) — CAD assembly bundle validation, surface-diff rendering, and CI PR reviews
 - [EXAMPLES.md](docs/EXAMPLES.md) — Usage examples (19 scenarios including sandbox demos)
 - [DESIGN.md](docs/DESIGN.md) — Agentic-first architecture and design rationale
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md) — System architecture deep-dive

@@ -8,6 +8,7 @@ pub mod batch;
 pub mod bisect;
 pub mod blame;
 pub mod branch;
+pub mod cad;
 pub mod checkout;
 pub mod cherry_pick;
 pub mod clean;

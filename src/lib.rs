@@ -28,6 +28,8 @@
 /// VCS command implementations (init, add, commit, status, diff, merge, etc.)
 pub mod api;
 pub mod base64;
+/// Native CAD assembly bundle validation, surface-diff rendering, and PR review
+pub mod cad;
 pub mod cli;
 pub mod commands;
 /// Hierarchical configuration (repo-local → user global → env vars)

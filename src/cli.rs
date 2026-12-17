@@ -841,6 +841,13 @@ enum Commands {
     },
 
     // --- Generic Versioning & Datacenter ---
+    /// CAD assembly review — validate bundles, compute structural & mesh diffs,
+    /// render orthographic surface-diff PNGs, and post safe PR review comments
+    Cad {
+        #[command(subcommand)]
+        command: CadCommands,
+    },
+
     /// Content type registry — register, detect, and manage content types
     /// for CAD, EDA, manuscripts, databases, scientific data, media, and more
     ContentType {
@@ -1472,6 +1479,80 @@ enum IntentCommands {
     Close {
         /// Intent ID
         intent_id: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum CadCommands {
+    /// Validate a committed CAD bundle directory (`review.json` v1 + `model.glb`)
+    Validate {
+        /// Path to the CAD bundle directory
+        bundle: String,
+    },
+    /// Compare two CAD bundle directories and render surface-diff PNGs + manifest
+    Compare {
+        /// Path to the base (`before`) CAD bundle directory
+        before: String,
+        /// Path to the revised (`after`) CAD bundle directory
+        after: String,
+        /// Output directory for `manifest.json`, `comment.md`, and rendered PNGs
+        #[arg(long)]
+        out: Option<String>,
+        /// Base commit hash stored in the manifest
+        #[arg(long)]
+        base_commit: Option<String>,
+        /// Head commit hash stored in the manifest
+        #[arg(long)]
+        head_commit: Option<String>,
+        /// Review heading title (default: "CAD")
+        #[arg(long, default_value = "CAD")]
+        title: String,
+        /// Skip PNG rendering (text & JSON manifest comparison only)
+        #[arg(long)]
+        no_render: bool,
+    },
+    /// Compare two committed IronVCS revisions of a CAD bundle and optionally post on a PR
+    Review {
+        /// Repository-relative path to the CAD bundle directory (e.g. `cad/wheel`)
+        bundle: String,
+        /// Base branch, tag, or commit hash (defaults to PR base or parent of `--head`)
+        #[arg(long)]
+        base: Option<String>,
+        /// Head branch, tag, or commit hash (defaults to PR head or `HEAD`)
+        #[arg(long)]
+        head: Option<String>,
+        /// Output directory for `manifest.json`, `comment.md`, and rendered PNGs
+        #[arg(long)]
+        out: Option<String>,
+        /// Review heading title (default: "CAD")
+        #[arg(long, default_value = "CAD")]
+        title: String,
+        /// Skip PNG rendering (text & JSON manifest comparison only)
+        #[arg(long)]
+        no_render: bool,
+        /// Post or update the CAD review comment on a local IronVCS Pull Request ID
+        #[arg(long)]
+        pr: Option<u64>,
+    },
+    /// Rebuild safe PR review Markdown strictly from a validated `manifest.json`
+    Comment {
+        /// Path to `manifest.json` produced by `cad compare` or `cad review`
+        manifest: String,
+        /// Review heading title (default: "CAD")
+        #[arg(long, default_value = "CAD")]
+        title: String,
+        /// Optional HTTPS URL linking to the CI run or review archive
+        #[arg(long)]
+        link: Option<String>,
+        /// Optional JSON file mapping PNG filenames to GitHub attachment asset URLs
+        #[arg(long)]
+        attachments: Option<String>,
+        /// Optional name of missing attachment secret to explain text-only fallback
+        #[arg(long)]
+        missing_secret: Option<String>,
+        /// Write rebuilt Markdown comment to this file
+        #[arg(long)]
+        out: Option<String>,
     },
 }
 
@@ -3180,6 +3261,53 @@ fn run() {
                 intent_id, strategy, verify, dry_run, target
             ))
         }
+
+        Commands::Cad { command } => match command {
+            CadCommands::Validate { bundle } => run!(commands::cad::execute_validate(&bundle)),
+            CadCommands::Compare {
+                before,
+                after,
+                out,
+                base_commit,
+                head_commit,
+                title,
+                no_render,
+            } => run!(commands::cad::execute_compare(
+                &before,
+                &after,
+                out,
+                base_commit,
+                head_commit,
+                title,
+                no_render,
+            )),
+            CadCommands::Review {
+                bundle,
+                base,
+                head,
+                out,
+                title,
+                no_render,
+                pr,
+            } => run!(commands::cad::execute_review(
+                &bundle, base, head, out, title, no_render, pr,
+            )),
+            CadCommands::Comment {
+                manifest,
+                title,
+                link,
+                attachments,
+                missing_secret,
+                out,
+            } => run!(commands::cad::execute_comment(
+                &manifest,
+                title,
+                link,
+                attachments,
+                missing_secret,
+                out,
+            )),
+        },
 
         Commands::ContentType { command } => match command {
             ContentTypeCommands::List { domain } => {

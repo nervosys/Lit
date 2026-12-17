@@ -2637,6 +2637,40 @@ action_response!(SubscribeResponse, subscription_id: String);
 action_response!(DelegateResponse, task_id: String);
 action_response!(FederationResponse);
 
+/// Response from `ironvcs cad` (validate, compare, review, comment).
+#[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CadResponse {
+    pub action: String,
+    pub status: String,
+    pub message: String,
+    pub changed_solids: usize,
+    pub changed_components: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unexpected_components: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment_markdown: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<serde_json::Value>,
+}
+
+impl CommandResponse for CadResponse {
+    fn command_name(&self) -> &'static str {
+        "cad"
+    }
+    fn human_readable(&self) -> String {
+        if let Some(ref md) = self.comment_markdown {
+            format!("{}\n\n{}\n", self.message, md)
+        } else {
+            format!("{}\n", self.message)
+        }
+    }
+}
+
 impl OntologyResponse {
     /// Wrap a serialized ontology.
     pub fn new(ontology: serde_json::Value) -> Self {

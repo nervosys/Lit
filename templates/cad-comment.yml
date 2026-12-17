@@ -1,0 +1,74 @@
+# Trusted pull-request CAD review comment publisher.
+#
+# Security boundary:
+# - Triggered via `workflow_run` on the default branch after `CAD comparison`.
+# - Never posts raw Markdown produced inside the pull-request job: rebuilds
+#   the comment strictly from `manifest.json` via `ironvcs cad comment`.
+# - Keeps pictures in the artifact when `CAD_CI_ATTACHMENT_TOKEN` is unset.
+name: CAD comment
+
+on:
+  workflow_run:
+    workflows: ["CAD comparison"]
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  publish:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment: cad-ci
+    env:
+      REVIEW_TITLE: CAD
+      IRONVCS_VERSION: v4.2.0
+    steps:
+      - name: Download review archive
+        uses: actions/download-artifact@v8
+        with:
+          name: cad-review
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+          path: review-in
+
+      - name: Install IronVCS binary
+        run: |
+          curl -fsSL "https://github.com/nervosys/IronVCS/releases/download/${IRONVCS_VERSION}/ironvcs-${IRONVCS_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar -xz -C /usr/local/bin ironvcs
+
+      - name: Rebuild trusted Markdown from manifest.json
+        env:
+          CAD_CI_ATTACHMENT_TOKEN: ${{ secrets.CAD_CI_ATTACHMENT_TOKEN }}
+        run: |
+          EXTRA_ARGS=""
+          if [ -z "${CAD_CI_ATTACHMENT_TOKEN}" ]; then
+            EXTRA_ARGS="--missing-secret CAD_CI_ATTACHMENT_TOKEN"
+          fi
+          printf '{}\n' > review-in/empty-attachments.json
+          ironvcs cad comment review-in/manifest.json \
+            --title "${REVIEW_TITLE}" \
+            --link "${{ github.event.workflow_run.html_url }}" \
+            --attachments review-in/empty-attachments.json \
+            ${EXTRA_ARGS} \
+            --out review-in/trusted-comment.md
+
+      - name: Post or update pull-request comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PR_NUMBER="$(tr -d '[:space:]' < review-in/pr-number.txt)"
+          EXISTING_ID="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" \
+            --jq '[.[] | select((.body | startswith("<!-- cad-ci -->")) or (.body | startswith("<!-- cad-diff -->")))][0].id // empty')"
+          if [ -n "${EXISTING_ID}" ]; then
+            gh api --method PATCH \
+              "repos/${GITHUB_REPOSITORY}/issues/comments/${EXISTING_ID}" \
+              -F body=@review-in/trusted-comment.md
+          else
+            gh api --method POST \
+              "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" \
+              -F body=@review-in/trusted-comment.md
+          fi

@@ -308,6 +308,20 @@ FastCDC 能在插入和偏移变更之间保持分块复用，同时确保每个
 
 在添加 FastCDC 模型之前，请先将客户端和服务器升级至 4.2.0 或更高版本（旧版固定分块模型需 4.1.1+）。早期 blob 仍可正常读取，但旧版客户端无法读取新的清单或分块。检出模型时需要临时磁盘空间来重建文件。导出到 Git 时会写成普通 blob。对于体量极大的模型传输，建议优先使用本地文件远程，因为 HTTP 请求体大小和限流同样适用于模型传输。
 
+### CAD 装配审查与可视化表面差异
+
+校验已提交的 CAD 资产包（`review.json` v1 + glTF 2.0 `model.glb`），检测实体包围盒、孔径（bore）、三角网格、间隙/干涉与共享参数变更，使用纯 Rust 2× 超采样正交软件光栅器渲染表面差异 PNG（珊瑚红表示旧表面、青绿表示新表面、灰色表示 `0.001 mm` 显示阈值内一致的表面，并支持圆柱壁拓扑校验、装配上下文透视与自动局部特写），并可直接发布或更新本地 IronVCS PR 或 GitHub Actions CI 评论：
+
+```bash
+ironvcs cad validate cad/assembly                              # 校验 review.json、GLB（<=0.33 mm）与 exchanges（<=0.05 mm）
+ironvcs cad compare before/cad after/cad --out review-out      # 比较两个资产包目录并渲染 PNG 与 manifest
+ironvcs cad review cad/assembly --base main --head HEAD        # 直接比较两个已提交的 IronVCS 版本
+ironvcs cad review cad/assembly --pr 1 --out review-out        # 在本地 PR #1 上发布或更新 CAD 审查评论
+ironvcs cad comment review-out/manifest.json --title Assembly  # 仅基于 manifest.json 跨信任边界重建安全 Markdown
+```
+
+详见 [CAD_REVIEW.md](docs/CAD_REVIEW.md) 以及 `templates/cad-review.yml` 与 `templates/cad-comment.yml` 中的双工作流 CI 模板。
+
 ### 内容类型注册表
 
 注册、检测和管理用于领域特定版本控制的内容类型。超过 100 种内置类型使 IronVCS 成为现代工程的一站式 VCS —— 覆盖 CAD、3D 建模、EDA、CAM、仿真（FEA/CFD）、AI/ML 模型、手稿、数据库、科研数据、媒体、地理空间等等，每种都有相应的 diff、merge 和存储策略：
@@ -798,6 +812,7 @@ cargo test --test network_integration_test -- --test-threads=1   # 14 个网络�
 ## 文档
 
 - [QUICKSTART.md](docs/QUICKSTART.md) —— 入门指南
+- [CAD_REVIEW.md](docs/CAD_REVIEW.md) —— CAD 装配包校验、表面差异渲染与 CI PR 审查
 - [EXAMPLES.md](docs/EXAMPLES.md) —— 使用示例（19 个场景，含沙箱演示）
 - [DESIGN.md](docs/DESIGN.md) —— 智能体优先的架构与设计原理
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md) —— 系统架构深入解析

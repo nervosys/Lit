@@ -5,6 +5,7 @@ mod bisect;
 mod blame;
 mod branch;
 mod branch_creation;
+mod cad;
 mod checkout;
 mod cherry_pick;
 mod clone;
