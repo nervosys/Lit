@@ -14,7 +14,7 @@ export function Footer() {
             Security
           </a>
           <a
-            href="https://github.com/nervosys/Lit"
+            href="https://github.com/nervosys/IronVCS"
             target="_blank"
             rel="noopener noreferrer"
             className="hover:text-[var(--fg)] transition-colors"

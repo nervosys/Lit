@@ -6,7 +6,7 @@ rust-version = "1.98.1"
 authors = ["Nervosys"]
 description = "IronVCS - The agentic-first distributed version control system. A complete Git replacement designed for AI agents first and humans second. Formerly Lit; the `lit` command remains as an alias."
 license = "AGPL-3.0-or-later"
-repository = "https://github.com/nervosys/Lit"
+repository = "https://github.com/nervosys/IronVCS"
 keywords = [
     "vcs",
     "git",
@@ -71,7 +71,6 @@ toml = "0.8"
 toml_edit = "0.22"
 regex = "1.10"
 dirs = "5.0"
-shellexpand = "3.1"
 # Post-Quantum Cryptography (NIST standards)
 ic-mldsa = "0.11.0" # ML-DSA-87 (FIPS 204), checked against NIST's ACVP vectors
 # Phase 3: API Server
@@ -90,14 +89,9 @@ ureq = { version = "2.12", features = [
 # macro and for `Zeroizing<String>`, neither of which IronCrypto's no_std
 # subset provides. Constant-time comparison comes from `ic_core::ct`.
 zeroize = { version = "1.8", features = ["derive"] }
-# SHA-1 is deliberately absent from IronCrypto. It stays here for one reason:
-# a Git object ID *is* a SHA-1 digest, so `lit import-git` and `lit export-git`
-# cannot interoperate without computing one. Nothing in Lit's own formats uses
-# it.
-sha1 = "0.10"
+# Git interop (`import-git`, `export-git`) uses IronCrypto's `ic_hash::Sha1Dc`
+# (collision-detecting SHA-1) directly; no standalone `sha1` crate is needed.
 crc32fast = "1.4"
-rayon = "1.10"
-memmap2 = "0.9"
 rmp-serde = "1.3"
 byteorder = "1.5"
 hv2-sandbox = "1.1"

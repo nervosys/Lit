@@ -597,6 +597,9 @@ impl LitError {
         if msg_any.contains("non-fast-forward") {
             return ErrorCode::RefConflict;
         }
+        if msg_any.contains("Invalid reference name") {
+            return ErrorCode::InvalidInput;
+        }
 
         match self {
             LitError::Detailed { inner, .. } => inner.code(),
@@ -666,6 +669,23 @@ impl LitError {
             // and an open-ended investigation, and the message leaks nothing:
             // the only fact in it is that this directory is not a repository,
             // which the caller already knows the path of.
+            LitError::General(msg) | LitError::Repository(msg) | LitError::IO(msg)
+                if msg.contains("SHA-1 collision") =>
+            {
+                vec![
+                    "A Git object triggered SHA-1 collision detection (SHAttered / SHA-mbles)",
+                    "The operation was aborted rather than accepting a colliding SHA-1 digest",
+                    "Inspect the source repository and remove or replace the colliding object before retrying",
+                ]
+            }
+            LitError::General(msg) | LitError::InvalidInput(msg)
+                if msg.contains("Invalid reference name") =>
+            {
+                vec![
+                    "Reference names must use only ASCII letters, digits, '-', '_', '.', and '/'",
+                    "Path traversal segments ('.', '..'), '//', backslashes, drive letters, and leading or trailing '/' are rejected",
+                ]
+            }
             LitError::General(msg) | LitError::Repository(msg) | LitError::IO(msg)
                 if msg.contains("Not in an IronVCS repository")
                     || msg.contains("Not an IronVCS repository") =>
@@ -1207,6 +1227,19 @@ impl LitError {
                      characters",
                     "Pass it with --passphrase, or set IRONVCS_PASSPHRASE to keep it out \
                      of the shell history",
+                ]
+            }
+            LitError::General(msg) if msg.contains("No new passphrase supplied") => {
+                vec![
+                    "Non-interactive rotation never reuses IRONVCS_PASSPHRASE as the new passphrase",
+                    "Provide the replacement passphrase via --new-passphrase-file <path>, \
+                     IRONVCS_NEW_PASSPHRASE, or IRONVCS_NEW_PASSPHRASE_FILE",
+                ]
+            }
+            LitError::General(msg) if msg.contains("while a transaction is in progress") => {
+                vec![
+                    "Commit or roll back the active transaction (`tx commit` or `tx rollback`) \
+                     before changing repository encryption keys",
                 ]
             }
             LitError::General(msg) if msg.contains("lease file for") => {

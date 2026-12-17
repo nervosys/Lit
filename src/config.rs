@@ -150,9 +150,8 @@ impl Default for SecurityConfig {
 pub struct PerformanceConfig {
     /// Validated, stored, and read by nothing.
     ///
-    /// There is no parallel I/O to switch on. `rayon` is declared in
-    /// `Cargo.toml` and used in no source file in this crate, so status,
-    /// hashing and pack operations are all sequential. Connecting this
+    /// There is no parallel I/O to switch on. Status, hashing and pack
+    /// operations are all sequential. Connecting this setting means *writing*
     /// setting means *writing* parallel I/O, which is a feature with its own
     /// correctness and ordering questions, not a value to pass along.
     ///

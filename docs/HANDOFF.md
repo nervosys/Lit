@@ -4139,8 +4139,8 @@ Fixed, with an end-to-end test.
 ### What is actually next
 
 1. **Still: get CI running**, then re-run everything and believe nothing until it is green. The Actions outage was still unresolved when 1.6.0 shipped, so 1.6.0 has never been built on Linux or macOS by anything.
-2. **`.lit/HEAD` in the clear.** See §3. It names the current branch. Either encrypt it at `init` when encryption is configured, or accept it and say so in `docs/ENCRYPTION.md`.
-3. **Give `rotate-key` a non-interactive path.** See §3 — it currently cannot change a passphrase without a TTY.
+2. **`.lit/HEAD` in the clear.** See §3. **Resolved (2026-12-16):** `ironvcs init --encrypt` configures encryption before writing `HEAD` or `index` and encrypts both from creation; unencrypted `init` also routes `HEAD` through `refs::update_head`.
+3. **Give `rotate-key` a non-interactive path.** See §3. **Resolved (2026-12-16):** `ironvcs rotate-key` now accepts `--new-passphrase`, `--new-passphrase-file`, `IRONVCS_NEW_PASSPHRASE` (`LIT_NEW_PASSPHRASE`), and `IRONVCS_NEW_PASSPHRASE_FILE` (`LIT_NEW_PASSPHRASE_FILE`), never reusing `IRONVCS_PASSPHRASE` as the replacement passphrase, and refusing cleanly when run non-interactively without a new passphrase source.
 4. **Look for the next instance of an old pattern**, rather than the next new bug. Two of the last three findings were repeats of something already fixed elsewhere.
 
 **1.6.0 is published.** ~~Tagged: no — `v1.6.0` does not exist, so the Release

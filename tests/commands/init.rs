@@ -154,3 +154,101 @@ fn test_init_creates_subdirectories() {
         ".ironvcs should exist in nested path"
     );
 }
+
+#[test]
+fn test_init_encrypt_encrypts_head_and_index_immediately() {
+    let temp = TempDir::new().unwrap();
+    let repo_path = temp.path().to_str().unwrap().to_string();
+
+    let prev_pass = std::env::var_os("IRONVCS_PASSPHRASE");
+    let prev_file = std::env::var_os("IRONVCS_PASSPHRASE_FILE");
+    std::env::set_var("IRONVCS_PASSPHRASE", "InitEncryptPassphrase!2026");
+    std::env::remove_var("IRONVCS_PASSPHRASE_FILE");
+    ironvcs::crypto::encryption::clear_passphrase_cache();
+    ironvcs::crypto::encryption::clear_derived_key_cache();
+
+    let outcome = std::panic::catch_unwind(|| {
+        let res = ironvcs::commands::init::execute_with_options(
+            false,
+            Some(repo_path),
+            ironvcs::core::layout::Layout::Current,
+            true,
+        );
+        assert!(res.is_ok(), "init --encrypt should succeed: {:?}", res);
+
+        let lit_dir = temp.path().join(".ironvcs");
+        assert!(lit_dir.join("encryption.toml").exists());
+
+        let raw_head = fs::read(lit_dir.join("HEAD")).unwrap();
+        assert!(
+            ironvcs::crypto::encryption::EncryptionManager::is_encrypted_payload(&raw_head),
+            "HEAD must be encrypted right after `init --encrypt`"
+        );
+        assert!(
+            !String::from_utf8_lossy(&raw_head).contains("refs/heads/main"),
+            "encrypted HEAD must not contain plaintext branch name"
+        );
+
+        let raw_index = fs::read(lit_dir.join("index")).unwrap();
+        assert!(
+            ironvcs::crypto::encryption::EncryptionManager::is_encrypted_payload(&raw_index),
+            "index must be encrypted right after `init --encrypt`"
+        );
+
+        // Decryption works transparently with the passphrase.
+        assert_eq!(
+            ironvcs::core::get_current_branch(temp.path()).unwrap(),
+            "main"
+        );
+        let idx = ironvcs::storage::Index::load(temp.path()).unwrap();
+        assert!(idx.entries.is_empty());
+    });
+
+    // Clean up key file created in user home keys directory
+    if let Ok(cfg) = ironvcs::crypto::encryption::EncryptionConfig::load(temp.path()) {
+        if let Ok(kf) = ironvcs::core::layout::expand_tilde(&cfg.key_file) {
+            let _ = fs::remove_file(&kf);
+            let _ = fs::remove_file(kf.with_extension("key.throttle"));
+        }
+    }
+    match prev_pass {
+        Some(v) => std::env::set_var("IRONVCS_PASSPHRASE", v),
+        None => std::env::remove_var("IRONVCS_PASSPHRASE"),
+    }
+    match prev_file {
+        Some(v) => std::env::set_var("IRONVCS_PASSPHRASE_FILE", v),
+        None => std::env::remove_var("IRONVCS_PASSPHRASE_FILE"),
+    }
+    ironvcs::crypto::encryption::clear_passphrase_cache();
+    ironvcs::crypto::encryption::clear_derived_key_cache();
+    if let Err(e) = outcome {
+        std::panic::resume_unwind(e);
+    }
+}
+
+#[test]
+fn test_init_encrypt_refuses_weak_passphrase_without_leaving_repo() {
+    let temp = TempDir::new().unwrap();
+    let repo_path = temp.path().to_str().unwrap().to_string();
+
+    let prev_pass = std::env::var_os("IRONVCS_PASSPHRASE");
+    std::env::set_var("IRONVCS_PASSPHRASE", "too-short");
+
+    let res = ironvcs::commands::init::execute_with_options(
+        false,
+        Some(repo_path),
+        ironvcs::core::layout::Layout::Current,
+        true,
+    );
+
+    match prev_pass {
+        Some(v) => std::env::set_var("IRONVCS_PASSPHRASE", v),
+        None => std::env::remove_var("IRONVCS_PASSPHRASE"),
+    }
+
+    assert!(res.is_err(), "weak passphrase must be rejected");
+    assert!(
+        !temp.path().join(".ironvcs").exists(),
+        "failed init --encrypt must not leave a partial .ironvcs directory behind"
+    );
+}

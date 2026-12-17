@@ -80,7 +80,7 @@ cargo build --release
 cargo install --path .
 ```
 
-Pre-built binaries for Linux, macOS, and Windows are available on the [Releases](https://github.com/nervosys/Lit/releases) page.
+Pre-built binaries for Linux, macOS, and Windows are available on the [Releases](https://github.com/nervosys/IronVCS/releases) page.
 
 ## Quick Start
 
@@ -122,7 +122,7 @@ export IRONVCS_OUTPUT=human
 ### Version Control
 
 ```bash
-ironvcs init [--bare] [path]           # Initialize repository
+ironvcs init [--bare] [--encrypt] [path] # Initialize repository
 ironvcs add <files...>                 # Stage files
 ironvcs commit -m <message> [--intent <id>]  # Record changes (optionally attach to intent)
 ironvcs status                         # Show working tree status
@@ -328,30 +328,37 @@ Intents auto-acquire swarm leases for their scope, detect scope conflicts with o
 
 ### Versioning AI models
 
-IronVCS 4.1 automatically stores GGUF, SafeTensors, PyTorch checkpoints and exports
+IronVCS automatically stores GGUF, SafeTensors, PyTorch checkpoints and exports
 (.pt2), ONNX models and external weights (.onnx.data), ONNX Runtime (.ort),
-ExecuTorch (.pte and .ptd), LiteRT (.litertlm) and other registered ML files in
-512 KiB chunks. Sharded weights are tracked file by file. Commit the JSON index
-alongside them so a checkout restores a consistent set.
+ExecuTorch (.pte and .ptd), LiteRT (.litertlm) and other registered ML files using
+content-defined chunking (FastCDC: 64 KiB min, 256 KiB target, 512 KiB max).
+Legacy v4.1.x fixed-512 KiB model manifests remain fully readable and verifiable.
+Sharded weights are tracked file by file. Commit the JSON index alongside them so
+a checkout restores a consistent set.
 
     ironvcs content-type detect model.gguf
+    ironvcs content-type detect model.safetensors
     ironvcs add model.gguf
     ironvcs diff --staged
     ironvcs commit -m "Track quantized model"
     ironvcs verify
 
-The repository reuses identical chunks and applies its usual encryption settings.
-Diff reports sizes, SHA-512 digests and the number of changed chunk positions.
-Inserting bytes can shift every subsequent chunk. IronVCS treats weights as opaque
-data and never executes a model during staging. Detection can report tensor and
-metadata counts from a little-endian GGUF v2 or v3 header. It does not validate
-tensor contents. Resolve divergent model edits by choosing a complete file.
+FastCDC preserves chunk reuse across insertions and shifts while keeping every
+chunk within the 512 KiB HTTP transfer bound and applying normal repository
+encryption. For GGUF (v2/v3) and SafeTensors files, bounded header inspection
+extracts architecture, quantization/dtype, key-value metadata, parameter counts,
+and tensor directories without loading or executing model weights. `ironvcs diff`
+reports sizes, SHA-512 digests, reused/added/removed chunks, changed metadata
+keys, and added/removed/modified tensors (dtype, shape, size, offset). Malformed
+or unsupported headers fall back gracefully to chunk-only diffing. Resolve
+divergent model edits by choosing a complete file.
 
-Upgrade clients and servers to 4.1.1 or later before adding models. Earlier blobs
-remain readable. Older clients cannot read new manifests or chunks. Checkout
-needs temporary space for the reconstructed files. Git export writes ordinary
-blobs. For very large transfers prefer a local file remote because HTTP request
-size and rate limits also apply to model transfers.
+Upgrade clients and servers to 4.1.1 or later before adding models (and to the
+current release for FastCDC manifests). Earlier blobs remain readable. Older
+clients cannot read new manifests or chunks. Checkout needs temporary space for
+the reconstructed files. Git export writes ordinary blobs. For very large
+transfers prefer a local file remote because HTTP request size and rate limits
+also apply to model transfers.
 
 ### Content Type Registry
 
@@ -483,7 +490,7 @@ ironvcs verify                         # Full repository integrity check
 ironvcs gc                             # Garbage collection — pack loose objects
 ironvcs import-git <source>            # Import from Git repository
 ironvcs export-git <destination>       # Export to Git format
-ironvcs rotate-key                     # Rotate encryption passphrase
+ironvcs rotate-key [--new-passphrase-file <path>] # Rotate encryption passphrase
 ironvcs config [get|set|show]          # Manage configuration settings
 ```
 
@@ -832,8 +839,11 @@ Sandboxes combine with airgap mode automatically. See [EXAMPLES.md § Sandboxed 
 
 ## At-rest encryption
 
-Objects, the index and packs can be encrypted with AES-256-GCM. Enable it on a
-**new** repository by writing `.ironvcs/encryption.toml` before staging anything:
+Objects, the index, HEAD, refs, oplog, transaction WAL, and packs can be
+encrypted with AES-256-GCM. Enable it on a **new** repository immediately with
+`ironvcs init --encrypt` (which writes `.ironvcs/encryption.toml` and encrypts
+`HEAD` and `index` from creation), or by writing `.ironvcs/encryption.toml`
+before staging anything:
 
 ```toml
 enabled = true

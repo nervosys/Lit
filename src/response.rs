@@ -925,12 +925,98 @@ impl CommandResponse for DiffResponse {
             out.push_str(&header);
 
             if let Some(model) = &file.model {
+                let mut label = String::from("Model");
+                match (model.format.as_deref(), model.chunking) {
+                    (Some(fmt), Some(mode)) => {
+                        let mode_name = match mode {
+                            crate::storage::model::ChunkingMode::Fixed => "fixed",
+                            crate::storage::model::ChunkingMode::FastCdc => "fastcdc",
+                        };
+                        label.push_str(&format!(" ({}, {})", fmt, mode_name));
+                    }
+                    (Some(fmt), None) => label.push_str(&format!(" ({})", fmt)),
+                    (None, Some(mode)) => {
+                        let mode_name = match mode {
+                            crate::storage::model::ChunkingMode::Fixed => "fixed",
+                            crate::storage::model::ChunkingMode::FastCdc => "fastcdc",
+                        };
+                        label.push_str(&format!(" ({})", mode_name));
+                    }
+                    (None, None) => {}
+                }
                 out.push_str(&format!(
-                    "Model: {} -> {} bytes, {} changed chunks\n",
+                    "{}: {} -> {} bytes, {} changed chunk(s) ({} reused, +{}/-{})\n",
+                    label,
                     model.old_size.unwrap_or(0),
                     model.new_size.unwrap_or(0),
-                    model.changed_chunks
+                    model.changed_chunks,
+                    model.reused_chunks,
+                    model.added_chunks,
+                    model.removed_chunks
                 ));
+                if model.old_tensor_count.is_some() || model.new_tensor_count.is_some() {
+                    let old_t = model.old_tensor_count.unwrap_or(0);
+                    let new_t = model.new_tensor_count.unwrap_or(0);
+                    if old_t != new_t {
+                        out.push_str(&format!("  tensors: {} -> {}\n", old_t, new_t));
+                    }
+                }
+                for mc in model.metadata_changes.iter().take(10) {
+                    match mc.status {
+                        FileStatus::Added => out.push_str(&format!(
+                            "  meta + {}: {}\n",
+                            mc.key,
+                            mc.new_value.as_deref().unwrap_or("")
+                        )),
+                        FileStatus::Deleted => out.push_str(&format!(
+                            "  meta - {}: {}\n",
+                            mc.key,
+                            mc.old_value.as_deref().unwrap_or("")
+                        )),
+                        FileStatus::Modified => out.push_str(&format!(
+                            "  meta ~ {}: {} -> {}\n",
+                            mc.key,
+                            mc.old_value.as_deref().unwrap_or(""),
+                            mc.new_value.as_deref().unwrap_or("")
+                        )),
+                    }
+                }
+                if model.metadata_changes.len() > 10 {
+                    out.push_str(&format!(
+                        "  ... and {} more metadata change(s)\n",
+                        model.metadata_changes.len() - 10
+                    ));
+                }
+                for tc in model.tensor_changes.iter().take(10) {
+                    match tc.status {
+                        FileStatus::Added => out.push_str(&format!(
+                            "  tensor + {}: {} {:?}\n",
+                            tc.name,
+                            tc.new_dtype.as_deref().unwrap_or("?"),
+                            tc.new_shape.as_deref().unwrap_or(&[])
+                        )),
+                        FileStatus::Deleted => out.push_str(&format!(
+                            "  tensor - {}: {} {:?}\n",
+                            tc.name,
+                            tc.old_dtype.as_deref().unwrap_or("?"),
+                            tc.old_shape.as_deref().unwrap_or(&[])
+                        )),
+                        FileStatus::Modified => out.push_str(&format!(
+                            "  tensor ~ {}: {} {:?} -> {} {:?}\n",
+                            tc.name,
+                            tc.old_dtype.as_deref().unwrap_or("?"),
+                            tc.old_shape.as_deref().unwrap_or(&[]),
+                            tc.new_dtype.as_deref().unwrap_or("?"),
+                            tc.new_shape.as_deref().unwrap_or(&[])
+                        )),
+                    }
+                }
+                if model.tensor_changes.len() > 10 {
+                    out.push_str(&format!(
+                        "  ... and {} more tensor change(s)\n",
+                        model.tensor_changes.len() - 10
+                    ));
+                }
                 continue;
             }
             if file.is_binary {

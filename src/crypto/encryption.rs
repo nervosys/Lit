@@ -194,8 +194,9 @@ const SHARED_KEY_FILES: [&str; 2] = ["~/.ironvcs/encryption.key", "~/.lit/encryp
 fn explain_key_failure(error: String, key_file: &Path) -> String {
     let actual = fs::canonicalize(key_file).ok();
     let shared = SHARED_KEY_FILES.iter().find(|candidate| {
-        fs::canonicalize(shellexpand::tilde(*candidate).as_ref())
+        crate::core::layout::expand_tilde(candidate)
             .ok()
+            .and_then(|p| fs::canonicalize(p).ok())
             .zip(actual.clone())
             .is_some_and(|(shared, actual)| shared == actual)
     });
@@ -833,8 +834,8 @@ impl EncryptionKey {
     /// SECURITY: Uses atomic write (temp file + rename) to prevent corruption
     /// on crash or power loss. Includes verification hash for passphrase validation.
     pub fn save(&self, key_file_str: &str, _passphrase: &str) -> Result<(), String> {
-        let expanded = shellexpand::tilde(key_file_str);
-        let key_file = Path::new(expanded.as_ref());
+        let key_file_buf = crate::core::layout::expand_tilde(key_file_str)?;
+        let key_file = key_file_buf.as_path();
 
         let verification_hash = self.verifier(KEY_FILE_VERSION)?;
 
@@ -1149,7 +1150,7 @@ const MIN_PASSPHRASE_LENGTH: usize = 16;
 /// Requirements:
 /// - Minimum 16 characters (NIST SP 800-63B)
 /// - At least 3 of: uppercase, lowercase, digits, special characters
-fn validate_passphrase_strength(passphrase: &str) -> Result<(), String> {
+pub(crate) fn validate_passphrase_strength(passphrase: &str) -> Result<(), String> {
     // SECURITY: Test bypass only available in test builds (FINDING-001)
     #[cfg(test)]
     if passphrase.starts_with("test-") {
@@ -1233,6 +1234,72 @@ pub fn prompt_for_passphrase_confirmation(prompt_text: &str) -> Result<Zeroizing
     validate_passphrase_strength(&pass1)?;
 
     Ok(Zeroizing::new(pass1))
+}
+
+fn read_passphrase_file(path: &str, label: &str) -> Result<Zeroizing<String>, String> {
+    let raw = std::fs::read_to_string(path)
+        .map_err(|e| format!("Failed to read {} file '{}': {}", label, path, e))?;
+    let trimmed = raw.trim_end_matches(['\n', '\r']).to_string();
+    if trimmed.is_empty() {
+        return Err(format!("{} file '{}' is empty", label, path));
+    }
+    Ok(Zeroizing::new(trimmed))
+}
+
+/// Resolve a *new* passphrase for key rotation without ever falling back to
+/// `IRONVCS_PASSPHRASE` or `IRONVCS_PASSPHRASE_FILE`.
+///
+/// Priority:
+/// 1. Explicit `cli_passphrase` (`--new-passphrase`)
+/// 2. Explicit `cli_passphrase_file` (`--new-passphrase-file`)
+/// 3. `IRONVCS_NEW_PASSPHRASE` env var (bridged from `LIT_NEW_PASSPHRASE`)
+/// 4. `IRONVCS_NEW_PASSPHRASE_FILE` env var (bridged from `LIT_NEW_PASSPHRASE_FILE`)
+/// 5. Interactive TTY prompt with confirmation
+///
+/// In non-interactive mode (no TTY), refuses cleanly rather than silently
+/// reusing the current passphrase or blocking on stdin.
+pub fn resolve_new_passphrase(
+    cli_passphrase: Option<&str>,
+    cli_passphrase_file: Option<&str>,
+    prompt_text: &str,
+) -> Result<Zeroizing<String>, String> {
+    let pass = if let Some(p) = cli_passphrase {
+        if p.is_empty() {
+            return Err("New passphrase cannot be empty".to_string());
+        }
+        Zeroizing::new(p.to_string())
+    } else if let Some(path) = cli_passphrase_file {
+        read_passphrase_file(path, "new passphrase")?
+    } else if let Ok(p) = std::env::var("IRONVCS_NEW_PASSPHRASE") {
+        if p.is_empty() {
+            return Err("IRONVCS_NEW_PASSPHRASE is set but empty".to_string());
+        }
+        Zeroizing::new(p)
+    } else if let Ok(path) = std::env::var("IRONVCS_NEW_PASSPHRASE_FILE") {
+        read_passphrase_file(&path, "IRONVCS_NEW_PASSPHRASE_FILE")?
+    } else if !std::io::stdin().is_terminal() {
+        return Err(
+            "No new passphrase supplied and no interactive terminal; pass --new-passphrase-file \
+             <path> or set IRONVCS_NEW_PASSPHRASE / IRONVCS_NEW_PASSPHRASE_FILE"
+                .to_string(),
+        );
+    } else {
+        let pass1 = Zeroizing::new(
+            rpassword::prompt_password(prompt_text)
+                .map_err(|e| format!("Failed to read new passphrase: {}", e))?,
+        );
+        let pass2 = Zeroizing::new(
+            rpassword::prompt_password("Confirm new passphrase: ")
+                .map_err(|e| format!("Failed to read new passphrase confirmation: {}", e))?,
+        );
+        if *pass1 != *pass2 {
+            return Err("Passphrases do not match".to_string());
+        }
+        pass1
+    };
+
+    validate_passphrase_strength(&pass)?;
+    Ok(pass)
 }
 
 /// Encryption manager for repository
@@ -1373,8 +1440,9 @@ impl EncryptionManager {
             return Ok(());
         }
 
-        let expanded = shellexpand::tilde(&self.config.key_file);
-        let key_file = Path::new(expanded.as_ref());
+        let key_file_buf = crate::core::layout::expand_tilde(&self.config.key_file)?;
+        let key_file = key_file_buf.as_path();
+        let key_file_str = key_file.to_string_lossy();
 
         // A command opens several stores — the object store, the index, and the
         // pack reader behind them — and each one lands here. Deriving the key
@@ -1386,7 +1454,7 @@ impl EncryptionManager {
         // window that holding the key for the length of one command already
         // opens. Only successful derivations are stored, so a wrong passphrase
         // still goes the long way round and still meets the rate limiter.
-        let cache_id = derived_key_id(expanded.as_ref(), passphrase)?;
+        let cache_id = derived_key_id(key_file_str.as_ref(), passphrase)?;
         if let Some(key) = cached_derived_key(&cache_id) {
             self.engine = Some(EncryptionEngine::new(&key)?);
             return Ok(());

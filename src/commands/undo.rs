@@ -127,6 +127,7 @@ fn save_oplog(repo_root: &std::path::Path, entries: &[OpLogEntry]) -> Result<(),
     let data = serde_json::to_vec_pretty(entries)
         .map_err(|e| LitError::general(format!("Failed to serialize oplog: {}", e)))?;
     let final_data = encrypt_oplog(repo_root, &data)?;
+    crate::commands::transaction::record_path_before_write(repo_root, &path)?;
     std::fs::write(path, final_data)
         .map_err(|e| LitError::io(format!("Failed to write oplog: {}", e)))?;
     Ok(())

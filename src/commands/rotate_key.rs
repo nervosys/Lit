@@ -8,21 +8,39 @@
 
 use crate::core::refs;
 use crate::crypto::encryption::{
-    clear_derived_key_cache, clear_passphrase_cache, prompt_for_passphrase,
-    prompt_for_passphrase_confirmation, EncryptionConfig, EncryptionKey, EncryptionManager,
+    clear_derived_key_cache, clear_passphrase_cache, prompt_for_passphrase, resolve_new_passphrase,
+    validate_passphrase_strength, EncryptionConfig, EncryptionKey, EncryptionManager,
 };
 use crate::response::RotateKeyResponse;
 use crate::storage::{pack, ObjectStore};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Rotate the repository passphrase, prompting for both.
+/// Rotate the repository passphrase, reading the new passphrase from
+/// `IRONVCS_NEW_PASSPHRASE` / `IRONVCS_NEW_PASSPHRASE_FILE` or prompting
+/// interactively on a TTY.
 pub fn rotate_key() -> Result<RotateKeyResponse, crate::errors::LitError> {
+    rotate_key_with_options(None, None)
+}
+
+/// Rotate the repository passphrase with optional explicit CLI sources for the
+/// new passphrase (`--new-passphrase` / `--new-passphrase-file`).
+pub fn rotate_key_with_options(
+    new_passphrase: Option<&str>,
+    new_passphrase_file: Option<&str>,
+) -> Result<RotateKeyResponse, crate::errors::LitError> {
     let repo_path = refs::find_repo_root()?;
     let config = EncryptionConfig::load(&repo_path)?;
 
     if !config.enabled {
         return Err("Encryption is not enabled for this repository".into());
+    }
+    if crate::commands::transaction::is_active(&repo_path) {
+        return Err(
+            "Cannot rotate encryption key while a transaction is in progress. Commit or roll back \
+             the active transaction first."
+                .into(),
+        );
     }
 
     let old_passphrase = prompt_for_passphrase(
@@ -30,7 +48,11 @@ pub fn rotate_key() -> Result<RotateKeyResponse, crate::errors::LitError> {
         &config,
         "Enter current passphrase: ",
     )?;
-    let new_passphrase = prompt_for_passphrase_confirmation("Enter new passphrase: ")?;
+    let new_passphrase = resolve_new_passphrase(
+        new_passphrase,
+        new_passphrase_file,
+        "Enter new passphrase: ",
+    )?;
 
     rotate_with_passphrases(&old_passphrase, &new_passphrase)
 }
@@ -146,6 +168,14 @@ pub fn rotate_with_passphrases(
     if !config.enabled {
         return Err("Encryption is not enabled for this repository".into());
     }
+    if crate::commands::transaction::is_active(&repo_path) {
+        return Err(
+            "Cannot rotate encryption key while a transaction is in progress. Commit or roll back \
+             the active transaction first."
+                .into(),
+        );
+    }
+    validate_passphrase_strength(new_passphrase)?;
 
     let mut old_manager = EncryptionManager::new(config.clone());
     old_manager.initialize(old_passphrase)?;
@@ -231,15 +261,16 @@ pub fn rotate_with_passphrases(
 
     // --- Commit ---
 
-    let expanded = shellexpand::tilde(&config.key_file);
-    let key_file_path = Path::new(expanded.as_ref());
+    let key_file_buf = crate::core::layout::expand_tilde(&config.key_file)?;
+    let key_file_path = key_file_buf.as_path();
     let backup_key_path = key_file_path.with_extension("bak");
     if key_file_path.exists() {
         fs::copy(key_file_path, &backup_key_path)
             .map_err(|e| format!("Failed to backup key file: {}", e))?;
     }
 
-    new_key.save(expanded.as_ref(), new_passphrase)?;
+    let key_file_str = key_file_path.to_string_lossy();
+    new_key.save(key_file_str.as_ref(), new_passphrase)?;
 
     // Past this point the key file already describes the new passphrase, so a
     // failure here leaves some files rotated and some not. There is no way back
@@ -251,11 +282,12 @@ pub fn rotate_with_passphrases(
             format!(
                 "Failed to replace {} while finishing rotation: {}. The key file now \
                  holds the new passphrase and some files have been replaced. Every \
-                 remaining `.rotating` file under .lit is that file's new-passphrase \
+                 remaining `.rotating` file under {} is that file's new-passphrase \
                  content and needs to be renamed over the original; the previous key \
                  file is at {}.",
                 path.display(),
                 e,
+                crate::core::layout::metadata_dir(&repo_path).display(),
                 backup_key_path.display()
             )
         })?;

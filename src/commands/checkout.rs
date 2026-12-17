@@ -525,6 +525,7 @@ fn checkout_commit(
         if !full_path.is_file() {
             continue;
         }
+        crate::commands::transaction::record_path_before_delete(repo_root, &full_path)?;
         fs::remove_file(&full_path).map_err(|e| format!("Failed to remove {}: {}", path, e))?;
         crate::core::worktree::prune_empty_parents(repo_root, &full_path);
     }
@@ -552,6 +553,7 @@ fn checkout_tree(
 
         match entry.object_type.as_str() {
             "blob" => {
+                crate::commands::transaction::record_path_before_write(repo_root, &full_path)?;
                 store
                     .prepare_file(&entry.hash, &full_path)?
                     .persist(&full_path)?;

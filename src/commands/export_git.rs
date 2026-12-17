@@ -1,7 +1,7 @@
 use crate::core::{find_repo_root, list_refs, read_head, Object, ObjectHash};
 use crate::response::ExportGitResponse;
 use crate::storage::ObjectStore;
-use sha1::Digest as Sha1Digest;
+use ic_hash::Sha1Dc;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
@@ -341,7 +341,7 @@ fn decode_sha1(git_hex: &str) -> Result<Vec<u8>, crate::errors::LitError> {
 // and compressor as each verified chunk arrives.
 struct GitBlobWriter<W: Write> {
     compressor: flate2::write::ZlibEncoder<W>,
-    hash: sha1::Sha1,
+    hash: Sha1Dc,
 }
 
 impl<W: Write> Write for GitBlobWriter<W> {
@@ -373,12 +373,21 @@ fn export_object(
             let temp = tempfile::NamedTempFile::new_in(&objects).map_err(|e| e.to_string())?;
             let mut writer = GitBlobWriter {
                 compressor: flate2::write::ZlibEncoder::new(temp, flate2::Compression::default()),
-                hash: sha1::Sha1::new(),
+                hash: Sha1Dc::new(),
             };
             write!(writer, "blob {}\0", model.size).map_err(|e| e.to_string())?;
             model.copy_to(store, &mut writer)?;
             let temp = writer.compressor.finish().map_err(|e| e.to_string())?;
-            let id = hex::encode(writer.hash.finalize());
+            let id = hex::encode(writer.hash.finalize().map_err(|e| {
+                if e == ic_hash::sha1dc::COLLISION {
+                    crate::errors::LitError::repository(format!(
+                        "SHA-1 collision attack detected while exporting Git blob: {}",
+                        e
+                    ))
+                } else {
+                    crate::errors::LitError::encryption(format!("SHA-1 export failed: {}", e))
+                }
+            })?);
             let folder = objects.join(&id[..2]);
             fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
             temp.persist(folder.join(&id[2..]))
@@ -400,12 +409,21 @@ fn export_object(
         }
     };
 
-    // Compute Git SHA-1
+    // Compute Git SHA-1 with collision detection
     let header = format!("{} {}\0", type_name, content.len());
-    let mut sha1 = sha1::Sha1::new();
+    let mut sha1 = Sha1Dc::new();
     sha1.update(header.as_bytes());
     sha1.update(&content);
-    let git_hash = hex::encode(sha1.finalize());
+    let git_hash = hex::encode(sha1.finalize().map_err(|e| {
+        if e == ic_hash::sha1dc::COLLISION {
+            crate::errors::LitError::repository(format!(
+                "SHA-1 collision attack detected while exporting Git {}: {}",
+                type_name, e
+            ))
+        } else {
+            crate::errors::LitError::encryption(format!("SHA-1 export failed: {}", e))
+        }
+    })?);
 
     // Write as loose Git object
     let obj_dir = dest.join("objects").join(&git_hash[..2]);

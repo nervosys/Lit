@@ -19,11 +19,10 @@ fn read_git_object(git_dir: &Path, hash: &str) -> (String, Vec<u8>) {
         .read_to_end(&mut raw)
         .unwrap();
 
-    use sha1::Digest;
-    let mut hasher = sha1::Sha1::new();
+    let mut hasher = ic_hash::Sha1Dc::new();
     hasher.update(&raw);
     assert_eq!(
-        hex::encode(hasher.finalize()),
+        hex::encode(hasher.finalize().unwrap()),
         hash,
         "object {} does not hash to the name it is stored under",
         hash

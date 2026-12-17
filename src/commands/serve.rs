@@ -971,17 +971,12 @@ fn query_count(url: &str, key: &str, default: usize) -> Result<usize, crate::err
     }
 }
 
-/// Validate a ref name (branch, tag) — alphanumeric, hyphens, underscores, dots, slashes.
-/// Rejects empty strings, leading/trailing slashes, double dots, and path traversal.
+/// Validate a ref name (branch, tag).
+///
+/// The rules live in `core::refs` next to the code that turns a name into a
+/// path so HTTP and CLI callers enforce the exact same boundary.
 fn is_valid_ref(name: &str) -> bool {
-    if name.is_empty() || name.len() > 256 {
-        return false;
-    }
-    if name.contains("..") || name.contains("//") || name.starts_with('/') || name.ends_with('/') {
-        return false;
-    }
-    name.chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' || c == '/')
+    crate::core::is_valid_ref_name(name)
 }
 
 #[cfg(test)]

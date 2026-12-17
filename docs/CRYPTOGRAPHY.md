@@ -51,8 +51,11 @@ identity and federation formats are outside this policy.
    history into a new hash format. A historical 17-byte record cannot check
    the passphrase until encrypted data is decrypted.
 
-SHA-1 remains necessary for Git interoperability. BLAKE3 remains necessary
-for legacy content and lease names. Existing key path conventions are stable.
+SHA-1 remains necessary for Git interoperability; both `import-git` and
+`export-git` use IronCrypto's `ic_hash::Sha1Dc` collision-detecting SHA-1
+implementation and abort immediately if a SHAttered-class collision attack is
+detected. BLAKE3 remains necessary for legacy content and lease names. Existing
+key path conventions are stable.
 
 ## Signing and self-tests
 

@@ -642,6 +642,7 @@ fn build_commands() -> Vec<CommandDef> {
             vec![
                 param("bare", "boolean", "Create a bare repository (no working tree)", false, None),
                 param("path", "string", "Directory path (defaults to current directory)", false, None),
+                param("encrypt", "boolean", "Enable FIPS 140-3 AES-256-GCM encryption from initialization (encrypts HEAD and index immediately)", false, Some("false")),
             ],
             "InitResponse", vec!["Creates .ironvcs/ directory structure"], vec![],
             vec![ex("Initialize", "ironvcs init", serde_json::json!({"bare": false}))],
@@ -749,7 +750,7 @@ fn build_commands() -> Vec<CommandDef> {
             vec!["push", "log"], vec![], false, false),
         cmd("batch", "Batch Operations", "agent", "Execute multiple operations from JSONL on stdin",
             vec![
-                param("atomic", "boolean", "Stop on first failure, skip remaining", false, Some("false")),
+                param("atomic", "boolean", "Wrap the batch in a WAL transaction and roll back preceding operations on first failure", false, Some("false")),
                 param("dry_run", "boolean", "Validate without executing", false, Some("false")),
             ],
             "BatchResponse", vec!["Depends on operations"], vec![],
@@ -1015,27 +1016,27 @@ fn build_commands() -> Vec<CommandDef> {
             vec![ex("Watch with filter", "ironvcs watch --filter '*.rs'", serde_json::json!({"filter": "*.rs"}))],
             vec!["snapshot"], vec![], true, true),
         // Transactions
-        cmd("tx begin", "Create Transaction Marker", "agent",
-            "Create a transaction marker. This serializes writers -- a second `tx begin` is \
-             refused while it is held -- and nothing more: no command records an undo log, so \
-             `tx rollback` cannot restore anything.",
+        cmd("tx begin", "Begin Transaction", "agent",
+            "Start a transaction with file-level write-ahead logging. Serializes writers and \
+             records pre-transaction before-images for repository metadata (index, refs, HEAD, \
+             oplog, stash, merge state) and working-tree files modified by IronVCS commands so \
+             `tx rollback` can restore them. Encrypted at rest when repository encryption is on.",
             vec![],
             "TransactionResponse", vec!["Creates .ironvcs/transaction.json and .ironvcs/transaction.lock"], vec!["No other transaction active"],
             vec![ex("Begin transaction", "ironvcs tx begin", serde_json::json!({}))],
             vec!["tx commit", "tx rollback"], vec![], false, false),
-        cmd("tx commit", "End Transaction, Keeping Changes", "agent",
-            "Clear the transaction marker. Nothing is finalized by this call: commands write \
-             to the repository as they run, so the work was already durable before it.",
+        cmd("tx commit", "Commit Transaction", "agent",
+            "Finalize the active transaction, keeping all changes and discarding the write-ahead log.",
             vec![],
-            "TransactionResponse", vec!["Removes transaction lock"], vec!["Transaction must be active"],
+            "TransactionResponse", vec!["Removes transaction lock and WAL state"], vec!["Transaction must be active"],
             vec![ex("Commit transaction", "ironvcs tx commit", serde_json::json!({}))],
             vec![], vec!["tx begin"], false, false),
-        cmd("tx rollback", "End Transaction, Restoring Nothing", "agent",
-            "Clear the current transaction marker. Does NOT undo the operations run under it: \
-             no command records an undo log, so the response reports `restored: 0` and the \
-             repository is left exactly as the operations left it.",
+        cmd("tx rollback", "Rollback Transaction", "agent",
+            "Abort the active transaction and replay its write-ahead log in reverse, restoring \
+             recorded repository metadata and working-tree files to their pre-transaction state. \
+             Clears the transaction lock even if the WAL file is missing or unreadable.",
             vec![],
-            "TransactionResponse", vec!["Removes transaction files"], vec!["Transaction must be active"],
+            "TransactionResponse", vec!["Restores recorded files and metadata", "Removes transaction files"], vec!["Transaction must be active"],
             vec![ex("Rollback", "ironvcs tx rollback", serde_json::json!({}))],
             vec![], vec!["tx begin"], false, false),
         // Server / API
@@ -1136,20 +1137,26 @@ fn build_commands() -> Vec<CommandDef> {
         // Security
         cmd("migrate-encryption", "Encrypt an Existing Repository", "configuration",
             "Rewrite an existing repository's objects, refs, HEAD and index in encrypted form. \
-             Requires `enabled = true` in the repository's encryption config, which must be \
-             set by hand -- there is no command that sets it -- and a passphrase available via \
-             --passphrase or IRONVCS_PASSPHRASE. `init` cannot create an encrypted repository, \
-             so this is the only route to one.",
+             Requires `enabled = true` in the repository's encryption config and a passphrase \
+             available via --passphrase or IRONVCS_PASSPHRASE. For brand-new repositories, \
+             `init --encrypt` encrypts HEAD and the index from creation.",
             vec![],
             "MigrateEncryptionResponse",
             vec!["Rewrites objects, refs, HEAD and the index", "Deletes the plaintext loose ref files"],
             vec!["Encryption must be enabled in the repository's encryption config", "A passphrase must be available"],
             vec![ex("Encrypt the repository", "ironvcs migrate-encryption", serde_json::json!({}))],
             vec!["verify"], vec!["init"], false, false),
-        cmd("rotate-key", "Rotate Encryption Key", "security", "Re-encrypt all repository objects and refs with a new passphrase. Prompts for old and new passphrases interactively",
-            vec![],
-            "RotateKeyResponse", vec!["Re-encrypts all objects, index, and refs"], vec!["Repository must be encrypted"],
-            vec![ex("Rotate key", "ironvcs rotate-key", serde_json::json!({}))],
+        cmd("rotate-key", "Rotate Encryption Key", "security",
+            "Re-encrypt all repository objects, refs, HEAD, index, and undo log with a new \
+             passphrase. Supports non-interactive rotation via --new-passphrase, \
+             --new-passphrase-file, IRONVCS_NEW_PASSPHRASE, or IRONVCS_NEW_PASSPHRASE_FILE \
+             (never reuses IRONVCS_PASSPHRASE as the new passphrase), or interactive TTY prompts.",
+            vec![
+                param("new_passphrase", "string", "New passphrase (prefer --new-passphrase-file or IRONVCS_NEW_PASSPHRASE)", false, None),
+                param("new_passphrase_file", "string", "Path to file containing the new passphrase (or IRONVCS_NEW_PASSPHRASE_FILE)", false, None),
+            ],
+            "RotateKeyResponse", vec!["Re-encrypts all objects, index, HEAD, refs, and oplog"], vec!["Repository must be encrypted", "No active transaction"],
+            vec![ex("Rotate key", "ironvcs rotate-key --new-passphrase-file /path/to/new.pass", serde_json::json!({"new_passphrase_file": "/path/to/new.pass"}))],
             vec!["verify"], vec![], false, false),
         // Discovery
         cmd("schema", "Generate JSON Schema", "agent", "Emit JSON Schema generated from the ontology, for agent SDK and tool-definition generation. With no command, emits the schema for every command",

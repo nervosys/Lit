@@ -140,10 +140,7 @@ Performance: pack files, parallel I/O, LFS support, binary index format.
 
 ### 2.2 Transaction Support
 - [x] `ironvcs tx begin` / `ironvcs tx commit` / `ironvcs tx rollback` — group operations atomically
-- [ ] File-level write-ahead log for crash recovery — was marked done, and is
-      not: `record_wal` is written but has no caller, so the log is always
-      empty and `tx rollback` restores nothing. As of 2026-10-30 the commands
-      say so; the storage is still missing
+- [x] File-level write-ahead log for crash recovery (`record_wal` wired across index, refs, HEAD, oplog, stash, merge state, and working-tree writes/removals; encrypted at rest when repository encryption is enabled; powers `batch --atomic` rollback)
 - [x] Lock coordination between concurrent transactions
 
 ### 2.3 Snapshot Command

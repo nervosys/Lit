@@ -41,6 +41,7 @@ impl StashList {
         let path = crate::core::layout::metadata_dir(repo_root).join("stash");
         let data = serde_json::to_string_pretty(self)
             .map_err(|e| format!("Failed to serialize stash: {}", e))?;
+        crate::commands::transaction::record_path_before_write(repo_root, &path)?;
         fs::write(&path, data).map_err(|e| format!("Failed to write stash: {}", e).into())
     }
 }
@@ -342,6 +343,7 @@ fn apply_stash_entry(
     }
 
     for (full_path, file) in to_write {
+        crate::commands::transaction::record_path_before_write(repo_root, &full_path)?;
         file.persist(&full_path)?;
     }
 

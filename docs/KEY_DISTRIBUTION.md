@@ -371,7 +371,7 @@ gpg --decrypt encryption_key_backup_YYYYMMDD.tar.gz.gpg | \
 
 For questions about secure key distribution:
 - Email: security@nervosys.ai
-- Documentation: https://github.com/nervosys/Lit/tree/master/docs
+- Documentation: https://github.com/nervosys/IronVCS/tree/master/docs
 - Security Advisories: SECURITY.md
 
 ---

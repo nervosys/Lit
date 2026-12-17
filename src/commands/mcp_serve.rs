@@ -975,7 +975,13 @@ fn call_tool(
         "ironvcs_init" => {
             let bare = flag(args, tool, "bare")?;
             let path = text(args, tool, "path")?.map(str::to_string);
-            let resp = commands::init::execute(bare, path)?;
+            let encrypt = flag(args, tool, "encrypt")?;
+            let resp = commands::init::execute_with_options(
+                bare,
+                path,
+                crate::core::layout::Layout::default_for_new(),
+                encrypt,
+            )?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_tag" => {

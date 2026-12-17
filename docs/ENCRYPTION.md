@@ -111,22 +111,21 @@ Every encrypted file has the following structure:
 
 ### Enable Encryption for New Repository
 
-When initializing a repository, encryption can be enabled:
+Initialize an encrypted repository directly with `--encrypt`, which writes
+`.ironvcs/encryption.toml` and encrypts `.ironvcs/HEAD` and `.ironvcs/index`
+immediately on creation (no plaintext `HEAD` window):
 
 ```bash
-# Initialize repository with encryption
-ironvcs init
+# Initialize repository with encryption from byte one
+IRONVCS_PASSPHRASE="YourStrongPassphrase!2026" ironvcs init --encrypt
 
-# Edit .ironvcs/encryption.toml to enable
-echo 'enabled = true
-fips_mode = true' > .ironvcs/encryption.toml
-
-# Set your passphrase (will be prompted)
-# On first commit/operation, passphrase will be required
 ironvcs add file.txt
 ironvcs commit -m "First encrypted commit"
-# Enter passphrase: ********
 ```
+
+You can also enable encryption on an existing unencrypted repository by writing
+`.ironvcs/encryption.toml` (`enabled = true`) and running
+`ironvcs migrate-encryption`.
 
 ### Configuration File
 
@@ -436,20 +435,36 @@ let branch = get_current_branch_encrypted(&repo_path, &passphrase)?;
 
 ### Passphrase Rotation
 
-Change your repository passphrase with the `rotate-key` command:
+Change your repository passphrase with the `rotate-key` command. Both
+interactive (TTY) and non-interactive (CI / agent) rotation are supported:
 
 ```bash
-# Rotate to new passphrase
+# Interactive rotation (prompts for current and new passphrases on a TTY)
 ironvcs rotate-key
+
+# Non-interactive rotation using a passphrase file (recommended for automation)
+IRONVCS_PASSPHRASE_FILE=/run/secrets/old.pass \
+  ironvcs rotate-key --new-passphrase-file /run/secrets/new.pass
+
+# Non-interactive rotation using environment variables
+IRONVCS_PASSPHRASE="OldStrongPassphrase!2026" \
+  IRONVCS_NEW_PASSPHRASE="NewStrongPassphrase!2026" \
+  ironvcs rotate-key
 ```
 
+`rotate-key` never reuses `IRONVCS_PASSPHRASE` as the new passphrase; when
+invoked without a terminal and without `--new-passphrase`,
+`--new-passphrase-file`, `IRONVCS_NEW_PASSPHRASE`, or
+`IRONVCS_NEW_PASSPHRASE_FILE`, it refuses cleanly before touching any data.
+Rotation is also refused while a transaction (`tx begin`) is active.
+
 **Process**:
-1. **Verification**: Prompts for current passphrase
-2. **Decryption**: Decrypts all repository data (objects, index, refs, HEAD)
-3. **New Passphrase**: Prompts for new passphrase with confirmation
+1. **Verification**: Reads current passphrase from CLI/env/file/agent or prompts on TTY
+2. **Decryption**: Decrypts all repository data (objects, packs, index, refs, HEAD, oplog)
+3. **New Passphrase**: Reads replacement passphrase from dedicated new-passphrase flags/env or prompts twice on TTY, enforcing NIST SP 800-63B complexity rules
 4. **Re-keying**: Generates new salt and derives new encryption key
 5. **Re-encryption**: Encrypts all data with new key
-6. **Cache Clear**: Clears old passphrase from cache
+6. **Cache Clear**: Clears old passphrase and derived key from memory caches
 
 > **Packs are expanded.** Objects inside a pack are encrypted individually, and
 > a pack cannot be re-keyed in place without recomputing every offset and its
@@ -830,7 +845,7 @@ See [ENCRYPTION_ENHANCEMENTS.md](ENCRYPTION_ENHANCEMENTS.md) for detailed implem
 
 ### Planned Features
 
-- [ ] **Passphrase rotation** - `ironvcs rotate-key` command to change passphrase and re-encrypt
+- [x] **Passphrase rotation** - `ironvcs rotate-key` command (interactive and non-interactive) to change passphrase and re-encrypt
 - [ ] **Hardware security module (HSM)** - Store keys in tamper-resistant hardware
 - [ ] **TPM integration** - Use Trusted Platform Module for key sealing
 - [ ] **Multiple passphrases** - Multi-user repositories with different passphrases

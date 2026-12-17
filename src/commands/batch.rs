@@ -62,7 +62,7 @@ struct BatchOperation {
 }
 
 pub fn execute(atomic: bool, dry_run: bool) -> Result<BatchResponse, crate::errors::LitError> {
-    let _repo_root = find_repo_root()?;
+    let repo_root = find_repo_root()?;
 
     let stdin = io::stdin();
     let mut reader = stdin.lock();
@@ -116,6 +116,16 @@ pub fn execute(atomic: bool, dry_run: bool) -> Result<BatchResponse, crate::erro
     let mut results = Vec::with_capacity(total);
     let mut succeeded = 0usize;
     let mut failed = 0usize;
+
+    // When `--atomic` is requested on a real run and no caller-managed
+    // transaction is already open, wrap the batch in an internal WAL
+    // transaction so a failure rolls back every earlier operation.
+    let owned_tx = if atomic && !dry_run && !crate::commands::transaction::is_active(&repo_root) {
+        crate::commands::transaction::begin_at(&repo_root)?;
+        true
+    } else {
+        false
+    };
 
     for (i, op) in operations.iter().enumerate() {
         if dry_run {
@@ -176,25 +186,45 @@ pub fn execute(atomic: bool, dry_run: bool) -> Result<BatchResponse, crate::erro
                 failed += 1;
 
                 if atomic {
-                    // `--atomic` stops at the first failure. It does not roll
-                    // anything back, and there is no code here that could:
-                    // the operations already applied stay applied. The old
-                    // message said "Skipped due to atomic rollback", which
-                    // named a rollback that does not exist -- verified by
-                    // running [add, commit, checkout(bad), add], after which
-                    // the commit was still HEAD.
+                    let (rolled_back, skip_message) = if owned_tx {
+                        match crate::commands::transaction::rollback_at(&repo_root) {
+                            Ok(rb) => (
+                                true,
+                                format!(
+                                    "Skipped after operation {} failed; --atomic rolled back \
+                                     preceding operations ({}).",
+                                    i, rb.message
+                                ),
+                            ),
+                            Err(rb_err) => (
+                                false,
+                                format!(
+                                    "Not attempted: operation {} failed and --atomic rollback \
+                                     also failed ({}). The {} operation(s) before it may remain \
+                                     applied.",
+                                    i, rb_err, i
+                                ),
+                            ),
+                        }
+                    } else {
+                        (
+                            false,
+                            format!(
+                                "Not attempted: operation {} failed under an outer transaction. \
+                                 Run '{} tx rollback' to undo the {} preceding operation(s).",
+                                i,
+                                crate::progname::get(),
+                                i
+                            ),
+                        )
+                    };
                     for (j, op) in operations.iter().enumerate().skip(i + 1) {
                         results.push(BatchOperationResult {
                             index: j,
                             command: op.command.clone(),
                             status: "skipped".to_string(),
-                            result: Some(serde_json::json!({"rolled_back": false})),
-                            error: Some(format!(
-                                "Not attempted: operation {} failed and --atomic stops there. \
-                                 The {} operation(s) before it were applied and have NOT been \
-                                 rolled back.",
-                                i, i
-                            )),
+                            result: Some(serde_json::json!({"rolled_back": rolled_back})),
+                            error: Some(skip_message.clone()),
                             error_detail: None,
                         });
                     }
@@ -202,6 +232,10 @@ pub fn execute(atomic: bool, dry_run: bool) -> Result<BatchResponse, crate::erro
                 }
             }
         }
+    }
+
+    if owned_tx && failed == 0 {
+        crate::commands::transaction::commit_at(&repo_root)?;
     }
 
     Ok(BatchResponse {

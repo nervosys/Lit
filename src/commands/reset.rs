@@ -223,6 +223,7 @@ fn reset_working_tree(
     }
 
     for (full_path, file) in to_write {
+        crate::commands::transaction::record_path_before_write(repo_root, &full_path)?;
         file.persist(&full_path)?;
     }
 
@@ -235,6 +236,7 @@ fn reset_working_tree(
         if !full_path.is_file() {
             continue;
         }
+        crate::commands::transaction::record_path_before_delete(repo_root, &full_path)?;
         fs::remove_file(&full_path).map_err(|e| format!("Failed to remove {}: {}", path, e))?;
         crate::core::worktree::prune_empty_parents(repo_root, &full_path);
     }

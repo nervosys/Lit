@@ -1,7 +1,7 @@
 use crate::core::{find_repo_root, Blob, Commit, Object, ObjectHash, Tag, Tree};
 use crate::response::ImportGitResponse;
 use crate::storage::ObjectStore;
-use sha1::Digest as Sha1Digest;
+use ic_hash::Sha1Dc;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
@@ -66,11 +66,14 @@ pub fn execute(source: String) -> Result<ImportGitResponse, crate::errors::LitEr
                     Ok((hash, object)) => {
                         discovered.insert(hash, object);
                     }
+                    Err(e) if e.internal_message().contains("SHA-1 collision") => {
+                        return Err(e);
+                    }
                     Err(e) => {
+                        let short = git_hash.get(..8).unwrap_or(&git_hash);
                         warnings.push(format!(
                             "Loose object {} could not be read and was not imported: {}",
-                            &git_hash[..8],
-                            e
+                            short, e
                         ));
                     }
                 }
@@ -279,6 +282,21 @@ fn read_loose_object(path: &Path) -> Result<(String, String, Vec<u8>), crate::er
         .read_to_end(&mut raw)
         .map_err(|e| format!("Decompress error: {}", e))?;
 
+    // Verify the full Git object framing with IronCrypto's collision-detecting
+    // SHA-1 before accepting or parsing it, so a SHAttered or SHA-mbles object
+    // is rejected loudly rather than imported under a colliding ID.
+    let git_hash = hex::encode(Sha1Dc::digest(&raw).map_err(|e| {
+        if e == ic_hash::sha1dc::COLLISION {
+            crate::errors::LitError::repository(format!(
+                "SHA-1 collision attack detected in Git object {}: {}",
+                path.display(),
+                e
+            ))
+        } else {
+            crate::errors::LitError::encryption(format!("SHA-1 verification failed: {}", e))
+        }
+    })?);
+
     // Parse Git object format: "<type> <size>\0<content>"
     let null_pos = raw
         .iter()
@@ -288,11 +306,6 @@ fn read_loose_object(path: &Path) -> Result<(String, String, Vec<u8>), crate::er
     let (obj_type, _size_str) = header
         .split_once(' ')
         .ok_or("Invalid Git object header format")?;
-
-    // The Git hash covers the header as well as the body
-    let mut sha1 = sha1::Sha1::new();
-    sha1.update(&raw);
-    let git_hash = hex::encode(sha1.finalize());
 
     Ok((git_hash, obj_type.to_string(), raw[null_pos + 1..].to_vec()))
 }
@@ -807,12 +820,22 @@ fn inflate_at(data: &[u8], pos: &mut usize) -> Result<Vec<u8>, crate::errors::Li
     Ok(out)
 }
 
-/// The SHA-1 Git would store an object under.
-fn git_object_hash(obj_type: &str, content: &[u8]) -> String {
-    let mut sha1 = sha1::Sha1::new();
+/// The SHA-1 Git would store an object under, checked for SHA-1 collisions.
+fn git_object_hash(obj_type: &str, content: &[u8]) -> Result<String, crate::errors::LitError> {
+    let mut sha1 = Sha1Dc::new();
     sha1.update(format!("{} {}\0", obj_type, content.len()).as_bytes());
     sha1.update(content);
-    hex::encode(sha1.finalize())
+    let digest = sha1.finalize().map_err(|e| {
+        if e == ic_hash::sha1dc::COLLISION {
+            crate::errors::LitError::repository(format!(
+                "SHA-1 collision attack detected in Git {} object: {}",
+                obj_type, e
+            ))
+        } else {
+            crate::errors::LitError::encryption(format!("SHA-1 verification failed: {}", e))
+        }
+    })?;
+    Ok(hex::encode(digest))
 }
 
 /// Resolve every delta across all of a repository's packs at once.
@@ -934,7 +957,7 @@ fn try_resolve_entry(
         }
     };
 
-    let git_hash = git_object_hash(&obj_type, &content);
+    let git_hash = git_object_hash(&obj_type, &content)?;
     Ok(Some((git_hash, obj_type, content)))
 }
 
@@ -1173,7 +1196,7 @@ mod tests {
     #[test]
     fn test_ref_delta_resolves_against_a_sibling_pack_in_either_order() {
         let base_content = b"the base object contents".to_vec();
-        let base_hash = git_object_hash("blob", &base_content);
+        let base_hash = git_object_hash("blob", &base_content).unwrap();
 
         // A delta that keeps the base and appends to it.
         let suffix = b" plus more";
@@ -1219,7 +1242,7 @@ mod tests {
 
         let mut expected = base_content.clone();
         expected.extend_from_slice(suffix);
-        let expected_hash = git_object_hash("blob", &expected);
+        let expected_hash = git_object_hash("blob", &expected).unwrap();
 
         for (label, packs) in [
             ("base pack first", build(true)),

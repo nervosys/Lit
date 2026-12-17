@@ -33,7 +33,7 @@ remain true. Run `ironvcs ontology` for the bindings and the bridge as JSON.
 | **Version**    | 3.0.0                                                          |
 | **Language**   | Rust (edition 2021)                                            |
 | **License**    | AGPL-3.0-or-later                                              |
-| **Repository** | `github.com/nervosys/Lit`                                      |
+| **Repository** | `github.com/nervosys/IronVCS`                                  |
 | **Design**     | Agentic-first — all interfaces emit structured JSON by default |
 
 ---

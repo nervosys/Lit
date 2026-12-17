@@ -33,6 +33,8 @@ const RENAMED: &[&str] = &[
     "DEFAULT_BRANCH",
     "FIPS_MODE",
     "LAYOUT",
+    "NEW_PASSPHRASE",
+    "NEW_PASSPHRASE_FILE",
     "OUTPUT",
     "PARALLEL",
     "PASSPHRASE",

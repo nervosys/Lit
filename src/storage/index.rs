@@ -104,6 +104,8 @@ impl Index {
             encryption_manager.encrypt(&data)?
         };
 
+        crate::commands::transaction::record_path_before_write(repo_path, &index_path)
+            .map_err(|e| e.to_string())?;
         fs::write(&index_path, final_data).map_err(|e| format!("Failed to write index: {}", e))
     }
 

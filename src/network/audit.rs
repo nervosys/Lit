@@ -18,7 +18,7 @@ impl AuditLog {
     /// Create or load an audit log with HMAC signing
     pub fn new(log_path: Option<&str>) -> Result<Self, String> {
         let log_path = if let Some(path) = log_path {
-            PathBuf::from(shellexpand::tilde(path).as_ref())
+            crate::core::layout::expand_tilde(path)?
         } else {
             Self::default_log_path()?
         };

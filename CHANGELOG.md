@@ -6,6 +6,60 @@ file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **AI model content-defined chunking (FastCDC):** New model manifests split
+  weights into variable-size FastCDC chunks (64 KiB min, 256 KiB target, 512 KiB
+  max) so front insertions and header edits preserve downstream chunk reuse while
+  keeping every chunk inside the HTTP transfer limit. Existing v4.1.x fixed-size
+  manifests remain readable and verifiable with identical object hashes.
+- **GGUF & SafeTensors metadata and tensor-level diffs:** Bounded, zero-exec
+  header parsers extract GGUF v2/v3 and SafeTensors key-value metadata,
+  architecture, quantization/dtype, parameter counts, and tensor directories into
+  `content-type detect` and `diff` (`ModelDiff` reports reused/added/removed
+  chunks, `metadata_changes`, and `tensor_changes` in JSON and `--human` output).
+- **Transaction WAL rollback (`tx begin` / `tx commit` / `tx rollback`):**
+  Wired file-level write-ahead logging across index, refs, HEAD, oplog, stash,
+  merge state, and working-tree writes/removals (with first-touch deduplication,
+  atomic WAL writes, and at-rest encryption when repository encryption is on).
+  `batch --atomic` now wraps execution in a WAL transaction and rolls back
+  preceding operations on failure.
+- **`init --encrypt`:** Initializes encryption before writing `.ironvcs/HEAD`
+  and `.ironvcs/index` so encrypted repositories never start with a plaintext
+  `HEAD`.
+- **Non-interactive `rotate-key`:** Added `--new-passphrase`,
+  `--new-passphrase-file`, `IRONVCS_NEW_PASSPHRASE` (`LIT_NEW_PASSPHRASE`),
+  and `IRONVCS_NEW_PASSPHRASE_FILE` (`LIT_NEW_PASSPHRASE_FILE`). Rotation never
+  reuses `IRONVCS_PASSPHRASE` as the replacement passphrase and refuses cleanly
+  during an active transaction or when non-interactive without a new passphrase.
+
+### Security
+
+- **Ref-name path traversal protection:** Shared `is_valid_ref_name` validation
+  in `core::refs` (also used by `serve.rs`) rejects empty, oversized, `..`, `.`
+  segment, `//`, leading/trailing `/`, Windows backslash/drive-letter, and
+  control/NUL ref names across all ref read, write, delete, list, and `HEAD`
+  operations (HTTP 400 `INVALID_INPUT`).
+- **SHA-1 collision detection in Git interop:** Replaced standalone `sha1` with
+  IronCrypto's `ic_hash::Sha1Dc` across `import-git` and `export-git`. Imports
+  abort immediately when a SHAttered-class SHA-1 collision is detected instead of
+  downgrading it to a warning.
+
+### Fixed
+
+- Scoped GitHub Actions Cargo and GUI cache keys by `github.repository` so the
+  `nervosys/Lit` → `nervosys/IronVCS` rename cannot restore stale pre-rename
+  build artifacts with hardcoded paths.
+- Completed remaining `github.com/nervosys/Lit` → `github.com/nervosys/IronVCS`
+  URLs across `Cargo.toml`, `README.md`, `website/`, and `docs/`, removed unused
+  manifest dependencies (`rayon`, `memmap2`, `sha1`, `shellexpand`), and replaced
+  fallible tilde expansion so missing home directories refuse cleanly instead of
+  creating a literal `~/` folder.
+- Made `import-git` integration tests hermetic by passing
+  `-c commit.gpgsign=false -c tag.gpgsign=false` to `git` invocations (#25).
+
 ## [4.1.1] - 2026-12-16
 
 ### Fixed

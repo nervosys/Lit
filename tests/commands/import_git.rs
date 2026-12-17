@@ -10,10 +10,9 @@ fn write_git_object(git_dir: &Path, obj_type: &str, body: &[u8]) -> String {
     raw.extend_from_slice(format!("{} {}\0", obj_type, body.len()).as_bytes());
     raw.extend_from_slice(body);
 
-    use sha1::Digest;
-    let mut hasher = sha1::Sha1::new();
+    let mut hasher = ic_hash::Sha1Dc::new();
     hasher.update(&raw);
-    let hash = hex::encode(hasher.finalize());
+    let hash = hex::encode(hasher.finalize().unwrap());
 
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     encoder.write_all(&raw).unwrap();
@@ -54,10 +53,9 @@ fn create_test_git_repo(path: &std::path::Path) {
     raw.extend_from_slice(header.as_bytes());
     raw.extend_from_slice(content);
 
-    use sha1::Digest;
-    let mut hasher = sha1::Sha1::new();
+    let mut hasher = ic_hash::Sha1Dc::new();
     hasher.update(&raw);
-    let hash = hex::encode(hasher.finalize());
+    let hash = hex::encode(hasher.finalize().unwrap());
 
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     encoder.write_all(&raw).unwrap();
@@ -186,11 +184,14 @@ fn test_import_git_invalid_source() {
 /// delta test below treats as "skip" rather than "fail" so the suite still
 /// runs on machines without a Git CLI.
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let output = std::process::Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .ok()?;
+    let mut cmd = std::process::Command::new("git");
+    // Isolate test repositories from host-level Git signing configuration
+    // (commit.gpgsign / tag.gpgsign), which would alter exported commit SHA-1s
+    // or turn lightweight tag creation into a failing signed-tag prompt.
+    if args.first() != Some(&"--version") {
+        cmd.args(["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]);
+    }
+    let output = cmd.args(args).current_dir(dir).output().ok()?;
     if !output.status.success() {
         return None;
     }
@@ -411,5 +412,54 @@ fn test_import_git_round_trips_annotated_tags() {
         exported_object_hashes(&round_tripped),
         expected,
         "annotated tags should re-export under their original SHA-1"
+    );
+}
+
+#[test]
+fn test_import_git_rejects_sha1_collision_attack() {
+    // Published 320-byte SHAttered identical-prefix collision vector (Stevens et al., 2017).
+    const SHATTERED_1_PREFIX_HEX: &str = concat!(
+        "255044462d312e330a25e2e3cfd30a0a0a312030206f626a0a3c3c2f57696474682032203020522f",
+        "4865696768742033203020522f547970652034203020522f537562747970652035203020522f4669",
+        "6c7465722036203020522f436f6c6f7253706163652037203020522f4c656e677468203820302052",
+        "2f42697473506572436f6d706f6e656e7420383e3e0a73747265616d0affd8fffe00245348412d31",
+        "20697320646561642121212121852fec092339759c39b1a1c63c4c97e1fffe017346dc9166b67e11",
+        "8f029ab621b2560ff9ca67cca8c7f85ba84c79030c2b3de218f86db3a90901d5df45c14f26fedfb3",
+        "dc38e96ac22fe7bd728f0e45bce046d23c570feb141398bb552ef5a0a82be331fea48037b8b5d71f",
+        "0e332edf93ac3500eb4ddc0decc1a864790c782c76215660dd309791d06bd0af3f98cda4bc4629b1"
+    );
+
+    let git_temp = TempDir::new().unwrap();
+    for dir in &["objects", "refs/heads", "refs/tags"] {
+        fs::create_dir_all(git_temp.path().join(dir)).unwrap();
+    }
+    fs::write(git_temp.path().join("HEAD"), "ref: refs/heads/main\n").unwrap();
+
+    let raw = hex::decode(SHATTERED_1_PREFIX_HEX).unwrap();
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(&raw).unwrap();
+    let compressed = encoder.finish().unwrap();
+
+    // Store under its plain SHA-1 directory/filename as a loose Git object.
+    let dir = git_temp.path().join("objects").join("f9");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("2d74e3874587aaf443d1db961d4e26dde13e9c"),
+        compressed,
+    )
+    .unwrap();
+
+    let lit_temp = TempDir::new().unwrap();
+    ironvcs::commands::init::execute(false, Some(lit_temp.path().to_str().unwrap().to_string()))
+        .unwrap();
+
+    let _cwd = super::test_helpers::CwdGuard::new(lit_temp.path());
+    let err = ironvcs::commands::import_git::execute(git_temp.path().to_str().unwrap().to_string())
+        .unwrap_err();
+    assert_eq!(err.error_code(), "REPO_CORRUPT");
+    assert!(
+        err.internal_message().contains("SHA-1 collision"),
+        "expected SHA-1 collision rejection, got: {}",
+        err.internal_message()
     );
 }

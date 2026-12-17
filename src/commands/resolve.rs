@@ -103,6 +103,7 @@ pub fn execute(
             index.entries.insert(conflict.path.clone(), entry);
 
             let file_path = repo_root.join(&conflict.path);
+            crate::commands::transaction::record_path_before_write(&repo_root, &file_path)?;
             store.prepare_file(hash, &file_path)?.persist(&file_path)?;
 
             resolved_files.push(conflict.path.clone());
@@ -131,6 +132,7 @@ pub fn execute(
 
     if remaining.is_empty() {
         // All conflicts resolved — clean up and offer to finalize
+        crate::commands::transaction::record_path_before_delete(&repo_root, &conflicts_path)?;
         let _ = fs::remove_file(&conflicts_path);
         Ok(ResolveResponse {
             warnings: Vec::new(),
@@ -147,6 +149,7 @@ pub fn execute(
         // Write updated conflict state
         let updated_data = serde_json::to_string_pretty(&remaining)
             .map_err(|e| format!("Failed to serialize: {}", e))?;
+        crate::commands::transaction::record_path_before_write(&repo_root, &conflicts_path)?;
         fs::write(&conflicts_path, updated_data)
             .map_err(|e| format!("Failed to update conflict state: {}", e))?;
 
@@ -244,6 +247,14 @@ fn finalize_merge(
     crate::core::worktree::restore_to_tree(repo_root, store, &tree_hash, &prev_tracked)?;
 
     // Clean up merge state
+    let _ = crate::commands::transaction::record_path_before_delete(
+        repo_root,
+        &merge_dir.join("conflicts.json"),
+    );
+    let _ = crate::commands::transaction::record_path_before_delete(
+        repo_root,
+        &merge_dir.join("MERGE_HEAD"),
+    );
     let _ = fs::remove_dir_all(&merge_dir);
 
     Ok(ResolveResponse {

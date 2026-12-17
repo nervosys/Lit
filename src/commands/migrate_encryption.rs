@@ -93,6 +93,13 @@ pub fn execute() -> Result<MigrateEncryptionResponse, crate::errors::LitError> {
                 .into(),
         );
     }
+    if crate::commands::transaction::is_active(&repo) {
+        return Err(
+            "Cannot migrate encryption while a transaction is in progress. Commit or roll back \
+             the active transaction first."
+                .into(),
+        );
+    }
 
     // Needs a real key: the whole job is writing ciphertext.
     let encryption = EncryptionManager::new_auto(config.clone(), &repo);

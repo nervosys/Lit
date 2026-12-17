@@ -183,3 +183,118 @@ fn test_rotate_key_re_encrypts_the_whole_repository() {
     let _ = fs::remove_file(&key);
     let _ = fs::remove_file(key.with_extension("key.throttle"));
 }
+
+#[test]
+fn test_rotate_key_non_interactive_via_env_var() {
+    let (temp, key) = packed_encrypted_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+    std::env::set_var("IRONVCS_PASSPHRASE", OLD_PASSPHRASE);
+    std::env::set_var("IRONVCS_NEW_PASSPHRASE", NEW_PASSPHRASE);
+    std::env::remove_var("IRONVCS_NEW_PASSPHRASE_FILE");
+    ironvcs::crypto::encryption::clear_passphrase_cache();
+    ironvcs::crypto::encryption::clear_derived_key_cache();
+
+    let outcome = std::panic::catch_unwind(|| {
+        fs::write(temp.path().join("s.txt"), SECRET).unwrap();
+        ironvcs::commands::add::execute(vec!["s.txt".to_string()]).unwrap();
+        ironvcs::commands::commit::execute("env rotation".to_string(), None).unwrap();
+
+        let resp = ironvcs::commands::rotate_key::rotate_key()
+            .expect("non-interactive rotate_key via IRONVCS_NEW_PASSPHRASE should succeed");
+        assert!(resp.objects_rotated > 0);
+
+        // Verify HEAD is now encrypted on disk and readable with NEW_PASSPHRASE.
+        let raw_head = fs::read(temp.path().join(".ironvcs/HEAD")).unwrap();
+        assert!(ironvcs::crypto::encryption::EncryptionManager::is_encrypted_payload(&raw_head));
+
+        std::env::set_var("IRONVCS_PASSPHRASE", NEW_PASSPHRASE);
+        ironvcs::crypto::encryption::clear_derived_key_cache();
+        assert!(ironvcs::commands::status::execute().is_ok());
+        assert_eq!(
+            ironvcs::core::get_current_branch(temp.path()).unwrap(),
+            "main"
+        );
+
+        std::env::set_var("IRONVCS_PASSPHRASE", OLD_PASSPHRASE);
+        ironvcs::crypto::encryption::clear_derived_key_cache();
+        assert!(ironvcs::commands::status::execute().is_err());
+    });
+
+    std::env::remove_var("IRONVCS_PASSPHRASE");
+    std::env::remove_var("IRONVCS_NEW_PASSPHRASE");
+    ironvcs::crypto::encryption::clear_passphrase_cache();
+    ironvcs::crypto::encryption::clear_derived_key_cache();
+    let _ = fs::remove_file(&key);
+    let _ = fs::remove_file(key.with_extension("key.throttle"));
+    if let Err(e) = outcome {
+        std::panic::resume_unwind(e);
+    }
+}
+
+#[test]
+fn test_rotate_key_non_interactive_via_file_and_refuses_old_env_reuse() {
+    let (temp, key) = packed_encrypted_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+    std::env::set_var("IRONVCS_PASSPHRASE", OLD_PASSPHRASE);
+    std::env::remove_var("IRONVCS_NEW_PASSPHRASE");
+    std::env::remove_var("IRONVCS_NEW_PASSPHRASE_FILE");
+    ironvcs::crypto::encryption::clear_passphrase_cache();
+    ironvcs::crypto::encryption::clear_derived_key_cache();
+
+    let pass_file = temp.path().join("new-passphrase.txt");
+    fs::write(&pass_file, format!("{}\n", NEW_PASSPHRASE)).unwrap();
+
+    let outcome = std::panic::catch_unwind(|| {
+        fs::write(temp.path().join("s.txt"), SECRET).unwrap();
+        ironvcs::commands::add::execute(vec!["s.txt".to_string()]).unwrap();
+        ironvcs::commands::commit::execute("file rotation".to_string(), None).unwrap();
+
+        // Without a new passphrase source in non-TTY tests, rotation MUST refuse
+        // instead of silently reusing IRONVCS_PASSPHRASE.
+        let err = ironvcs::commands::rotate_key::rotate_key()
+            .expect_err("rotate_key must refuse when no new passphrase source is given");
+        assert!(
+            err.internal_message()
+                .contains("No new passphrase supplied"),
+            "unexpected error: {}",
+            err.internal_message()
+        );
+
+        // Passing --new-passphrase-file rotates cleanly to NEW_PASSPHRASE.
+        let resp = ironvcs::commands::rotate_key::rotate_key_with_options(
+            None,
+            Some(pass_file.to_str().unwrap()),
+        )
+        .expect("rotate_key_with_options via file should succeed");
+        assert!(resp.objects_rotated > 0);
+
+        std::env::set_var("IRONVCS_PASSPHRASE", NEW_PASSPHRASE);
+        ironvcs::crypto::encryption::clear_derived_key_cache();
+        assert!(ironvcs::commands::status::execute().is_ok());
+
+        // Refuses during an active transaction.
+        ironvcs::commands::transaction::execute_begin().unwrap();
+        let tx_err =
+            ironvcs::commands::rotate_key::rotate_with_passphrases(NEW_PASSPHRASE, OLD_PASSPHRASE)
+                .expect_err("rotate-key must refuse while a transaction is active");
+        assert!(
+            tx_err
+                .internal_message()
+                .contains("while a transaction is in progress"),
+            "unexpected error: {}",
+            tx_err.internal_message()
+        );
+        ironvcs::commands::transaction::execute_rollback().unwrap();
+    });
+
+    std::env::remove_var("IRONVCS_PASSPHRASE");
+    std::env::remove_var("IRONVCS_NEW_PASSPHRASE");
+    std::env::remove_var("IRONVCS_NEW_PASSPHRASE_FILE");
+    ironvcs::crypto::encryption::clear_passphrase_cache();
+    ironvcs::crypto::encryption::clear_derived_key_cache();
+    let _ = fs::remove_file(&key);
+    let _ = fs::remove_file(key.with_extension("key.throttle"));
+    if let Err(e) = outcome {
+        std::panic::resume_unwind(e);
+    }
+}

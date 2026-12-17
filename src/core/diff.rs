@@ -504,6 +504,38 @@ pub fn diff_trees(
     Ok(diffs)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelMetadataChange {
+    pub key: String,
+    pub status: FileStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_value: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_value: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TensorDiff {
+    pub name: String,
+    pub status: FileStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_dtype: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_dtype: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_shape: Option<Vec<u64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_shape: Option<Vec<u64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_byte_size: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_byte_size: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_offset: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_offset: Option<u64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelDiff {
     pub old_size: Option<u64>,
@@ -511,6 +543,155 @@ pub struct ModelDiff {
     pub old_sha512: Option<String>,
     pub new_sha512: Option<String>,
     pub changed_chunks: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chunking: Option<crate::storage::model::ChunkingMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    #[serde(default)]
+    pub reused_chunks: usize,
+    #[serde(default)]
+    pub added_chunks: usize,
+    #[serde(default)]
+    pub removed_chunks: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_tensor_count: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_tensor_count: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_parameter_count: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_parameter_count: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub metadata_changes: Vec<ModelMetadataChange>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tensor_changes: Vec<TensorDiff>,
+}
+
+fn diff_chunk_multisets(
+    old: &[crate::core::ObjectHash],
+    new: &[crate::core::ObjectHash],
+) -> (usize, usize, usize) {
+    let mut old_counts: std::collections::HashMap<&crate::core::ObjectHash, usize> =
+        std::collections::HashMap::new();
+    for h in old {
+        *old_counts.entry(h).or_insert(0) += 1;
+    }
+    let mut reused = 0usize;
+    let mut added = 0usize;
+    for h in new {
+        if let Some(count) = old_counts.get_mut(h) {
+            if *count > 0 {
+                *count -= 1;
+                reused += 1;
+                continue;
+            }
+        }
+        added += 1;
+    }
+    let removed: usize = old_counts.values().sum();
+    (reused, added, removed)
+}
+
+fn diff_model_metadata(
+    old: Option<&crate::storage::model_meta::ModelMetadata>,
+    new: Option<&crate::storage::model_meta::ModelMetadata>,
+) -> (Vec<ModelMetadataChange>, Vec<TensorDiff>) {
+    use std::collections::BTreeMap;
+
+    let mut metadata_changes = Vec::new();
+    let old_kv = old.map(|m| &m.kv);
+    let new_kv = new.map(|m| &m.kv);
+
+    let mut all_keys: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    if let Some(kv) = old_kv {
+        all_keys.extend(kv.keys().map(String::as_str));
+    }
+    if let Some(kv) = new_kv {
+        all_keys.extend(kv.keys().map(String::as_str));
+    }
+    for key in all_keys {
+        let ov = old_kv.and_then(|m| m.get(key));
+        let nv = new_kv.and_then(|m| m.get(key));
+        match (ov, nv) {
+            (None, Some(v)) => metadata_changes.push(ModelMetadataChange {
+                key: key.to_string(),
+                status: FileStatus::Added,
+                old_value: None,
+                new_value: Some(v.clone()),
+            }),
+            (Some(v), None) => metadata_changes.push(ModelMetadataChange {
+                key: key.to_string(),
+                status: FileStatus::Deleted,
+                old_value: Some(v.clone()),
+                new_value: None,
+            }),
+            (Some(a), Some(b)) if a != b => metadata_changes.push(ModelMetadataChange {
+                key: key.to_string(),
+                status: FileStatus::Modified,
+                old_value: Some(a.clone()),
+                new_value: Some(b.clone()),
+            }),
+            _ => {}
+        }
+    }
+
+    let mut tensor_changes = Vec::new();
+    let old_tensors: BTreeMap<&str, &crate::storage::model_meta::TensorInfo> = old
+        .map(|m| m.tensors.iter().map(|t| (t.name.as_str(), t)).collect())
+        .unwrap_or_default();
+    let new_tensors: BTreeMap<&str, &crate::storage::model_meta::TensorInfo> = new
+        .map(|m| m.tensors.iter().map(|t| (t.name.as_str(), t)).collect())
+        .unwrap_or_default();
+
+    let mut all_tensors: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    all_tensors.extend(old_tensors.keys().copied());
+    all_tensors.extend(new_tensors.keys().copied());
+
+    for name in all_tensors {
+        let ot = old_tensors.get(name).copied();
+        let nt = new_tensors.get(name).copied();
+        match (ot, nt) {
+            (None, Some(t)) => tensor_changes.push(TensorDiff {
+                name: name.to_string(),
+                status: FileStatus::Added,
+                old_dtype: None,
+                new_dtype: Some(t.dtype.clone()),
+                old_shape: None,
+                new_shape: Some(t.shape.clone()),
+                old_byte_size: None,
+                new_byte_size: t.byte_size,
+                old_offset: None,
+                new_offset: t.offset,
+            }),
+            (Some(t), None) => tensor_changes.push(TensorDiff {
+                name: name.to_string(),
+                status: FileStatus::Deleted,
+                old_dtype: Some(t.dtype.clone()),
+                new_dtype: None,
+                old_shape: Some(t.shape.clone()),
+                new_shape: None,
+                old_byte_size: t.byte_size,
+                new_byte_size: None,
+                old_offset: t.offset,
+                new_offset: None,
+            }),
+            (Some(a), Some(b)) if a != b => tensor_changes.push(TensorDiff {
+                name: name.to_string(),
+                status: FileStatus::Modified,
+                old_dtype: Some(a.dtype.clone()),
+                new_dtype: Some(b.dtype.clone()),
+                old_shape: Some(a.shape.clone()),
+                new_shape: Some(b.shape.clone()),
+                old_byte_size: a.byte_size,
+                new_byte_size: b.byte_size,
+                old_offset: a.offset,
+                new_offset: b.offset,
+            }),
+            _ => {}
+        }
+    }
+
+    (metadata_changes, tensor_changes)
 }
 
 pub(crate) fn diff_stored(
@@ -554,20 +735,33 @@ pub(crate) fn diff_objects(
             new_hash,
         ));
     }
-    type Side<'a> = (Option<u64>, Option<String>, &'a [crate::core::ObjectHash]);
+    type Side<'a> = (
+        Option<u64>,
+        Option<String>,
+        &'a [crate::core::ObjectHash],
+        Option<&'a crate::storage::model::Model>,
+    );
     fn info(obj: Option<&Object>) -> Result<Side<'_>, String> {
         match obj {
-            Some(Object::Model(m)) => Ok((Some(m.size), Some(m.sha512.clone()), &m.chunks)),
-            Some(Object::Blob(b)) => Ok((Some(b.content.len() as u64), None, &[])),
-            None => Ok((None, None, &[])),
+            Some(Object::Model(m)) => {
+                Ok((Some(m.size), Some(m.sha512.clone()), &m.chunks, Some(m)))
+            }
+            Some(Object::Blob(b)) => Ok((Some(b.content.len() as u64), None, &[], None)),
+            None => Ok((None, None, &[], None)),
             _ => Err("Expected file object".into()),
         }
     }
-    let (old_size, old_sha512, a) = info(old)?;
-    let (new_size, new_sha512, b) = info(new)?;
-    let changed_chunks = (0..a.len().max(b.len()))
-        .filter(|&i| a.get(i) != b.get(i))
-        .count();
+    let (old_size, old_sha512, a, old_model) = info(old)?;
+    let (new_size, new_sha512, b, new_model) = info(new)?;
+    let (reused_chunks, added_chunks, removed_chunks) = diff_chunk_multisets(a, b);
+    let changed_chunks = added_chunks.max(removed_chunks);
+
+    let old_meta = old_model.and_then(|m| m.metadata.as_ref());
+    let new_meta = new_model.and_then(|m| m.metadata.as_ref());
+    let (metadata_changes, tensor_changes) = diff_model_metadata(old_meta, new_meta);
+    let format = new_meta.or(old_meta).map(|m| m.format.clone());
+    let chunking = new_model.or(old_model).map(|m| m.effective_chunking());
+
     let status = match (old, new) {
         (None, _) => FileStatus::Added,
         (_, None) => FileStatus::Deleted,
@@ -588,6 +782,17 @@ pub(crate) fn diff_objects(
             old_sha512,
             new_sha512,
             changed_chunks,
+            chunking,
+            format,
+            reused_chunks,
+            added_chunks,
+            removed_chunks,
+            old_tensor_count: old_meta.map(|m| m.tensor_count),
+            new_tensor_count: new_meta.map(|m| m.tensor_count),
+            old_parameter_count: old_meta.and_then(|m| m.parameter_count),
+            new_parameter_count: new_meta.and_then(|m| m.parameter_count),
+            metadata_changes,
+            tensor_changes,
         }),
     })
 }

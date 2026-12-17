@@ -270,6 +270,11 @@ enum Commands {
         #[arg(long)]
         compat_layout: bool,
 
+        /// Enable FIPS 140-3 AES-256-GCM encryption at rest from initialization
+        /// (encrypts HEAD and index immediately)
+        #[arg(long)]
+        encrypt: bool,
+
         /// Path to initialize (defaults to current directory)
         path: Option<String>,
     },
@@ -492,7 +497,15 @@ enum Commands {
     },
 
     /// Rotate encryption passphrase
-    RotateKey,
+    RotateKey {
+        /// New passphrase for the repository (prefer --new-passphrase-file or IRONVCS_NEW_PASSPHRASE)
+        #[arg(long, env = "IRONVCS_NEW_PASSPHRASE", hide_env_values = true)]
+        new_passphrase: Option<String>,
+
+        /// Path to file containing the new passphrase
+        #[arg(long, env = "IRONVCS_NEW_PASSPHRASE_FILE")]
+        new_passphrase_file: Option<String>,
+    },
 
     /// Encrypt a repository created before encryption was enabled
     MigrateEncryption,
@@ -604,8 +617,8 @@ enum Commands {
     /// object. Accepted commands: add, commit, status, branch, checkout,
     /// log, snapshot. A line that cannot be read refuses the whole batch.
     Batch {
-        /// Stop at the first failure. Does NOT roll back: operations already
-        /// applied stay applied, and the response says so per operation.
+        /// Wrap the batch in a WAL transaction and roll back preceding
+        /// operations if any operation fails
         #[arg(long)]
         atomic: bool,
 
@@ -1938,11 +1951,13 @@ fn run() {
         Commands::Init {
             bare,
             compat_layout,
+            encrypt,
             path,
-        } => run!(commands::init::execute_with_layout(
+        } => run!(commands::init::execute_with_options(
             bare,
             path,
-            layout_for_new(compat_layout)
+            layout_for_new(compat_layout),
+            encrypt
         )),
         Commands::Add { files } => run!(commands::add::execute(files)),
         Commands::Commit {
@@ -2029,7 +2044,13 @@ fn run() {
             AgentAction::Status => run!(commands::agent::status()),
             AgentAction::Stop => run!(commands::agent::stop()),
         },
-        Commands::RotateKey => run!(commands::rotate_key::rotate_key()),
+        Commands::RotateKey {
+            new_passphrase,
+            new_passphrase_file,
+        } => run!(commands::rotate_key::rotate_key_with_options(
+            new_passphrase.as_deref(),
+            new_passphrase_file.as_deref(),
+        )),
         Commands::MigrateEncryption => run!(commands::migrate_encryption::execute()),
         Commands::MigrateLayout {
             dry_run,

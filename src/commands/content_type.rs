@@ -1817,7 +1817,7 @@ fn builtin_types() -> Vec<ContentType> {
             mime_types: vec!["application/x-safetensors".into()],
             extensions: vec!["safetensors".into()],
             magic_bytes: vec![],
-            diff_strategy: DiffStrategy::Opaque,
+            diff_strategy: DiffStrategy::Structural,
             merge_strategy: MergeStrategy::ManualResolve,
             storage_tier: StorageTier::Chunked,
             lfs_threshold: None,
@@ -1829,7 +1829,7 @@ fn builtin_types() -> Vec<ContentType> {
                     "total_parameters": {"type": "integer"}
                 }
             })),
-            structural_diff: false,
+            structural_diff: true,
             component_locking: false,
             description: "SafeTensors safe zero-copy tensor weights".into(),
         },
@@ -1888,7 +1888,7 @@ fn builtin_types() -> Vec<ContentType> {
             mime_types: vec!["application/x-gguf".into()],
             extensions: vec!["gguf".into(), "ggml".into()],
             magic_bytes: vec!["47475546".into()],
-            diff_strategy: DiffStrategy::Opaque,
+            diff_strategy: DiffStrategy::Structural,
             merge_strategy: MergeStrategy::ManualResolve,
             storage_tier: StorageTier::Chunked,
             lfs_threshold: None,
@@ -1901,7 +1901,7 @@ fn builtin_types() -> Vec<ContentType> {
                     "context_length": {"type": "integer"}
                 }
             })),
-            structural_diff: false,
+            structural_diff: true,
             component_locking: false,
             description: "GGUF/GGML quantized LLM weights (llama.cpp)".into(),
         },
@@ -2323,11 +2323,58 @@ pub fn execute_detect(paths: Vec<String>) -> Result<ContentTypeResponse, LitErro
                 Some(ct) => {
                     let mut result = serde_json::to_value(&ct).unwrap_or_default();
                     if ct.domain == ContentDomain::MlModel {
+                        result["chunking"] = serde_json::json!("fastcdc");
                         result["chunk_size"] = serde_json::json!(crate::storage::model::CHUNK_SIZE);
+                        result["min_chunk_size"] =
+                            serde_json::json!(crate::storage::model::MIN_CHUNK_SIZE);
+                        result["avg_chunk_size"] =
+                            serde_json::json!(crate::storage::model::AVG_CHUNK_SIZE);
                         if let Ok(meta) = fs::metadata(path) {
                             result["size_bytes"] = serde_json::json!(meta.len());
                         }
-                        if let Some(header) = first_bytes.as_deref().and_then(gguf_header) {
+                        if let Some(model_meta) =
+                            crate::storage::model_meta::inspect_model_file(Path::new(path))
+                        {
+                            if model_meta.format == "gguf" {
+                                let mut gguf = serde_json::json!({
+                                    "version": model_meta.format_version,
+                                    "tensor_count": model_meta.tensor_count,
+                                    "metadata_kv_count": model_meta.metadata_kv_count,
+                                    "tensors_parsed": model_meta.tensors.len(),
+                                });
+                                if let Some(ref arch) = model_meta.architecture {
+                                    gguf["architecture"] = serde_json::json!(arch);
+                                }
+                                if let Some(ref quant) = model_meta.quantization {
+                                    gguf["quantization"] = serde_json::json!(quant);
+                                }
+                                if let Some(params) = model_meta.parameter_count {
+                                    gguf["parameter_count"] = serde_json::json!(params);
+                                }
+                                if !model_meta.kv.is_empty() {
+                                    gguf["metadata"] = serde_json::json!(model_meta.kv);
+                                }
+                                result["gguf"] = gguf;
+                            } else if model_meta.format == "safetensors" {
+                                let mut st = serde_json::json!({
+                                    "tensor_count": model_meta.tensor_count,
+                                    "tensors_parsed": model_meta.tensors.len(),
+                                });
+                                if let Some(ref arch) = model_meta.architecture {
+                                    st["architecture"] = serde_json::json!(arch);
+                                }
+                                if let Some(ref quant) = model_meta.quantization {
+                                    st["dtype"] = serde_json::json!(quant);
+                                }
+                                if let Some(params) = model_meta.parameter_count {
+                                    st["parameter_count"] = serde_json::json!(params);
+                                }
+                                if !model_meta.kv.is_empty() {
+                                    st["metadata"] = serde_json::json!(model_meta.kv);
+                                }
+                                result["safetensors"] = st;
+                            }
+                        } else if let Some(header) = first_bytes.as_deref().and_then(gguf_header) {
                             result["gguf"] = header;
                         }
                     }

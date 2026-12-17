@@ -29,6 +29,8 @@ fn ref_encryption(repo_path: &Path) -> EncryptionManager {
 /// Write ref-shaped text, encrypted when the repository is.
 fn write_ref_file(path: &Path, repo_path: &Path, text: &str) -> Result<(), String> {
     let data = ref_encryption(repo_path).encrypt(text.as_bytes())?;
+    crate::commands::transaction::record_path_before_write(repo_path, path)
+        .map_err(|e| e.to_string())?;
     fs::write(path, data).map_err(|e| format!("Failed to write reference: {}", e))
 }
 
@@ -67,6 +69,48 @@ fn encryption_enabled(repo_path: &Path) -> bool {
         .unwrap_or(true)
 }
 
+/// Whether a ref name is safe to turn into a path under `.ironvcs/refs` (or `.lit/refs`).
+///
+/// A ref name is used as a path component, so a name is also an instruction
+/// about where to write. `heads/../../tmp/pwn` walks out of `.ironvcs` entirely,
+/// and on Windows so does a drive letter or a backslash. Callers that take a
+/// branch or tag name from the user — a CLI argument, an HTTP request, a
+/// remote ref — reach `write_ref`/`delete_ref`/`read_ref` with it, so the check
+/// belongs here rather than in each of them.
+///
+/// This is the single definition shared with `serve.rs` so HTTP and CLI rules
+/// cannot drift apart.
+pub fn is_valid_ref_name(name: &str) -> bool {
+    if name.is_empty() || name.len() > 256 {
+        return false;
+    }
+    // `..` is traversal, `.` as a path segment is redundant/ambiguous, `//` and
+    // a leading `/` are absolute-ish, and a trailing `/` would make the ref a directory.
+    if name.contains("..")
+        || name.contains("//")
+        || name.starts_with('/')
+        || name.ends_with('/')
+        || name.split('/').any(|seg| seg == ".")
+    {
+        return false;
+    }
+    // Everything else outside this set is rejected, which keeps out `\` (a path
+    // separator on Windows), `:` (a drive letter), NUL, and control characters.
+    name.chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' || c == '/')
+}
+
+/// Reject a ref name that would escape the refs directory.
+fn validate_ref_name(ref_name: &str) -> Result<(), String> {
+    if is_valid_ref_name(ref_name) {
+        return Ok(());
+    }
+    Err(format!(
+        "Invalid reference name '{}': must be 1-256 characters of letters, digits, '-', '_', '.' or '/', with no '.', '..', '//', or leading/trailing '/'",
+        ref_name
+    ))
+}
+
 /// Load the encrypted ref index, empty when there is none yet.
 ///
 /// A ref name is a filename, so a directory holding one file per ref leaks
@@ -98,8 +142,10 @@ fn save_refs_index(repo_path: &Path, refs: &BTreeMap<String, String>) -> Result<
     let json =
         serde_json::to_vec(refs).map_err(|e| format!("Failed to serialize ref index: {}", e))?;
     let data = ref_encryption(repo_path).encrypt(&json)?;
-    fs::write(refs_index_path(repo_path), data)
-        .map_err(|e| format!("Failed to write ref index: {}", e))
+    let path = refs_index_path(repo_path);
+    crate::commands::transaction::record_path_before_write(repo_path, &path)
+        .map_err(|e| e.to_string())?;
+    fs::write(path, data).map_err(|e| format!("Failed to write ref index: {}", e))
 }
 
 /// Check if a directory is an IronVCS repository
@@ -125,6 +171,8 @@ pub fn find_repo_root() -> Result<PathBuf, String> {
 
 /// Read a reference file
 pub fn read_ref(repo_path: &Path, ref_name: &str) -> Result<String, String> {
+    validate_ref_name(ref_name)?;
+
     // An encrypted repository keeps its refs in one file so the names are not
     // exposed as directory entries. A repository that has not been migrated
     // still has them loose, so fall through to that rather than failing.
@@ -149,6 +197,8 @@ pub fn read_ref_encrypted(
     ref_name: &str,
     encryption: &Arc<Mutex<EncryptionManager>>,
 ) -> Result<String, String> {
+    validate_ref_name(ref_name)?;
+
     let ref_path = get_lit_dir(repo_path).join("refs").join(ref_name);
 
     if !ref_path.exists() {
@@ -171,6 +221,8 @@ pub fn read_ref_encrypted(
 
 /// Write a reference file
 pub fn write_ref(repo_path: &Path, ref_name: &str, hash: &str) -> Result<(), String> {
+    validate_ref_name(ref_name)?;
+
     if encryption_enabled(repo_path) {
         let mut refs = load_refs_index(repo_path)?;
         refs.insert(ref_name.to_string(), hash.to_string());
@@ -215,6 +267,8 @@ pub fn write_ref_encrypted(
     hash: &str,
     encryption: &Arc<Mutex<EncryptionManager>>,
 ) -> Result<(), String> {
+    validate_ref_name(ref_name)?;
+
     let ref_path = get_lit_dir(repo_path).join("refs").join(ref_name);
 
     if let Some(parent) = ref_path.parent() {
@@ -230,11 +284,15 @@ pub fn write_ref_encrypted(
     let encrypted = enc_guard.encrypt(data.as_bytes())?;
     drop(enc_guard);
 
+    crate::commands::transaction::record_path_before_write(repo_path, &ref_path)
+        .map_err(|e| e.to_string())?;
     fs::write(&ref_path, encrypted).map_err(|e| format!("Failed to write reference: {}", e))
 }
 
 /// Delete a reference
 pub fn delete_ref(repo_path: &Path, ref_name: &str) -> Result<(), String> {
+    validate_ref_name(ref_name)?;
+
     let ref_path = get_lit_dir(repo_path).join("refs").join(ref_name);
 
     // Remove from both, since a part-migrated repository may hold it in either.
@@ -249,6 +307,8 @@ pub fn delete_ref(repo_path: &Path, ref_name: &str) -> Result<(), String> {
     }
 
     if ref_path.exists() {
+        crate::commands::transaction::record_path_before_delete(repo_path, &ref_path)
+            .map_err(|e| e.to_string())?;
         fs::remove_file(&ref_path).map_err(|e| format!("Failed to delete reference: {}", e))?;
         removed = true;
     }
@@ -262,6 +322,9 @@ pub fn delete_ref(repo_path: &Path, ref_name: &str) -> Result<(), String> {
 
 /// List all references
 pub fn list_refs(repo_path: &Path, prefix: &str) -> Result<Vec<Reference>, String> {
+    if !prefix.is_empty() {
+        validate_ref_name(prefix)?;
+    }
     let refs_dir = get_lit_dir(repo_path).join("refs").join(prefix);
     let mut refs = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -355,6 +418,7 @@ pub fn get_current_branch(repo_path: &Path) -> Result<String, String> {
 
 /// Update HEAD to point to a branch
 pub fn update_head(repo_path: &Path, branch: &str) -> Result<(), String> {
+    validate_ref_name(branch)?;
     let head_path = get_lit_dir(repo_path).join("HEAD");
 
     write_ref_file(
@@ -370,6 +434,7 @@ pub fn update_head_encrypted(
     branch: &str,
     encryption: &Arc<Mutex<EncryptionManager>>,
 ) -> Result<(), String> {
+    validate_ref_name(branch)?;
     let head_path = get_lit_dir(repo_path).join("HEAD");
 
     let data = format!("ref: refs/heads/{}\n", branch);
@@ -381,6 +446,8 @@ pub fn update_head_encrypted(
     let encrypted = enc_guard.encrypt(data.as_bytes())?;
     drop(enc_guard);
 
+    crate::commands::transaction::record_path_before_write(repo_path, &head_path)
+        .map_err(|e| e.to_string())?;
     fs::write(&head_path, encrypted).map_err(|e| format!("Failed to update HEAD: {}", e))
 }
 
@@ -646,5 +713,108 @@ mod tests {
 
         // Reading should fail due to authentication tag mismatch
         assert!(read_ref_encrypted(&temp_dir, ref_name, &encryption).is_err());
+    }
+
+    #[test]
+    fn test_valid_ref_names_accepted() {
+        for name in [
+            "heads/main",
+            "heads/feature/login",
+            "tags/v1.0.0",
+            "remotes/origin/main",
+            "heads/release_2-0",
+        ] {
+            assert!(is_valid_ref_name(name), "should accept {:?}", name);
+        }
+    }
+
+    #[test]
+    fn test_traversal_ref_names_rejected() {
+        for name in [
+            "heads/../../tmp/pwn",
+            "../../etc/passwd",
+            "..",
+            ".",
+            "./main",
+            "heads/./main",
+            "heads/.",
+            "heads/../..",
+            "/etc/passwd",
+            "heads/",
+            "heads//main",
+            "",
+        ] {
+            assert!(!is_valid_ref_name(name), "should reject {:?}", name);
+        }
+    }
+
+    #[test]
+    fn test_windows_specific_ref_names_rejected() {
+        for name in ["heads\\..\\..\\pwn", "C:\\tmp\\pwn", "heads/ma\0in"] {
+            assert!(!is_valid_ref_name(name), "should reject {:?}", name);
+        }
+    }
+
+    #[test]
+    fn test_write_ref_refuses_to_escape_the_repository() {
+        let temp = TempDir::new().unwrap();
+        let temp_dir = temp.path().to_path_buf();
+        fs::create_dir_all(get_lit_dir(&temp_dir).join("refs/heads")).unwrap();
+
+        let err = write_ref(&temp_dir, "heads/../../pwned", "abc123").unwrap_err();
+        assert!(
+            err.contains("Invalid reference name"),
+            "unexpected error: {}",
+            err
+        );
+        assert!(
+            !temp_dir.parent().unwrap().join("pwned").exists(),
+            "wrote a file outside the repository"
+        );
+    }
+
+    #[test]
+    fn test_delete_ref_refuses_to_escape_the_repository() {
+        let temp = TempDir::new().unwrap();
+        let temp_dir = temp.path().to_path_buf();
+        fs::create_dir_all(get_lit_dir(&temp_dir).join("refs/heads")).unwrap();
+
+        let outside = temp_dir.parent().unwrap().join("outside.txt");
+        fs::write(&outside, "do not delete me").unwrap();
+
+        let err = delete_ref(&temp_dir, "heads/../../outside.txt").unwrap_err();
+        assert!(
+            err.contains("Invalid reference name"),
+            "unexpected error: {}",
+            err
+        );
+        assert!(outside.exists(), "deleted a file outside the repository");
+    }
+
+    #[test]
+    fn test_read_ref_refuses_to_escape_the_repository() {
+        let temp = TempDir::new().unwrap();
+        let temp_dir = temp.path().to_path_buf();
+        fs::create_dir_all(get_lit_dir(&temp_dir).join("refs/heads")).unwrap();
+
+        let outside = temp_dir.parent().unwrap().join("secret.txt");
+        fs::write(&outside, "sensitive").unwrap();
+
+        let err = read_ref(&temp_dir, "heads/../../secret.txt").unwrap_err();
+        assert!(
+            err.contains("Invalid reference name"),
+            "unexpected error: {}",
+            err
+        );
+    }
+
+    #[test]
+    fn test_update_head_and_list_refs_reject_traversal() {
+        let temp = TempDir::new().unwrap();
+        let temp_dir = temp.path().to_path_buf();
+        fs::create_dir_all(get_lit_dir(&temp_dir).join("refs/heads")).unwrap();
+
+        assert!(update_head(&temp_dir, "../../evil").is_err());
+        assert!(list_refs(&temp_dir, "../../etc").is_err());
     }
 }

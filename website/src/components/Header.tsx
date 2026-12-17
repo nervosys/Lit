@@ -43,7 +43,7 @@ export function Header() {
             Docs
           </Link>
           <a
-            href="https://github.com/nervosys/Lit"
+            href="https://github.com/nervosys/IronVCS"
             target="_blank"
             rel="noopener noreferrer"
             className="px-3 py-1.5 rounded text-[var(--muted)] hover:text-[var(--fg)] hover:bg-[var(--border)]/30 transition-all font-mono text-xs uppercase tracking-wider"

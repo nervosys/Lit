@@ -25,7 +25,7 @@ export const metadata: Metadata = {
     title: "IronVCS — Agentic-First Distributed Version Control",
     description:
       "Built in Rust with ML-DSA-87 post-quantum signatures, AES-256-GCM encryption, 50 CLI commands, and 30 MCP tools for AI agent integration.",
-    url: "https://github.com/nervosys/Lit",
+    url: "https://github.com/nervosys/IronVCS",
     siteName: "IronVCS",
     type: "website",
     locale: "en_US",

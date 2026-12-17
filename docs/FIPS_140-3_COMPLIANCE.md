@@ -602,7 +602,7 @@ NIST SP 800-171 control 03.13.11 requires a FIPS-validated module, and `docs/NIS
 ## Contact Information
 
 **Project**: IronVCS Version Control System  
-**Repository**: https://github.com/nervosys/Lit  
+**Repository**: https://github.com/nervosys/IronVCS  
 **Documentation**: See `ENCRYPTION.md`, `ENCRYPTION_ENHANCEMENTS.md`  
 **Security Contact**: security@nervosys.ai  
 

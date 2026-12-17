@@ -248,6 +248,47 @@ pub fn user_dir_legacy() -> Result<PathBuf, String> {
         .join(LEGACY))
 }
 
+/// Expand a leading `~` using the user's home directory, refusing to silently
+/// leave a literal `~` component behind when no home directory is available.
+///
+/// `shellexpand::tilde` returns the original string unchanged when `dirs::home_dir()`
+/// returns `None` (for example in a restricted container where the profile
+/// known-folder lookup fails). Passing the unexpanded path straight to
+/// `create_dir_all` or `OpenOptions` then silently creates a literal `./~/`
+/// directory inside the current working directory.
+pub fn expand_tilde(path: &str) -> Result<PathBuf, String> {
+    expand_tilde_with(path, || {
+        dirs::home_dir()
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .filter(|v| !v.is_empty())
+                    .map(PathBuf::from)
+            })
+            .or_else(|| {
+                std::env::var_os("USERPROFILE")
+                    .filter(|v| !v.is_empty())
+                    .map(PathBuf::from)
+            })
+    })
+}
+
+fn expand_tilde_with<F>(path: &str, home_dir: F) -> Result<PathBuf, String>
+where
+    F: Fn() -> Option<PathBuf>,
+{
+    if path == "~" || path.starts_with("~/") || path.starts_with("~\\") {
+        let home = home_dir()
+            .ok_or_else(|| format!("Could not determine home directory to expand '{}'", path))?;
+        let rest = path.strip_prefix('~').unwrap_or("");
+        let rest = rest.trim_start_matches(['/', '\\']);
+        if rest.is_empty() {
+            return Ok(home);
+        }
+        return Ok(home.join(rest));
+    }
+    Ok(PathBuf::from(path))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -336,5 +377,25 @@ mod tests {
         // `default_for_new` reads a process-wide variable, so it is not
         // exercised here -- `tests/commands/layout.rs` drives it through the
         // CLI, where the environment belongs to one child process.
+    }
+
+    #[test]
+    fn expand_tilde_refuses_missing_home_instead_of_creating_literal_tilde() {
+        let err = expand_tilde_with("~/.ironvcs/airgap_audit.log", || None).unwrap_err();
+        assert!(err.contains("home directory"), "unexpected error: {err}");
+        assert!(expand_tilde_with("~", || None).is_err());
+        assert!(expand_tilde_with("~\\.ironvcs\\key", || None).is_err());
+
+        let expanded = expand_tilde_with("~/.ironvcs/airgap_audit.log", || {
+            Some(PathBuf::from("/fake/home"))
+        })
+        .unwrap();
+        assert_eq!(
+            expanded,
+            PathBuf::from("/fake/home").join(".ironvcs/airgap_audit.log")
+        );
+
+        let plain = expand_tilde_with("/var/tmp/audit.log", || None).unwrap();
+        assert_eq!(plain, PathBuf::from("/var/tmp/audit.log"));
     }
 }

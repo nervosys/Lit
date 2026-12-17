@@ -180,11 +180,15 @@ pub fn execute_at(
         // Save conflict metadata
         let conflict_data = serde_json::to_string_pretty(&merge_result.file_results)
             .map_err(|e| format!("Failed to serialize conflicts: {}", e))?;
-        std::fs::write(conflict_dir.join("conflicts.json"), conflict_data)
+        let conflicts_file = conflict_dir.join("conflicts.json");
+        crate::commands::transaction::record_path_before_write(&repo_root, &conflicts_file)?;
+        std::fs::write(&conflicts_file, conflict_data)
             .map_err(|e| format!("Failed to write conflict state: {}", e))?;
 
         // Save merge head
-        std::fs::write(conflict_dir.join("MERGE_HEAD"), target_hash.to_string())
+        let merge_head_file = conflict_dir.join("MERGE_HEAD");
+        crate::commands::transaction::record_path_before_write(&repo_root, &merge_head_file)?;
+        std::fs::write(&merge_head_file, target_hash.to_string())
             .map_err(|e| format!("Failed to write MERGE_HEAD: {}", e))?;
 
         let conflict_count: usize = merge_result

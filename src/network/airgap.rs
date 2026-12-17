@@ -403,9 +403,9 @@ impl AirgapValidator {
 
         // SECURITY: Only expand tilde (~), not arbitrary environment variables,
         // to prevent injection via crafted paths containing e.g. ${MALICIOUS}
-        let expanded = shellexpand::tilde(path);
+        let expanded = crate::core::layout::expand_tilde(path)?;
 
-        Ok(expanded.to_string())
+        Ok(expanded.to_string_lossy().into_owned())
     }
 
     /// Log a transport access attempt
@@ -415,8 +415,7 @@ impl AirgapValidator {
         transport_type: &TransportType,
     ) -> Result<(), String> {
         if let Some(log_path) = &self.config.audit_log_path {
-            let expanded_path = shellexpand::tilde(log_path);
-            let log_path = PathBuf::from(expanded_path.as_ref());
+            let log_path = crate::core::layout::expand_tilde(log_path)?;
 
             // Create parent directory if needed
             if let Some(parent) = log_path.parent() {
