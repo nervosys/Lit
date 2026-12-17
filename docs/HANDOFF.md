@@ -3576,32 +3576,32 @@ runner's configuration as a requirement. HyperMachine PR #106 puts its
 `what_this_host_enforces` example in that repository's three-OS CI as a report,
 so the question now lives in the crate that can answer it.
 
-### Open: UCAN is not an authorization mechanism yet (found 2026-09-22)
+### Open: UCAN is not wired into access decisions yet (3 crypto/delegation defects resolved 2026-12-17)
 
-`lit ucan` issues, lists and revokes tokens, and nothing consults one to make
-an access decision. `has_capability` is reached only from `delegate` and tests;
-`verify` is called from nowhere. Three defects sit behind that, and they are
-harmless only because of it:
+`ironvcs ucan` issues, lists and revokes tokens, and repository commands still do
+not consult one to make an access decision. The three latent defects originally
+found on 2026-09-22 (fake SHA3 hash-chain signing in both `identity::did` and
+`identity::ucan`, unbounded prefix matching in `has_capability`, and unvalidated
+unsigned delegation in `delegate`) have now been fixed and pinned by unit and
+end-to-end CLI tests (`src/identity/did.rs`, `src/identity/ucan.rs`,
+`tests/commands/identity.rs`):
 
-1. `sign`/`verify` are `SHA3-256(key ‖ payload)` with the private key on one
-   side and the public key on the other. They agree only if the keys are the
-   same bytes, so verification against a real public key always fails — and
-   making it pass by signing with the public key would let anyone mint tokens.
-   `crypto::signatures` already has ML-DSA-87; that is what this should use.
-2. `has_capability` matches on `resource.starts_with(cap.resource)` with no
-   delimiter, so `repo/a` grants `repo/anything`. `delegate` subsets through
-   that check, so a narrow token can mint a broader child.
-3. `delegate` never checks `is_valid`, so an expired token can issue children
-   with fresh expirations, and it returns the child unsigned.
+1. `DidKeyPair` (`DidMethod::MlDsa87`, now the CLI default) and `UcanToken` now
+   generate, sign, and verify real FIPS 204 **ML-DSA-87** keys and signatures via
+   `crypto::signatures` with distinct FIPS 204 domain-separation contexts
+   (`"ironvcs-did-v1"` vs `"ironvcs-ucan-v1"`), plus issuer-DID public-key
+   binding. `DidMethod::Ed25519` refuses honestly with `NOT_IMPLEMENTED` while
+   remaining deserializable for legacy `did.json` inspection.
+2. `resource_matches` / `has_capability` enforce delimited boundaries (`*`,
+   exact match, or `:`/`/`-delimited `*` suffix) and reject `..` traversal
+   segments; `capability_covers` preserves caveats across delegation.
+3. `delegate` enforces `is_valid()`, parent ML-DSA-87 verification, audience
+   identity matching, expiration capping (`<= parent.expiration`), and signs the
+   child token with the delegator's ML-DSA-87 secret key; `verify_with_proofs`
+   verifies full multi-hop proof chains. `revoke_token` validates hex CIDs and
+   handles full 64-char CIDs as well as prefixes.
 
-**Do not wire UCAN into any access decision before fixing these.** Doing so
-converts three dormant defects into a live bypass in one step. The repair is one
-piece of work on the delegation model, not three patches; the module
-documentation in `src/identity/ucan.rs` carries the same warning where someone
-about to use it will see it.
-
-Found by reading, not by a test — the module's own tests pass, because they
-assert the behaviour described above rather than the behaviour intended.
+Wiring verified UCAN proof chains into command-level authorization remains open.
 
 ### The next things
 

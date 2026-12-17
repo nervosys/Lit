@@ -45,8 +45,8 @@ Git 诞生于 2005 年，面向的是使用终端的人类开发者。它的每�
 
 - **67 个 CLI 命令** —— 完整的 Git 等价工作流，外加面向智能体的扩展
 - **30 个 MCP 工具** —— LLM 智能体通过 Model Context Protocol 工具调用来交互
-- **去中心化身份** —— 基于 DID 的身份，支持 Ed25519 与 ML-DSA-87 后量子密钥
-- **UCAN 能力委托** —— 细粒度权限令牌。可以签发、列出和撤销；**但尚未被用于任何访问决策**，且当前的令牌签名并不是一种签名方案 —— 在基于此构建之前，请阅读 `src/identity/ucan.rs` 中的警告
+- **去中心化身份** —— 基于 DID 的身份，使用 ML-DSA-87 后量子密钥（FIPS 204）
+- **UCAN 能力委托** —— 使用 ML-DSA-87 签名的细粒度权限令牌，支持有界资源匹配与经校验的委托链。可以签发、列出和撤销；**但尚未被用于任何访问决策**
 - **智能体信任评分** —— 带事件驱动信任等级的声誉追踪
 - **本地优先的议题与 PR** —— 议题追踪器和拉取请求存为 git refs
 - **事件订阅** —— 订阅仓库事件（提交、分支、合并）
@@ -246,7 +246,7 @@ Linux *能*做到的最多 —— namespaces、`pivot_root`、cgroup v2、`no_ne
 ### 身份与信任
 
 ```bash
-ironvcs did generate [--method ed25519|ml-dsa-87]          # 生成 DID 身份
+ironvcs did generate [--method ml-dsa-87]                  # 生成 DID 身份
 ironvcs did show                                           # 显示当前身份
 ironvcs did resolve <did>                                  # 将 DID 解析为其文档
 ironvcs ucan issue <audience> --resource <r> --action <a>  # 签发 UCAN 令牌

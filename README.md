@@ -45,8 +45,8 @@ Git was designed in 2005 for human developers using terminals. Every interface �
 
 - **67 CLI commands** — full Git-equivalent workflow plus agent-native extensions
 - **30 MCP tools** — LLM agents interact via Model Context Protocol tool calls
-- **Decentralized identity** -- DID-based identity with Ed25519 and ML-DSA-87 post-quantum keys
-- **UCAN capability delegation** -- fine-grained permission tokens. Issued, listed and revoked; **not yet consulted for any access decision**, and the current token signing is not a signature scheme — see the warning in `src/identity/ucan.rs` before building on it
+- **Decentralized identity** -- DID-based identity with ML-DSA-87 post-quantum keys (FIPS 204)
+- **UCAN capability delegation** -- fine-grained permission tokens signed with ML-DSA-87, with bounded resource matching and verified delegation chains. Issued, listed and revoked; **not yet consulted for any access decision**
 - **Agent trust scoring** -- reputation tracking with event-driven trust levels
 - **Local-first issues & PRs** -- issue tracker and pull requests stored as git refs
 - **Event subscriptions** -- subscribe to repository events (commits, branches, merges)
@@ -283,7 +283,7 @@ sandbox backend and appears in `controls_enforced`.
 ### Identity & Trust
 
 ```bash
-ironvcs did generate [--method ed25519|ml-dsa-87]  # Generate DID identity
+ironvcs did generate [--method ml-dsa-87]          # Generate DID identity
 ironvcs did show                                   # Show current identity
 ironvcs did resolve <did>                          # Resolve a DID to its document
 ironvcs ucan issue <audience> --resource <r> --action <a>  # Issue UCAN token

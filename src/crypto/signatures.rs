@@ -31,6 +31,91 @@ pub struct PQSignature {
     pub algorithm: String,
 }
 
+/// Generate a raw FIPS 204 ML-DSA-87 keypair `(public_key, secret_key)`.
+///
+/// The secret key is returned inside [`Zeroizing`] so callers do not leak it on
+/// drop. Fails closed if the DRBG is unavailable or the crypto module is in its
+/// error state.
+pub(crate) fn keygen_mldsa87_raw() -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), String> {
+    let seed = Zeroizing::new(crate::crypto::random::array::<32>()?);
+    let mut public_key = Box::new([0u8; sign87::PUBLIC_KEY_LEN]);
+    let mut secret_key = Zeroizing::new(vec![0u8; sign87::SECRET_KEY_LEN]);
+
+    let secret: &mut [u8; sign87::SECRET_KEY_LEN] = secret_key
+        .as_mut_slice()
+        .try_into()
+        .expect("the buffer was allocated at SECRET_KEY_LEN");
+    if !sign87::keygen(&seed, &mut public_key, secret) {
+        return Err(
+            "ML-DSA-87 key generation failed: the cryptographic module is in its error state"
+                .to_string(),
+        );
+    }
+
+    Ok((public_key.to_vec(), secret_key))
+}
+
+/// Sign `message` with a raw FIPS 204 ML-DSA-87 secret key and domain-separation
+/// `context` (max 255 bytes per FIPS 204 §5.2).
+///
+/// Uses hedged signing (32 fresh random bytes from the SP 800-90A DRBG).
+pub(crate) fn sign_mldsa87_with_context(
+    secret_key: &[u8],
+    message: &[u8],
+    context: &[u8],
+) -> Result<Vec<u8>, String> {
+    if context.len() > 255 {
+        return Err("ML-DSA-87 context exceeds 255-byte FIPS 204 limit".to_string());
+    }
+    let secret: &[u8; sign87::SECRET_KEY_LEN] = secret_key.try_into().map_err(|_| {
+        format!(
+            "Invalid ML-DSA-87 secret key length: expected {} bytes, got {}",
+            sign87::SECRET_KEY_LEN,
+            secret_key.len()
+        )
+    })?;
+    let rnd = Zeroizing::new(crate::crypto::random::array::<32>()?);
+    let mut signature = vec![0u8; sign87::SIGNATURE_LEN];
+    let sig: &mut [u8; sign87::SIGNATURE_LEN] = signature
+        .as_mut_slice()
+        .try_into()
+        .expect("the buffer was allocated at SIGNATURE_LEN");
+    if !sign87::sign(secret, message, context, &rnd, sig) {
+        return Err(
+            "ML-DSA-87 signing failed: the cryptographic module is in its error state".to_string(),
+        );
+    }
+    Ok(signature)
+}
+
+/// Verify a raw FIPS 204 ML-DSA-87 signature under `public_key` and
+/// domain-separation `context`.
+///
+/// Returns `Err` if `public_key` is not a valid ML-DSA-87 public key length or
+/// `context` exceeds 255 bytes. Returns `Ok(false)` if `signature` has the wrong
+/// length or fails verification.
+pub(crate) fn verify_mldsa87_with_context(
+    public_key: &[u8],
+    message: &[u8],
+    context: &[u8],
+    signature: &[u8],
+) -> Result<bool, String> {
+    if context.len() > 255 {
+        return Err("ML-DSA-87 context exceeds 255-byte FIPS 204 limit".to_string());
+    }
+    let pk: &[u8; sign87::PUBLIC_KEY_LEN] = public_key.try_into().map_err(|_| {
+        format!(
+            "Invalid ML-DSA-87 public key length: expected {} bytes, got {}",
+            sign87::PUBLIC_KEY_LEN,
+            public_key.len()
+        )
+    })?;
+    let Ok(sig): Result<&[u8; sign87::SIGNATURE_LEN], _> = signature.try_into() else {
+        return Ok(false);
+    };
+    Ok(sign87::verify(pk, message, context, sig))
+}
+
 /// Post-quantum keypair.
 ///
 /// The secret key is held in a [`Zeroizing`] buffer and is not reachable from
@@ -208,5 +293,17 @@ mod tests {
         let mut forged = a.sign(b"crossed").unwrap();
         forged.public_key = b.public_key().to_vec();
         assert!(forged.verify(b"crossed").is_err());
+    }
+
+    #[test]
+    fn context_separation_prevents_cross_protocol_replay() {
+        let (pk, sk) = keygen_mldsa87_raw().unwrap();
+        let msg = b"shared payload";
+        let sig = sign_mldsa87_with_context(&sk, msg, b"ironvcs-ucan-v1").unwrap();
+
+        assert!(verify_mldsa87_with_context(&pk, msg, b"ironvcs-ucan-v1", &sig).unwrap());
+        assert!(!verify_mldsa87_with_context(&pk, msg, b"ironvcs-did-v1", &sig).unwrap());
+        assert!(!verify_mldsa87_with_context(&pk, msg, b"", &sig).unwrap());
+        assert!(!verify_mldsa87_with_context(&pk, msg, b"ironvcs-ucan-v1", &sig[..100]).unwrap());
     }
 }

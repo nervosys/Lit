@@ -19,6 +19,7 @@ mod fetch;
 mod gc;
 /// Command integration tests module
 mod https_transport;
+mod identity;
 mod import_git;
 mod init;
 mod lfs;

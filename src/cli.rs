@@ -1210,8 +1210,8 @@ enum SandboxCommands {
 enum DidCommands {
     /// Generate a new DID identity
     Generate {
-        /// Key method: ed25519 (default) or ml-dsa-87
-        #[arg(long, default_value = "ed25519")]
+        /// Key method: ml-dsa-87 (default, FIPS 204)
+        #[arg(long, default_value = "ml-dsa-87")]
         method: String,
     },
     /// Show current DID identity
@@ -2414,14 +2414,18 @@ fn run() {
 
             match command {
                 DidCommands::Generate { method } => {
-                    let did_method = match method.as_str() {
-                        "ml-dsa-87" | "mldsa87" => identity::did::DidMethod::MlDsa87,
-
-                        _ => identity::did::DidMethod::Ed25519,
+                    let did_method = match method.to_ascii_lowercase().as_str() {
+                        "ml-dsa-87" | "mldsa87" => Ok(identity::did::DidMethod::MlDsa87),
+                        "ed25519" => Ok(identity::did::DidMethod::Ed25519),
+                        other => Err(errors::LitError::invalid_input(format!(
+                            "Unsupported DID method '{}'. Supported: ml-dsa-87",
+                            other
+                        ))),
                     };
 
-                    run!(
-                        identity::did::DidKeyPair::generate(did_method).and_then(|keypair| {
+                    run!(did_method
+                        .and_then(identity::did::DidKeyPair::generate)
+                        .and_then(|keypair| {
                             let doc = identity::did::DidDocument::from_keypair(&keypair);
                             identity::did::save_identity(&repo_root, &keypair).map(|storage| {
                                 // Said plainly rather than left to be assumed.
@@ -2447,8 +2451,7 @@ fn run() {
                                 .with_warnings(warnings)
                                 .with_details(serde_json::to_value(&doc).unwrap_or_default())
                             })
-                        })
-                    )
+                        }))
                 }
 
                 DidCommands::Show => {
@@ -2486,11 +2489,35 @@ fn run() {
                     duration,
                 } => {
                     run!(identity::did::load_identity(&repo_root).and_then(|kp| {
+                        if duration <= 0 {
+                            return Err(errors::LitError::invalid_input(
+                                "UCAN duration must be positive",
+                            ));
+                        }
+                        if audience.trim().is_empty()
+                            || resource.trim().is_empty()
+                            || action.trim().is_empty()
+                        {
+                            return Err(errors::LitError::invalid_input(
+                                "UCAN audience, resource, and action must not be empty",
+                            ));
+                        }
+                        if kp.method != identity::did::DidMethod::MlDsa87 {
+                            return Err(errors::LitError::not_implemented(format!(
+                                "Cannot issue UCAN with {} identity; regenerate with `{} did generate --method ml-dsa-87`",
+                                kp.method,
+                                crate::progname::get()
+                            )));
+                        }
+                        let sk = kp.private_key.as_deref().ok_or_else(|| {
+                            errors::LitError::invalid_input(
+                                "Stored DID identity has no private key available for signing UCAN tokens",
+                            )
+                        })?;
+
                         let cap = identity::ucan::Capability {
                             resource,
-
                             action,
-
                             caveats: None,
                         };
 
@@ -2500,10 +2527,7 @@ fn run() {
                             vec![cap],
                             duration,
                         );
-
-                        if let Some(ref sk) = kp.private_key {
-                            token.sign(sk)?;
-                        }
+                        token.sign(sk)?;
 
                         let cid = identity::ucan::save_token(&repo_root, &token)?;
 
