@@ -380,7 +380,21 @@ pub fn negotiate_ssh(
     wants: &[String],
     haves: &[String],
 ) -> Result<Vec<ObjectHash>, String> {
-    let body = serde_json::json!({"wants": wants, "haves": haves}).to_string();
+    negotiate_ssh_with_depth(pipe, wants, haves, None)
+}
+
+/// Negotiate which objects are needed via SSH pipe with an optional depth bound.
+pub fn negotiate_ssh_with_depth(
+    pipe: &mut SshPipe,
+    wants: &[String],
+    haves: &[String],
+    depth: Option<usize>,
+) -> Result<Vec<ObjectHash>, String> {
+    let mut payload = serde_json::json!({"wants": wants, "haves": haves});
+    if let Some(d) = depth {
+        payload["depth"] = serde_json::json!(d);
+    }
+    let body = payload.to_string();
     let (status, resp) = pipe.request("POST", "/api/v1/transport/negotiate", &body)?;
     check_status(status, &resp)?;
 

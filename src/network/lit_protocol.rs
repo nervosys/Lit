@@ -243,7 +243,21 @@ pub fn negotiate_lit(
     wants: &[String],
     haves: &[String],
 ) -> Result<Vec<ObjectHash>, String> {
-    let body = serde_json::json!({"wants": wants, "haves": haves}).to_string();
+    negotiate_lit_with_depth(conn, wants, haves, None)
+}
+
+/// Negotiate which objects are needed via lit:// connection with an optional depth bound.
+pub fn negotiate_lit_with_depth(
+    conn: &mut LitConnection,
+    wants: &[String],
+    haves: &[String],
+    depth: Option<usize>,
+) -> Result<Vec<ObjectHash>, String> {
+    let mut payload = serde_json::json!({"wants": wants, "haves": haves});
+    if let Some(d) = depth {
+        payload["depth"] = serde_json::json!(d);
+    }
+    let body = payload.to_string();
     let (status, resp) = conn.request("POST", "/api/v1/transport/negotiate", &body)?;
     check_status(status, &resp)?;
 

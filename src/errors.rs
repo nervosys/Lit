@@ -1365,6 +1365,40 @@ impl LitError {
                     "Run `ironvcs log --oneline` to find a valid commit hash; nothing was changed",
                 ]
             }
+            // `clone --branch / --rev / --depth` refusals.
+            LitError::InvalidInput(msg) | LitError::General(msg)
+                if msg.contains("Clone depth must be at least 1") =>
+            {
+                vec![
+                    "`--depth` must be a positive integer (>= 1), representing the number of commits to fetch",
+                    "Omit `--depth` to fetch full history, or pass `--depth 1` for a single-commit shallow clone",
+                ]
+            }
+            LitError::InvalidInput(msg)
+                if msg.contains("Cannot specify both --branch and --rev on clone") =>
+            {
+                vec![
+                    "Pass either `--branch <name>` (checks out a local tracking branch) or `--rev <rev>` (detached HEAD at a specific commit or tag), not both",
+                ]
+            }
+            LitError::General(msg) if msg.contains("Remote branch '") => {
+                vec![
+                    "The requested `--branch` name does not exist on the remote repository",
+                    "Omit `--branch` to clone the remote's default branch, or verify the branch name on the remote",
+                ]
+            }
+            LitError::InvalidInput(msg) if msg.contains("Remote revision '") => {
+                vec![
+                    "`clone --rev` accepts a remote branch name, a remote tag name, or a full hexadecimal commit hash",
+                    "Verify the revision exists on the remote; nothing was left behind on disk",
+                ]
+            }
+            LitError::InvalidInput(msg) if msg.contains("Clone --rev target is not a commit") => {
+                vec![
+                    "The hash named by `--rev` exists on the remote, but is not a commit or tag pointing to a commit",
+                    "Pass a commit hash, branch, or tag name to `ironvcs clone --rev`",
+                ]
+            }
             // The two rebase history refusals.
             LitError::General(msg) | LitError::InvalidInput(msg)
                 if msg.contains("is not an ancestor of") =>

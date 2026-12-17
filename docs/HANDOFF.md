@@ -558,9 +558,9 @@ which are instances of the pattern this document keeps recording.
   public") and that is what happened — the fail-closed default worked, and the
   consequence was that every automated cloner held an admin credential for
   every server it touched. Now Reader for reads, which grants nothing new since
-  a Reader already reads objects through `/log` and `/show/`. **This was
-  verified by unit tests over the routing table, not by driving a real server
-  with a reader account.** An end-to-end check is still worth doing.
+  a Reader already reads objects through `/log` and `/show/`. **Verified
+  end-to-end (2026-12-17)** by `a_reader_can_clone_over_http_and_is_refused_on_push`
+  in `tests/commands/server.rs` against a live `TestServer`.
 
 And the one I caused, which is the reason `migrate-layout` is shaped the way it
 is:
@@ -3252,7 +3252,13 @@ as patterns rather than as fixed bugs:
   advice in the suggestion is to `merge` instead. Worth noting the shape, which
   is the same one as the transactions entry above: a code path that reads as
   though it handles a case, and handles it by losing data.
-- `clone` has no `--branch`, `--rev` or `--depth`.
+- ~~`clone` has no `--branch`, `--rev` or `--depth`.~~ **Resolved (2026-12-17):**
+  `ironvcs clone` (CLI, `execute_with_options`, ontology, and `ironvcs_clone`
+  MCP tool) now supports `--branch` (`-b`), `--rev` (detached HEAD at branch,
+  tag, or full commit hash), and `--depth <N>` (shallow clones across local,
+  HTTPS, SSH, and `ironvcs://` transports with `<metadata_dir>/shallow`
+  boundaries respected by `log` and `verify`). Pinned by `tests/commands/clone.rs`
+  and `tests/commands/server.rs`.
 - No machine credential: there is no long-lived, revocable, read-scoped token,
   so an automated cloner stores a username and password and logs in per clone.
   Session tokens expire (900 s idle, 8 h lifetime).

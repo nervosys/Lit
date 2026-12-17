@@ -753,3 +753,123 @@ fn a_server_with_no_accounts_refuses_to_bind() {
         }
     }
 }
+
+/// End-to-end verification (closing `HANDOFF.md` §-2) that a `Reader` account
+/// can clone over live HTTP (including `--branch` and `--depth 1`) while being
+/// refused when trying to push back to the server.
+#[test]
+fn a_reader_can_clone_over_http_and_is_refused_on_push() {
+    use ironvcs::core::ObjectHash;
+    use ironvcs::storage::ObjectStore;
+    use std::process::Command;
+
+    let server = start_with_repo();
+
+    // Populate the served repository with 2 commits on `main` and 1 on `feature`
+    // using the real binary so we never mutate the test process's cwd.
+    let run_in = |dir: &std::path::Path, args: &[&str], token: Option<&str>| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_ironvcs"));
+        cmd.current_dir(dir).args(args);
+        if let Some(t) = token {
+            cmd.env("IRONVCS_TOKEN", t);
+        }
+        cmd.output().expect("ironvcs binary should execute")
+    };
+
+    std::fs::write(server.repo.join("a.txt"), "first\n").unwrap();
+    assert!(run_in(&server.repo, &["add", "a.txt"], None)
+        .status
+        .success());
+    let c1_out = run_in(&server.repo, &["commit", "-m", "first"], None);
+    assert!(c1_out.status.success());
+    let c1_json: serde_json::Value = serde_json::from_slice(&c1_out.stdout).unwrap();
+    let c1_hash = c1_json["hash"].as_str().unwrap().to_string();
+
+    std::fs::write(server.repo.join("b.txt"), "second\n").unwrap();
+    assert!(run_in(&server.repo, &["add", "b.txt"], None)
+        .status
+        .success());
+    assert!(run_in(&server.repo, &["commit", "-m", "second"], None)
+        .status
+        .success());
+
+    assert!(run_in(&server.repo, &["branch", "feature"], None)
+        .status
+        .success());
+    assert!(run_in(&server.repo, &["checkout", "feature"], None)
+        .status
+        .success());
+    std::fs::write(server.repo.join("feat.txt"), "feature\n").unwrap();
+    assert!(run_in(&server.repo, &["add", "feat.txt"], None)
+        .status
+        .success());
+    let feat_out = run_in(&server.repo, &["commit", "-m", "feature commit"], None);
+    assert!(feat_out.status.success());
+    let feat_json: serde_json::Value = serde_json::from_slice(&feat_out.stdout).unwrap();
+    let feat_hash = feat_json["hash"].as_str().unwrap().to_string();
+    assert!(run_in(&server.repo, &["checkout", "main"], None)
+        .status
+        .success());
+
+    // Authenticate as the non-admin `read1` (Role::Reader) account.
+    let reader_token = login(&server, "read1", PW_READER);
+
+    // Clone over live HTTP as Reader with `--branch feature --depth 1`.
+    let client_dir = TempDir::new().unwrap();
+    let clone_dest = client_dir.path().join("cloned");
+    let clone_out = run_in(
+        client_dir.path(),
+        &[
+            "clone",
+            &server.base,
+            clone_dest.to_str().unwrap(),
+            "--branch",
+            "feature",
+            "--depth",
+            "1",
+        ],
+        Some(&reader_token),
+    );
+    assert!(
+        clone_out.status.success(),
+        "Reader account must be allowed to clone over HTTP; stderr: {}",
+        String::from_utf8_lossy(&clone_out.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(clone_dest.join("feat.txt")).unwrap(),
+        "feature\n"
+    );
+    assert_eq!(ironvcs::core::read_head(&clone_dest).unwrap(), feat_hash);
+
+    // Shallow `--depth 1` over HTTP did NOT download the root commit `c1`.
+    let client_store = ObjectStore::new(&clone_dest);
+    assert!(client_store.exists(&ObjectHash::from_hex(feat_hash.clone())));
+    assert!(
+        !client_store.exists(&ObjectHash::from_hex(c1_hash)),
+        "depth=1 HTTP clone must not download older ancestors"
+    );
+
+    // Now make a commit locally and try to push back with the Reader token -> MUST be refused!
+    std::fs::write(clone_dest.join("rogue.txt"), "nope\n").unwrap();
+    assert!(run_in(&clone_dest, &["add", "rogue.txt"], None)
+        .status
+        .success());
+    assert!(run_in(&clone_dest, &["commit", "-m", "reader push"], None)
+        .status
+        .success());
+    let push_out = run_in(
+        &clone_dest,
+        &["push", "origin", "feature"],
+        Some(&reader_token),
+    );
+    assert!(
+        !push_out.status.success(),
+        "Reader account must be refused when pushing over HTTP"
+    );
+
+    // Server's `feature` ref remains untouched at `feat_hash`.
+    assert_eq!(
+        ironvcs::core::refs::read_ref(&server.repo, "heads/feature").unwrap(),
+        feat_hash
+    );
+}

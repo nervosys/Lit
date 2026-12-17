@@ -164,8 +164,22 @@ pub fn negotiate_http(
     haves: &[String],
     token: Option<&str>,
 ) -> Result<Vec<ObjectHash>, String> {
+    negotiate_http_with_depth(base_url, wants, haves, None, token)
+}
+
+/// Negotiate which objects are needed with an optional shallow depth bound.
+pub fn negotiate_http_with_depth(
+    base_url: &str,
+    wants: &[String],
+    haves: &[String],
+    depth: Option<usize>,
+    token: Option<&str>,
+) -> Result<Vec<ObjectHash>, String> {
     let url = format!("{}/api/v1/transport/negotiate", base_url);
-    let body = serde_json::json!({"wants": wants, "haves": haves});
+    let mut body = serde_json::json!({"wants": wants, "haves": haves});
+    if let Some(d) = depth {
+        body["depth"] = serde_json::json!(d);
+    }
     let resp = check_response(request("POST", &url, token)?.send_json(body))?;
     let json = read_json(resp)?;
 

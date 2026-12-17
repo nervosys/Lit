@@ -1043,7 +1043,14 @@ fn call_tool(
         "ironvcs_clone" => {
             let url = required_text(args, tool, "url")?.to_string();
             let directory = text(args, tool, "directory")?.map(str::to_string);
-            let resp = commands::clone::execute(url, directory)?;
+            let branch = text(args, tool, "branch")?.map(str::to_string);
+            let rev = text(args, tool, "rev")?.map(str::to_string);
+            let depth = optional_u64(args, tool, "depth")?.map(|d| d as usize);
+            let resp = commands::clone::execute_with_options(
+                url,
+                directory,
+                commands::clone::CloneOptions { branch, rev, depth },
+            )?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_stash" => {

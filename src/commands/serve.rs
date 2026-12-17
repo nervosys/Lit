@@ -862,11 +862,24 @@ pub(crate) fn route_request(
             let haves: Vec<String> = payload.get("haves")
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
                 .unwrap_or_default();
+            let depth: Option<usize> = match payload.get("depth") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(v) => match v.as_u64() {
+                    Some(d) if d >= 1 => Some(d as usize),
+                    _ => {
+                        return Err(crate::errors::LitError::invalid_input(
+                            "Clone depth must be at least 1",
+                        ))
+                    }
+                },
+            };
             let known: HashSet<String> = haves.into_iter().collect();
             let mut all_needed = Vec::new();
             for want in &wants {
                 let hash = ObjectHash::from_hex(want.clone());
-                let needed = crate::network::transport::walk_commit_graph(&store, &hash, &known)?;
+                let needed = crate::network::transport::walk_commit_graph_depth(
+                    &store, &hash, &known, depth,
+                )?;
                 for h in needed {
                     let s = h.as_str().to_string();
                     if !all_needed.contains(&s) {

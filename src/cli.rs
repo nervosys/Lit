@@ -419,14 +419,26 @@ enum Commands {
         branch: Option<String>,
     },
 
-    /// Clone a repository into a new directory (from a `lit serve` or a path)
+    /// Clone a repository into a new directory (from an `ironvcs serve` or a path)
     Clone {
-        /// Repository URL: https://, ssh://, lit:// or a local path. Not a Git
-        /// remote -- use `lit import-git` for those.
+        /// Repository URL: https://, ssh://, ironvcs://, lit:// or a local path. Not a Git
+        /// remote -- use `ironvcs import-git` for those.
         url: String,
 
         /// Directory name
         directory: Option<String>,
+
+        /// Clone and checkout a specific branch instead of the remote's default branch
+        #[arg(short, long)]
+        branch: Option<String>,
+
+        /// Checkout a specific remote branch, tag, or full commit hash in detached HEAD mode
+        #[arg(long)]
+        rev: Option<String>,
+
+        /// Create a shallow clone truncated to the specified number of commits
+        #[arg(long)]
+        depth: Option<usize>,
     },
 
     /// Show configuration settings
@@ -2101,7 +2113,17 @@ fn run() {
         } => run!(commands::push::execute(remote, branch, force)),
         Commands::Pull { remote, branch } => run!(commands::pull::execute(remote, branch)),
         Commands::Fetch { remote, branch } => run!(commands::fetch::execute(remote, branch)),
-        Commands::Clone { url, directory } => run!(commands::clone::execute(url, directory)),
+        Commands::Clone {
+            url,
+            directory,
+            branch,
+            rev,
+            depth,
+        } => run!(commands::clone::execute_with_options(
+            url,
+            directory,
+            commands::clone::CloneOptions { branch, rev, depth },
+        )),
         Commands::Config { command } => run!(commands::config::execute(command.map(to_lib_config))),
         Commands::Diff {
             staged,

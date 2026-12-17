@@ -840,13 +840,19 @@ fn build_commands() -> Vec<CommandDef> {
                 ex("Add remote", "ironvcs remote add origin smb://server/repo", serde_json::json!({"command": "add", "name": "origin", "url": "smb://server/repo"})),
             ],
             vec!["push", "pull", "fetch"], vec!["init", "clone"], true, true),
-        cmd("clone", "Clone Repository", "collaboration", "Clone a remote repository into a new local directory (LAN only)",
+        cmd("clone", "Clone Repository", "collaboration", "Clone a remote repository into a new local directory (supports --branch, --rev, and shallow --depth)",
             vec![
-                param("url", "string", "Repository URL (must be LAN)", true, None),
+                param("url", "string", "Repository URL or local path", true, None),
                 param("directory", "string", "Destination directory name", false, None),
+                param("branch", "string", "Clone and checkout a specific branch instead of the remote default", false, None),
+                param("rev", "string", "Checkout a specific remote branch, tag, or full commit hash in detached HEAD mode", false, None),
+                param("depth", "integer", "Create a shallow clone truncated to at most this many commits (>= 1)", false, None),
             ],
-            "CloneResponse", vec!["Creates new directory", "Downloads all objects and refs"], vec![],
-            vec![ex("Clone", "ironvcs clone smb://server/repo myrepo", serde_json::json!({"url": "smb://server/repo", "directory": "myrepo"}))],
+            "CloneResponse", vec!["Creates new directory", "Downloads objects and refs"], vec![],
+            vec![
+                ex("Clone", "ironvcs clone https://server.example/repo myrepo", serde_json::json!({"url": "https://server.example/repo", "directory": "myrepo"})),
+                ex("Shallow single-branch clone", "ironvcs clone https://server.example/repo myrepo --branch release --depth 1", serde_json::json!({"url": "https://server.example/repo", "directory": "myrepo", "branch": "release", "depth": 1})),
+            ],
             vec!["status", "log", "checkout"], vec![], false, false),
         cmd("fetch", "Fetch Remote", "collaboration", "Download objects and refs from a remote without merging",
             vec![

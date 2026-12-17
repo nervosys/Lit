@@ -6,7 +6,7 @@
 use crate::core::{Object, ObjectHash};
 use crate::storage::ObjectStore;
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -137,46 +137,146 @@ pub fn resolve_path(url: &str) -> Result<PathBuf, String> {
     Ok(canonical)
 }
 
-/// Find all objects reachable from a commit (commits, trees, blobs)
+/// Find all objects reachable from a commit (commits, trees, blobs).
 pub fn walk_commit_graph(
     store: &ObjectStore,
     start: &ObjectHash,
     known: &HashSet<String>,
 ) -> Result<Vec<ObjectHash>, String> {
-    let mut to_visit = vec![start.clone()];
-    let mut visited: HashSet<String> = known.clone();
+    walk_commit_graph_depth(store, start, known, None)
+}
+
+/// Find all objects reachable from `start`, optionally bounding commit ancestry
+/// to `max_depth` commits (shallow clone semantics).
+///
+/// When `max_depth` is `Some(d)` (`d >= 1`), BFS traversal ensures each
+/// reachable commit within `d` commits of `start` downloads its full tree,
+/// blob, and chunk closure while stopping before the parents of commits at
+/// depth `d`.
+pub fn walk_commit_graph_depth(
+    store: &ObjectStore,
+    start: &ObjectHash,
+    known: &HashSet<String>,
+    max_depth: Option<usize>,
+) -> Result<Vec<ObjectHash>, String> {
+    if max_depth == Some(0) {
+        return Err("Clone depth must be at least 1".to_string());
+    }
+
+    let mut queue: VecDeque<(ObjectHash, Option<usize>)> = VecDeque::new();
+    queue.push_back((start.clone(), max_depth));
+
+    // Track visited non-commit objects and best remaining depth per commit.
+    let mut visited_non_commit: HashSet<String> = known.clone();
+    let mut best_commit_rem: HashMap<String, usize> = HashMap::new();
+    let mut emitted: HashSet<String> = known.clone();
     let mut result = Vec::new();
 
-    while let Some(hash) = to_visit.pop() {
-        if visited.contains(hash.as_str()) {
+    while let Some((hash, rem)) = queue.pop_front() {
+        let key = hash.as_str();
+        if known.contains(key) {
             continue;
         }
-        visited.insert(hash.as_str().to_string());
+        if rem.is_none() && visited_non_commit.contains(key) {
+            continue;
+        }
+        if let Some(cur_rem) = rem {
+            if best_commit_rem
+                .get(key)
+                .is_some_and(|&prev| prev >= cur_rem)
+            {
+                continue;
+            }
+        }
 
         let obj = store.read(&hash)?;
-        result.push(hash.clone());
+        if emitted.insert(key.to_string()) {
+            result.push(hash.clone());
+        }
 
         match &obj {
             Object::Commit(commit) => {
-                to_visit.push(commit.tree.clone());
-                for parent in &commit.parents {
-                    to_visit.push(parent.clone());
+                if let Some(cur_rem) = rem {
+                    best_commit_rem.insert(key.to_string(), cur_rem);
+                } else {
+                    visited_non_commit.insert(key.to_string());
+                }
+
+                // Every included commit requires its complete tree/blob closure.
+                queue.push_back((commit.tree.clone(), None));
+
+                match rem {
+                    None => {
+                        for parent in &commit.parents {
+                            queue.push_back((parent.clone(), None));
+                        }
+                    }
+                    Some(r) if r > 1 => {
+                        for parent in &commit.parents {
+                            queue.push_back((parent.clone(), Some(r - 1)));
+                        }
+                    }
+                    Some(_) => {
+                        // Shallow boundary reached: do not traverse parents.
+                    }
                 }
             }
             Object::Tree(tree) => {
+                visited_non_commit.insert(key.to_string());
                 for entry in &tree.entries {
-                    to_visit.push(entry.hash.clone());
+                    queue.push_back((entry.hash.clone(), None));
                 }
             }
             Object::Tag(tag) => {
-                to_visit.push(tag.target.clone());
+                if let Some(cur_rem) = rem {
+                    best_commit_rem.insert(key.to_string(), cur_rem);
+                } else {
+                    visited_non_commit.insert(key.to_string());
+                }
+                queue.push_back((tag.target.clone(), rem));
             }
-            Object::Model(model) => to_visit.extend(model.chunks.iter().cloned()),
-            Object::Blob(_) | Object::Chunk(_) => {}
+            Object::Model(model) => {
+                visited_non_commit.insert(key.to_string());
+                for chunk in &model.chunks {
+                    queue.push_back((chunk.clone(), None));
+                }
+            }
+            Object::Blob(_) | Object::Chunk(_) => {
+                visited_non_commit.insert(key.to_string());
+            }
         }
     }
 
     Ok(result)
+}
+
+/// Read shallow boundary commit hashes recorded in `<metadata_dir>/shallow`.
+pub fn read_shallow_commits(repo_path: &Path) -> HashSet<String> {
+    let path = crate::core::layout::metadata_dir(repo_path).join("shallow");
+    let Ok(content) = fs::read_to_string(path) else {
+        return HashSet::new();
+    };
+    content
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Record shallow boundary commit hashes in `<metadata_dir>/shallow`.
+pub fn write_shallow_commits(repo_path: &Path, commits: &[String]) -> Result<(), String> {
+    let path = crate::core::layout::metadata_dir(repo_path).join("shallow");
+    if commits.is_empty() {
+        let _ = fs::remove_file(&path);
+        return Ok(());
+    }
+    let mut unique: Vec<&str> = commits.iter().map(String::as_str).collect();
+    unique.sort_unstable();
+    unique.dedup();
+    let mut body = unique.join("\n");
+    body.push('\n');
+    fs::write(&path, body).map_err(|e| format!("Failed to write shallow file: {}", e))
 }
 
 /// Copy objects from source store to destination store, skipping those already present
@@ -494,6 +594,17 @@ impl RemoteRepo {
         local_store: &ObjectStore,
         wants: &[String],
     ) -> Result<Vec<ObjectHash>, String> {
+        self.negotiate_download_with_depth(local_store, wants, None)
+    }
+
+    /// Negotiate which objects need to be transferred with an optional commit
+    /// ancestry depth limit (`Some(d)` for shallow clones, `d >= 1`).
+    pub fn negotiate_download_with_depth(
+        &self,
+        local_store: &ObjectStore,
+        wants: &[String],
+        depth: Option<usize>,
+    ) -> Result<Vec<ObjectHash>, String> {
         match self {
             RemoteRepo::File { path } => {
                 let remote_store = ObjectStore::new(path);
@@ -501,7 +612,7 @@ impl RemoteRepo {
                 let mut all = Vec::new();
                 for want in wants {
                     let hash = ObjectHash::from_hex(want.clone());
-                    let needed = walk_commit_graph(&remote_store, &hash, &known)?;
+                    let needed = walk_commit_graph_depth(&remote_store, &hash, &known, depth)?;
                     for h in needed {
                         if !all.iter().any(|x: &ObjectHash| x.as_str() == h.as_str()) {
                             all.push(h);
@@ -513,17 +624,33 @@ impl RemoteRepo {
             RemoteRepo::Http { base_url, token } => {
                 let known = collect_known_hashes_from_store(local_store);
                 let haves: Vec<String> = known.into_iter().collect();
-                crate::network::https::negotiate_http(base_url, wants, &haves, token.as_deref())
+                crate::network::https::negotiate_http_with_depth(
+                    base_url,
+                    wants,
+                    &haves,
+                    depth,
+                    token.as_deref(),
+                )
             }
             RemoteRepo::Ssh { pipe } => {
                 let known = collect_known_hashes_from_store(local_store);
                 let haves: Vec<String> = known.into_iter().collect();
-                crate::network::ssh::negotiate_ssh(&mut pipe.borrow_mut(), wants, &haves)
+                crate::network::ssh::negotiate_ssh_with_depth(
+                    &mut pipe.borrow_mut(),
+                    wants,
+                    &haves,
+                    depth,
+                )
             }
             RemoteRepo::Lit { conn } => {
                 let known = collect_known_hashes_from_store(local_store);
                 let haves: Vec<String> = known.into_iter().collect();
-                crate::network::lit_protocol::negotiate_lit(&mut conn.borrow_mut(), wants, &haves)
+                crate::network::lit_protocol::negotiate_lit_with_depth(
+                    &mut conn.borrow_mut(),
+                    wants,
+                    &haves,
+                    depth,
+                )
             }
         }
     }

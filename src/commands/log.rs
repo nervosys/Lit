@@ -50,6 +50,7 @@ pub fn execute_at(
     };
 
     let current_branch = get_current_branch(&repo_root).ok();
+    let shallow = crate::network::transport::read_shallow_commits(&repo_root);
 
     // Walk commit history
     let mut truncated: Option<String> = None;
@@ -73,7 +74,16 @@ pub fn execute_at(
                     break;
                 }
 
-                current = commit.parents[0].clone();
+                let next = commit.parents[0].clone();
+                if shallow.contains(current.as_str()) && !store.exists(&next) {
+                    truncated = Some(format!(
+                        "shallow clone boundary reached at {} (older commits were not fetched)",
+                        current.short()
+                    ));
+                    break;
+                }
+
+                current = next;
             }
             Ok(_) => return Err("Expected commit object".into()),
             // Say that the history stops here and why, rather than returning

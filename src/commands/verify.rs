@@ -511,6 +511,7 @@ fn verify_dag(
     // See the note in `verify_refs`: an unreadable ref store reported a
     // connected DAG of zero commits.
     let heads = list_refs(repo_root, "heads")?;
+    let shallow = crate::network::transport::read_shallow_commits(repo_root);
 
     let mut visited = std::collections::HashSet::new();
     let mut missing_parents = Vec::new();
@@ -521,20 +522,41 @@ fn verify_dag(
         walk_commit_dag(
             store,
             hash,
+            &shallow,
             &mut visited,
             &mut missing_parents,
             &mut unreadable_commits,
         );
     }
 
+    // Detached HEAD repositories (e.g. `clone --rev <commit>`) may have no local branch refs.
+    if heads.is_empty() {
+        if let Ok(head_hash) = crate::core::refs::read_head(repo_root) {
+            walk_commit_dag(
+                store,
+                &head_hash,
+                &shallow,
+                &mut visited,
+                &mut missing_parents,
+                &mut unreadable_commits,
+            );
+        }
+    }
+
     if missing_parents.is_empty() && unreadable_commits.is_empty() {
+        let shallow_note = if shallow.is_empty() {
+            String::new()
+        } else {
+            format!("; shallow boundary at {} commit(s)", shallow.len())
+        };
         return Ok(VerifyResult {
             check: "dag_connectivity".to_string(),
             status: "ok".to_string(),
             details: Some(format!(
-                "DAG is connected ({} commits reachable from {} head(s))",
+                "DAG is connected ({} commits reachable from {} head(s){})",
                 visited.len(),
-                heads.len()
+                heads.len(),
+                shallow_note
             )),
         });
     }
@@ -595,6 +617,7 @@ fn verify_dag(
 fn walk_commit_dag(
     store: &ObjectStore,
     hash: &str,
+    shallow: &std::collections::HashSet<String>,
     visited: &mut std::collections::HashSet<String>,
     missing: &mut Vec<String>,
     unreadable: &mut Vec<String>,
@@ -609,8 +632,8 @@ fn walk_commit_dag(
             for parent in &commit.parents {
                 let parent_str = parent.to_string();
                 if store.exists(parent) {
-                    walk_commit_dag(store, &parent_str, visited, missing, unreadable);
-                } else {
+                    walk_commit_dag(store, &parent_str, shallow, visited, missing, unreadable);
+                } else if !shallow.contains(hash) {
                     missing.push(parent_str);
                 }
             }
