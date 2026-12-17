@@ -2048,7 +2048,7 @@ dependencies = [
 
 [[package]]
 name = "ironvcs"
-version = "4.1.1"
+version = "4.2.0"
 dependencies = [
  "blake3",
  "byteorder",
@@ -2321,7 +2321,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "lit-gui"
-version = "4.1.1"
+version = "4.2.0"
 dependencies = [
  "ironvcs",
  "serde",

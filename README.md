@@ -353,8 +353,8 @@ keys, and added/removed/modified tensors (dtype, shape, size, offset). Malformed
 or unsupported headers fall back gracefully to chunk-only diffing. Resolve
 divergent model edits by choosing a complete file.
 
-Upgrade clients and servers to 4.1.1 or later before adding models (and to the
-current release for FastCDC manifests). Earlier blobs remain readable. Older
+Upgrade clients and servers to 4.2.0 or later before adding FastCDC models
+(4.1.1+ for legacy fixed-chunk models). Earlier blobs remain readable. Older
 clients cannot read new manifests or chunks. Checkout needs temporary space for
 the reconstructed files. Git export writes ordinary blobs. For very large
 transfers prefer a local file remote because HTTP request size and rate limits

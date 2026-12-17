@@ -38,7 +38,7 @@
   </div>
 
   <div class="status-right">
-    <span class="status-item">IronVCS v4.1.1</span>
+    <span class="status-item">IronVCS v4.2.0</span>
   </div>
 </footer>
 

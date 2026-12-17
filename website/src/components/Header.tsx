@@ -26,7 +26,7 @@ export function Header() {
           <div className="flex items-baseline gap-2">
             <span className="font-bold text-lg tracking-tight text-[var(--fg)]">IronVCS</span>
             <span className="hidden sm:inline font-mono text-[10px] tracking-widest uppercase text-[var(--muted)]">
-              v4.1.1
+              v4.2.0
             </span>
           </div>
         </Link>
