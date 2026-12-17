@@ -166,4 +166,110 @@ fn test_search_commit_messages_no_commits() {
 
     let response = result.unwrap();
     assert_eq!(response.total, 0, "Should find no matches with no commits");
+    assert!(response.truncated.is_none());
+}
+
+#[test]
+fn test_search_messages_reports_truncation_on_corrupt_ancestor() {
+    use ironvcs::response::CommandResponse;
+
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    create_file(temp.path(), "f1.txt", "v1");
+    ironvcs::commands::add::execute(vec!["f1.txt".to_string()]).unwrap();
+    let c1 = ironvcs::commands::commit::execute("Fix root bug".to_string(), None).unwrap();
+
+    create_file(temp.path(), "f2.txt", "v2");
+    ironvcs::commands::add::execute(vec!["f2.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("Fix tip bug".to_string(), None).unwrap();
+
+    super::test_helpers::corrupt_loose_object(temp.path(), &c1.hash);
+
+    let resp = ironvcs::commands::search::execute("Fix".to_string(), true, None, 100).unwrap();
+    assert_eq!(
+        resp.total, 1,
+        "should still return matches before the break"
+    );
+    let why = resp
+        .truncated
+        .as_deref()
+        .expect("message search must report truncation when an ancestor is unreadable");
+    assert!(
+        why.contains(&c1.hash),
+        "truncation should name corrupt commit: {}",
+        why
+    );
+    assert!(resp
+        .human_readable()
+        .contains("warning: these search results are incomplete"));
+}
+
+#[test]
+fn test_search_metadata_reports_truncation_on_corrupt_ancestor() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    let meta = Some(serde_json::json!({ "team": "infra" }));
+    create_file(temp.path(), "f1.txt", "v1");
+    ironvcs::commands::add::execute(vec!["f1.txt".to_string()]).unwrap();
+    let c1 = ironvcs::commands::commit::execute_at_with_metadata(
+        temp.path().to_path_buf(),
+        "first".to_string(),
+        None,
+        meta.clone(),
+    )
+    .unwrap();
+
+    create_file(temp.path(), "f2.txt", "v2");
+    ironvcs::commands::add::execute(vec!["f2.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute_at_with_metadata(
+        temp.path().to_path_buf(),
+        "second".to_string(),
+        None,
+        meta,
+    )
+    .unwrap();
+
+    super::test_helpers::corrupt_loose_object(temp.path(), &c1.hash);
+
+    let resp = ironvcs::commands::search::execute(
+        String::new(),
+        false,
+        Some("team=infra".to_string()),
+        100,
+    )
+    .unwrap();
+    assert_eq!(resp.total, 1);
+    let why = resp
+        .truncated
+        .as_deref()
+        .expect("metadata search must report truncation when an ancestor is unreadable");
+    assert!(why.contains(&c1.hash));
+}
+
+#[test]
+fn test_search_refuses_unreadable_head_instead_of_reporting_zero_matches() {
+    let temp = init_test_repo();
+    create_commit(temp.path(), "f1.txt", "v1", "Fix something");
+
+    // Corrupt HEAD with invalid UTF-8 so `read_head` fails for a non-absent reason
+    fs::write(temp.path().join(".ironvcs").join("HEAD"), [0xff, 0xfe]).unwrap();
+
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    assert!(
+        ironvcs::commands::search::execute("Fix".to_string(), true, None, 100).is_err(),
+        "message search must refuse when HEAD cannot be read"
+    );
+    assert!(
+        ironvcs::commands::search::execute(
+            String::new(),
+            false,
+            Some("team=infra".to_string()),
+            100
+        )
+        .is_err(),
+        "metadata search must refuse when HEAD cannot be read"
+    );
 }

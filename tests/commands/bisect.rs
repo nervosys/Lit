@@ -81,3 +81,58 @@ fn test_bisect_good_bad_marks() {
     }));
     assert!(result.is_ok(), "Mark bad should succeed");
 }
+
+#[test]
+fn test_bisect_refuses_corrupt_intermediate_commit() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    let hash1 = add_and_commit(&temp, "f1.txt", "v1", "commit 1");
+    let hash2 = add_and_commit(&temp, "f1.txt", "v2", "commit 2");
+    let hash3 = add_and_commit(&temp, "f1.txt", "v3", "commit 3");
+
+    ironvcs::commands::bisect::execute(Some(ironvcs::BisectCommands::Start)).unwrap();
+    ironvcs::commands::bisect::execute(Some(ironvcs::BisectCommands::Good { commit: hash1 }))
+        .unwrap();
+
+    // Corrupt the middle commit; bisect must refuse instead of shortening the range
+    super::test_helpers::corrupt_loose_object(temp.path(), &hash2);
+
+    let err =
+        ironvcs::commands::bisect::execute(Some(ironvcs::BisectCommands::Bad { commit: hash3 }))
+            .expect_err("bisect must refuse when an intermediate commit is unreadable");
+    assert_eq!(err.error_code(), "REPO_CORRUPT");
+}
+
+#[test]
+fn test_bisect_refuses_corrupt_marked_commit() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    let hash1 = add_and_commit(&temp, "f1.txt", "v1", "commit 1");
+    super::test_helpers::corrupt_loose_object(temp.path(), &hash1);
+
+    ironvcs::commands::bisect::execute(Some(ironvcs::BisectCommands::Start)).unwrap();
+    let err =
+        ironvcs::commands::bisect::execute(Some(ironvcs::BisectCommands::Bad { commit: hash1 }))
+            .expect_err("bisect must refuse when the marked commit itself is corrupt");
+    assert_eq!(err.error_code(), "REPO_CORRUPT");
+}
+
+#[test]
+fn test_bisect_refuses_good_not_ancestor_of_bad() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    let hash1 = add_and_commit(&temp, "f1.txt", "v1", "commit 1");
+    let hash2 = add_and_commit(&temp, "f1.txt", "v2", "commit 2");
+
+    ironvcs::commands::bisect::execute(Some(ironvcs::BisectCommands::Start)).unwrap();
+    // Reversed order: good is newer than bad
+    ironvcs::commands::bisect::execute(Some(ironvcs::BisectCommands::Good { commit: hash2 }))
+        .unwrap();
+    let err =
+        ironvcs::commands::bisect::execute(Some(ironvcs::BisectCommands::Bad { commit: hash1 }))
+            .expect_err("bisect must refuse when good is not an ancestor of bad");
+    assert_eq!(err.error_code(), "INVALID_INPUT");
+}

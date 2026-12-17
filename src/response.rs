@@ -1430,6 +1430,10 @@ pub struct BlameLineInfo {
 pub struct BlameResponse {
     pub file: String,
     pub lines: Vec<BlameLineInfo>,
+    /// Why the blame walk stopped short, when an ancestor commit could not be
+    /// read. Absent when the history was walked completely.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<String>,
 }
 
 impl CommandResponse for BlameResponse {
@@ -1446,6 +1450,9 @@ impl CommandResponse for BlameResponse {
                 line.line_number,
                 line.content
             ));
+        }
+        if let Some(ref why) = self.truncated {
+            out.push_str(&format!("\nwarning: this blame is incomplete -- {}\n", why));
         }
         out
     }
@@ -1684,6 +1691,10 @@ pub struct SearchResponse {
     pub match_type: String,
     pub matches: Vec<SearchMatch>,
     pub total: usize,
+    /// Why a history search stopped short, when a commit object could not be
+    /// read. Absent when the search completed cleanly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<String>,
 }
 
 impl CommandResponse for SearchResponse {
@@ -1713,6 +1724,12 @@ impl CommandResponse for SearchResponse {
                     out.push_str(&format!("  {}\n", m.content.trim()));
                 }
             }
+        }
+        if let Some(ref why) = self.truncated {
+            out.push_str(&format!(
+                "\nwarning: these search results are incomplete -- {}\n",
+                why
+            ));
         }
         out
     }

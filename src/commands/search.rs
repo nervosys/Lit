@@ -111,7 +111,22 @@ fn search_file_contents(
         match_type: "content".to_string(),
         matches,
         total,
+        truncated: None,
     })
+}
+
+fn read_head_for_search(repo_root: &Path) -> Result<Option<String>, crate::errors::LitError> {
+    match read_head(repo_root) {
+        Ok(h) => Ok(Some(h)),
+        Err(e) if crate::network::transport::ref_error_means_absent(&e) => Ok(None),
+        Err(e) => Err(format!(
+            "HEAD could not be read ({}), so the commit history could not be searched. \
+             Refusing rather than reporting 0 matches: no commits and an unreadable HEAD \
+             are different answers.",
+            e
+        )
+        .into()),
+    }
 }
 
 fn search_commit_messages(
@@ -123,21 +138,28 @@ fn search_commit_messages(
     let query_lower = query.to_lowercase();
     let mut matches = Vec::new();
 
-    let head = match read_head(repo_root) {
-        Ok(h) => h,
-        Err(_) => {
-            return Ok(SearchResponse {
-                query: query.to_string(),
-                match_type: "message".to_string(),
-                matches: Vec::new(),
-                total: 0,
-            })
-        }
+    let Some(head) = read_head_for_search(repo_root)? else {
+        return Ok(SearchResponse {
+            query: query.to_string(),
+            match_type: "message".to_string(),
+            matches: Vec::new(),
+            total: 0,
+            truncated: None,
+        });
     };
 
+    let mut truncated: Option<String> = None;
+    let mut visited = std::collections::HashSet::new();
     let mut current = Some(head);
     while let Some(hash) = current {
         if matches.len() >= max_results {
+            break;
+        }
+        if !visited.insert(hash.clone()) {
+            truncated = Some(format!(
+                "the search stopped at {} because a cycle was detected in commit ancestry",
+                hash
+            ));
             break;
         }
         let hash_obj = ObjectHash::from_hex(hash.clone());
@@ -158,7 +180,20 @@ fn search_commit_messages(
                 }
                 current = commit.parents.first().map(|p| p.to_string());
             }
-            _ => break,
+            Ok(_) => {
+                truncated = Some(format!(
+                    "the search stopped at {} because that object is not a commit",
+                    hash
+                ));
+                break;
+            }
+            Err(e) => {
+                truncated = Some(format!(
+                    "the search stopped at {} because that object could not be read: {}",
+                    hash, e
+                ));
+                break;
+            }
         }
     }
 
@@ -168,6 +203,7 @@ fn search_commit_messages(
         match_type: "message".to_string(),
         matches,
         total,
+        truncated,
     })
 }
 
@@ -184,21 +220,28 @@ fn search_metadata(
 
     let mut matches = Vec::new();
 
-    let head = match read_head(repo_root) {
-        Ok(h) => h,
-        Err(_) => {
-            return Ok(SearchResponse {
-                query: filter.to_string(),
-                match_type: "metadata".to_string(),
-                matches: Vec::new(),
-                total: 0,
-            })
-        }
+    let Some(head) = read_head_for_search(repo_root)? else {
+        return Ok(SearchResponse {
+            query: filter.to_string(),
+            match_type: "metadata".to_string(),
+            matches: Vec::new(),
+            total: 0,
+            truncated: None,
+        });
     };
 
+    let mut truncated: Option<String> = None;
+    let mut visited = std::collections::HashSet::new();
     let mut current = Some(head);
     while let Some(hash) = current {
         if matches.len() >= max_results {
+            break;
+        }
+        if !visited.insert(hash.clone()) {
+            truncated = Some(format!(
+                "the search stopped at {} because a cycle was detected in commit ancestry",
+                hash
+            ));
             break;
         }
         let hash_obj = ObjectHash::from_hex(hash.clone());
@@ -223,7 +266,20 @@ fn search_metadata(
                 }
                 current = commit.parents.first().map(|p| p.to_string());
             }
-            _ => break,
+            Ok(_) => {
+                truncated = Some(format!(
+                    "the search stopped at {} because that object is not a commit",
+                    hash
+                ));
+                break;
+            }
+            Err(e) => {
+                truncated = Some(format!(
+                    "the search stopped at {} because that object could not be read: {}",
+                    hash, e
+                ));
+                break;
+            }
         }
     }
 
@@ -233,5 +289,6 @@ fn search_metadata(
         match_type: "metadata".to_string(),
         matches,
         total,
+        truncated,
     })
 }

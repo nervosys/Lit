@@ -95,3 +95,16 @@ pub fn paths_in_commit(repo_root: &Path, commit_hash: &str) -> Vec<String> {
     paths.sort();
     paths
 }
+
+/// Overwrite a loose object file on disk with invalid bytes so `ObjectStore::read`
+/// fails with a read/parse error. IronVCS shards loose objects by the first 4
+/// hex characters (`objects/<hash[..4]>/<hash[4..]>`, see `ObjectStore::object_path`).
+pub fn corrupt_loose_object(repo_root: &Path, hash: &str) {
+    let path = repo_root
+        .join(".ironvcs")
+        .join("objects")
+        .join(&hash[..4])
+        .join(&hash[4..]);
+    assert!(path.exists(), "expected loose object at {}", path.display());
+    std::fs::write(&path, b"corrupt object bytes").unwrap();
+}

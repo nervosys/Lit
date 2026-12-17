@@ -35,6 +35,8 @@ pub fn execute(file: String) -> Result<BlameResponse, crate::errors::LitError> {
 
     // Simple blame: walk history, for each commit check if file exists and has same content
     let mut unblamed: Vec<usize> = (0..lines.len()).collect();
+    let mut visited = std::collections::HashSet::new();
+    let mut truncated: Option<String> = None;
     let mut current_hash = head_hash;
 
     loop {
@@ -42,10 +44,55 @@ pub fn execute(file: String) -> Result<BlameResponse, crate::errors::LitError> {
             break;
         }
 
+        if !visited.insert(current_hash.clone()) {
+            truncated = Some(format!(
+                "history stopped at {} because a cycle was detected in commit ancestry",
+                current_hash
+            ));
+            break;
+        }
+
         let hash = ObjectHash::from_hex(current_hash.clone());
         let commit = match store.read(&hash) {
             Ok(Object::Commit(c)) => c,
-            _ => break,
+            Ok(_) => {
+                truncated = Some(format!(
+                    "history stopped at {} because that object is not a commit",
+                    current_hash
+                ));
+                break;
+            }
+            Err(e) => {
+                truncated = Some(format!(
+                    "history stopped at {} because that object could not be read: {}",
+                    current_hash, e
+                ));
+                break;
+            }
+        };
+
+        // Read the first parent commit before attributing lines to `commit`.
+        // Treating an unreadable parent as `None` would make every line look
+        // newly introduced by `commit` and misattribute the whole file.
+        let parent_commit = match commit.parents.first() {
+            Some(parent_hash) => match store.read(parent_hash) {
+                Ok(Object::Commit(parent)) => Some(parent),
+                Ok(_) => {
+                    truncated = Some(format!(
+                        "history stopped at parent {} of {} because that object is not a commit",
+                        parent_hash, current_hash
+                    ));
+                    break;
+                }
+                Err(e) => {
+                    truncated = Some(format!(
+                        "history stopped at parent {} of {} because that object could not be read: {}",
+                        parent_hash, current_hash, e
+                    ));
+                    break;
+                }
+            },
+            None => None,
         };
 
         // Get file content at this commit
@@ -53,13 +100,9 @@ pub fn execute(file: String) -> Result<BlameResponse, crate::errors::LitError> {
             let commit_lines: Vec<&str> = file_content.lines().collect();
 
             // Check parent to see which lines were introduced by this commit
-            let parent_content = commit.parents.first().and_then(|parent_hash| {
-                if let Ok(Object::Commit(parent)) = store.read(parent_hash) {
-                    get_file_at_commit(&store, &parent.tree, &file)
-                } else {
-                    None
-                }
-            });
+            let parent_content = parent_commit
+                .as_ref()
+                .and_then(|parent| get_file_at_commit(&store, &parent.tree, &file));
 
             let parent_lines: Vec<&str> = parent_content
                 .as_deref()
@@ -92,21 +135,22 @@ pub fn execute(file: String) -> Result<BlameResponse, crate::errors::LitError> {
         match commit.parents.first() {
             Some(parent) => current_hash = parent.to_string(),
             None => {
-                // Root commit — attribute remaining lines
-                if let Ok(Object::Commit(c)) = store.read(&hash) {
-                    for &idx in &unblamed {
-                        blame[idx].commit_hash =
-                            hash.as_str()[..16.min(hash.as_str().len())].to_string();
-                        blame[idx].author = c.author.clone();
-                        blame[idx].timestamp = c.timestamp;
-                    }
+                // Root commit — attribute remaining lines using the commit already in hand
+                for &idx in &unblamed {
+                    blame[idx].commit_hash = current_hash[..16.min(current_hash.len())].to_string();
+                    blame[idx].author = commit.author.clone();
+                    blame[idx].timestamp = commit.timestamp;
                 }
                 break;
             }
         }
     }
 
-    Ok(BlameResponse { file, lines: blame })
+    Ok(BlameResponse {
+        file,
+        lines: blame,
+        truncated,
+    })
 }
 
 fn get_file_at_commit(

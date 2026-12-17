@@ -71,6 +71,23 @@ fn bisect_mark(
         commit.to_string()
     };
 
+    // Refuse immediately if the marked commit itself cannot be read.
+    match store.read(&ObjectHash::from_hex(hash.clone())) {
+        Ok(Object::Commit(_)) => {}
+        Ok(_) => {
+            return Err(crate::errors::LitError::Repository(format!(
+                "Cannot bisect: object {} is not a commit",
+                hash
+            )));
+        }
+        Err(e) => {
+            return Err(crate::errors::LitError::Repository(format!(
+                "Cannot bisect: commit {} could not be read ({})",
+                hash, e
+            )));
+        }
+    }
+
     if is_good {
         state.good.push(hash.clone());
     } else {
@@ -160,29 +177,69 @@ fn collect_commits_between(
     bad: &str,
     good: &str,
 ) -> Result<Vec<String>, crate::errors::LitError> {
+    // Verify `good` itself is a readable commit before walking.
+    match store.read(&ObjectHash::from_hex(good.to_string())) {
+        Ok(Object::Commit(_)) => {}
+        Ok(_) => {
+            return Err(crate::errors::LitError::Repository(format!(
+                "Cannot bisect: good target {} is not a commit",
+                good
+            )));
+        }
+        Err(e) => {
+            return Err(crate::errors::LitError::Repository(format!(
+                "Cannot bisect: good commit {} could not be read ({})",
+                good, e
+            )));
+        }
+    }
+
     let mut commits = Vec::new();
+    let mut visited = std::collections::HashSet::new();
     let mut current = bad.to_string();
 
     loop {
         if current == good {
-            break;
+            return Ok(commits);
+        }
+
+        if !visited.insert(current.clone()) {
+            return Err(crate::errors::LitError::Repository(format!(
+                "Cannot bisect: cycle detected in commit history at {}",
+                current
+            )));
         }
 
         let hash = ObjectHash::from_hex(current.clone());
         let commit = match store.read(&hash) {
             Ok(Object::Commit(c)) => c,
-            _ => break,
+            Ok(_) => {
+                return Err(crate::errors::LitError::Repository(format!(
+                    "Cannot bisect: object {} is not a commit",
+                    current
+                )));
+            }
+            Err(e) => {
+                return Err(crate::errors::LitError::Repository(format!(
+                    "Cannot bisect: commit {} could not be read ({}). Refusing rather than \
+                     truncating the bisect range and naming the wrong commit.",
+                    current, e
+                )));
+            }
         };
 
         commits.push(current);
 
         match commit.parents.first() {
             Some(p) => current = p.to_string(),
-            None => break,
+            None => {
+                return Err(crate::errors::LitError::InvalidInput(format!(
+                    "Cannot bisect: good commit {} is not an ancestor of bad commit {}",
+                    good, bad
+                )));
+            }
         }
     }
-
-    Ok(commits)
 }
 
 fn load_bisect_state(repo_root: &std::path::Path) -> Result<BisectState, crate::errors::LitError> {

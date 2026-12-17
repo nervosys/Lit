@@ -442,22 +442,16 @@ literal, and it should have a test pinning it -- which both of these now do.
 
 ### What is left of the shape
 
-Fixed here: `find_merge_base` (both frontiers), `is_ancestor`,
+Fixed originally: `find_merge_base` (both frontiers), `is_ancestor`,
 `walk_commit_dag`, and `converge --dry-run`'s `.unwrap_or(false)`.
 
-Still open, verified by the greps above as of this commit -- six sites in three
-commands, and note the line numbers drift, so re-grep rather than trusting
-these:
+Resolved on 2026-12-17 (zero code hits remain for either grep across `src/`):
 
-| Site | Idiom | Consequence |
+| Site | Resolution | Regression tests |
 | --- | --- | --- |
-| `bisect.rs:174` | `_ => break` | The commit range is silently short, so bisect can name a culprit that is merely the last commit it could read. It should refuse. |
-| `blame.rs:48`, `:57`, `:96` | `_ => break`, `if let Ok` ×2 | Lines go unattributed rather than misattributed, which is the mildest of the set -- but `blame` says nothing about having stopped. |
-| `search.rs:161`, `:226` | `_ => break` | Results are silently truncated. Wants a `truncated` field, copying `log.rs:55`, plus the `read_head` → `total: 0` path. |
-
-My own earlier note on this had `bisect.rs:158` and `blame.rs:40`, and claimed
-one site in `blame` where there are three. Both were stale within a day. The
-grep is the record; a line number in prose is a snapshot.
+| `bisect.rs` (`collect_commits_between` & `bisect_mark`) | Refuses with `REPO_CORRUPT` on any unreadable/non-commit object (including marked commits and intermediate ancestors), detects cycles, and refuses with `INVALID_INPUT` when `good` is not an ancestor of `bad`. | `tests/commands/bisect.rs` |
+| `blame.rs` (3 sites: head walk, parent read, redundant root re-read) | Adds `truncated: Option<String>` to `BlameResponse` (with `--human` warning), stops on unreadable/non-commit objects and cycles, and reuses the already-read root `commit`. Note that the swallowed parent read turned out worse than unattributed lines: treating an unreadable parent as `None` misattributed the file's lines to the child commit; stopping before attributing prevents that. | `tests/commands/blame.rs` |
+| `search.rs` (message & metadata walks + both `read_head` paths) | Adds `truncated: Option<String>` to `SearchResponse` (matching `LogResponse`) on unreadable/non-commit objects and cycles, and propagates non-absent `read_head` failures instead of returning `total: 0`. | `tests/commands/search.rs` |
 
 Also open and worth saying out loud: **`converge` had no tests at all** before
 this commit, and it is the only merge path in the tool with no human looking at
