@@ -3565,6 +3565,7 @@ mod documented_command_tests {
     fn doc_files() -> Vec<std::path::PathBuf> {
         let mut files = vec![
             std::path::PathBuf::from("README.md"),
+            std::path::PathBuf::from("README.zh-CN.md"),
             std::path::PathBuf::from("CONTRIBUTING.md"),
         ];
         if let Ok(entries) = std::fs::read_dir("docs") {
