@@ -2022,6 +2022,8 @@ impl CommandResponse for ExportGitResponse {
 pub struct GcResponse {
     pub objects_packed: u64,
     pub packs_created: u64,
+    #[serde(default)]
+    pub packs_retired: u64,
     pub loose_removed: u64,
     pub bytes_saved: u64,
     pub message: String,
@@ -2032,14 +2034,18 @@ impl CommandResponse for GcResponse {
         "gc"
     }
     fn human_readable(&self) -> String {
-        format!(
+        let mut out = format!(
             "{}\n  Objects packed: {}\n  Packs created: {}\n  Loose removed: {}\n  Bytes saved: {}",
             self.message,
             self.objects_packed,
             self.packs_created,
             self.loose_removed,
             self.bytes_saved
-        )
+        );
+        if self.packs_retired > 0 {
+            out.push_str(&format!("\n  Packs retired: {}", self.packs_retired));
+        }
+        out
     }
 }
 

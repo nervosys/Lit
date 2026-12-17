@@ -436,7 +436,7 @@ ironvcs lfs migrate [--threshold N]      # 将已有大文件迁移到 LFS
 
 ```bash
 ironvcs verify                                    # 完整仓库完整性校验
-ironvcs gc                                        # 垃圾回收 —— 打包松散对象
+ironvcs gc [--repack]                             # 垃圾回收 —— 增量打包并合并清理旧 pack
 ironvcs import-git <source>                       # 从 Git 仓库导入
 ironvcs export-git <destination>                  # 导出为 Git 格式
 ironvcs rotate-key [--new-passphrase-file <path>] # 轮换加密口令

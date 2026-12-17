@@ -319,16 +319,27 @@ but it would be the same kind.
   every `gc` re-packs the entire repository and leaves the previous pack. It
   now reports loose bytes replaced by pack bytes.
 
-### Still open, deliberately out of scope here
+### Resolved on 2026-12-17: incremental packing, pack retirement, and collision-free pack naming
 
-`objects_packed` counts the whole repository on every run, and old packs are
-never removed. Both follow from `store.list()` including packed objects
-(`storage/objects.rs:187-189`). They are packing-strategy changes --
-incremental packing and pack retirement -- and do not belong in a commit about
-not losing data. Note also that pack names are second-resolution
-(`pack-%Y%m%d%H%M%S`, `gc.rs:55`), so two runs inside one second write the same
-filename and `fs::write` overwrites; fixing that means changing the naming
-scheme.
+Previously `objects_packed` counted the whole repository on every run, old packs
+were never removed, and pack filenames used 1-second resolution
+(`pack-%Y%m%d%H%M%S`), overwriting earlier packs when two runs happened within
+the same second.
+
+Now resolved and pinned by five regression tests in `tests/commands/gc.rs`:
+
+- `ObjectStore::list_loose()` enumerates loose objects separately from packed
+  objects, so `gc` packs incrementally (skipping already-packed objects unless
+  their containing pack fails CRC verification, and returning cleanly with 0
+  packs created when no loose objects exist).
+- `unique_pack_paths` uses millisecond UTC timestamps plus a 32-bit random
+  suffix (with on-disk collision probing), eliminating sub-second overwrites.
+- `gc --repack` (`gc::execute_with_options(true)`) and automatic consolidation
+  at `PACK_CONSOLIDATION_THRESHOLD` (4 packs) consolidate all existing packs
+  into one freshly CRC-verified pack and retire superseded packs (removing
+  `.idx` before `.pack`) only after verification succeeds; if any existing pack
+  is corrupt/unreadable, consolidation aborts and leaves every existing pack
+  untouched.
 
 ---
 

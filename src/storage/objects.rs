@@ -198,16 +198,9 @@ impl ObjectStore {
         Arc::clone(&self.encryption)
     }
 
-    /// List all objects
-    pub fn list(&self) -> Result<Vec<ObjectHash>, String> {
+    /// List only loose objects stored under `objects/` (excluding packed objects).
+    pub fn list_loose(&self) -> Result<Vec<ObjectHash>, String> {
         let mut objects = Vec::new();
-
-        // Packed objects have no loose file to walk, so take them from the pack
-        // indexes. A hash can appear in both if a pack was written but the loose
-        // copy not yet removed, so the two sets are de-duplicated at the end.
-        for hash in crate::storage::pack::load_all(&self.packs_dir).into_keys() {
-            objects.push(ObjectHash::from_hex(hash));
-        }
 
         if !self.objects_dir.exists() {
             return Ok(objects);
@@ -236,6 +229,22 @@ impl ObjectStore {
                     }
                 }
             }
+        }
+
+        objects.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        objects.dedup_by(|a, b| a.as_str() == b.as_str());
+        Ok(objects)
+    }
+
+    /// List all objects (both packed and loose).
+    pub fn list(&self) -> Result<Vec<ObjectHash>, String> {
+        let mut objects = self.list_loose()?;
+
+        // Packed objects have no loose file to walk, so take them from the pack
+        // indexes. A hash can appear in both if a pack was written but the loose
+        // copy not yet removed, so the two sets are de-duplicated at the end.
+        for hash in crate::storage::pack::load_all(&self.packs_dir).into_keys() {
+            objects.push(ObjectHash::from_hex(hash));
         }
 
         objects.sort_by(|a, b| a.as_str().cmp(b.as_str()));

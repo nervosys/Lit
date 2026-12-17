@@ -279,3 +279,197 @@ fn gc_verifies_the_pack_before_it_deletes_the_loose_objects() {
         "nothing was removed, so this test did not exercise the path it claims to"
     );
 }
+
+fn pack_index_files(repo: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let packs = ironvcs::core::layout::metadata_dir(repo).join("packs");
+    let mut idx: Vec<std::path::PathBuf> = fs::read_dir(&packs)
+        .expect("packs directory missing")
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("idx"))
+        .collect();
+    idx.sort();
+    idx
+}
+
+#[test]
+fn gc_is_idempotent_when_no_loose_objects_exist() {
+    let temp = TempDir::new().unwrap();
+    ironvcs::commands::init::execute(false, Some(temp.path().to_str().unwrap().to_string()))
+        .unwrap();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+    commit_a_few_files(temp.path());
+
+    let first = ironvcs::commands::gc::execute().unwrap();
+    assert!(first.objects_packed > 0);
+    assert_eq!(first.packs_created, 1);
+    let (pack_before, idx_before) = sole_pack(temp.path());
+
+    // Running gc again with no new loose objects must not rewrite or duplicate the pack.
+    let second = ironvcs::commands::gc::execute().unwrap();
+    assert_eq!(second.objects_packed, 0);
+    assert_eq!(second.packs_created, 0);
+    assert_eq!(second.packs_retired, 0);
+    assert_eq!(second.loose_removed, 0);
+
+    let (pack_after, idx_after) = sole_pack(temp.path());
+    assert_eq!(pack_before, pack_after);
+    assert_eq!(idx_before, idx_after);
+}
+
+#[test]
+fn gc_packs_incrementally_and_avoids_subsecond_filename_collisions() {
+    let temp = TempDir::new().unwrap();
+    ironvcs::commands::init::execute(false, Some(temp.path().to_str().unwrap().to_string()))
+        .unwrap();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    // First commit + gc
+    fs::write(temp.path().join("a.txt"), "alpha\n").unwrap();
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("first".to_string(), None).unwrap();
+
+    let store = ironvcs::storage::ObjectStore::new(temp.path());
+    let first_loose_count = store.list_loose().unwrap().len() as u64;
+    let r1 = ironvcs::commands::gc::execute().unwrap();
+    assert_eq!(r1.objects_packed, first_loose_count);
+    assert_eq!(r1.packs_created, 1);
+    assert_eq!(store.list_loose().unwrap().len(), 0);
+
+    // Second commit + gc immediately (typically within the same second)
+    fs::write(temp.path().join("b.txt"), "beta\n").unwrap();
+    ironvcs::commands::add::execute(vec!["b.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("second".to_string(), None).unwrap();
+
+    let second_loose_count = store.list_loose().unwrap().len() as u64;
+    assert!(second_loose_count > 0);
+    let r2 = ironvcs::commands::gc::execute().unwrap();
+
+    // Incremental: only the newly added loose objects are packed, not the whole repo.
+    assert_eq!(
+        r2.objects_packed, second_loose_count,
+        "second gc should pack only new loose objects ({}), not re-pack existing packs",
+        second_loose_count
+    );
+    assert_eq!(r2.packs_created, 1);
+    assert_eq!(r2.packs_retired, 0);
+    assert_eq!(
+        pack_index_files(temp.path()).len(),
+        2,
+        "back-to-back gc runs must produce distinct pack filenames rather than overwriting"
+    );
+
+    // Every object across both packs remains listed, readable, and valid.
+    let all = store.list().unwrap();
+    assert_eq!(all.len() as u64, first_loose_count + second_loose_count);
+    for hash in &all {
+        assert!(
+            store.read(hash).is_ok(),
+            "object {} should remain readable after incremental gc",
+            hash.short()
+        );
+    }
+    assert!(ironvcs::commands::verify::execute().unwrap().valid);
+}
+
+#[test]
+fn gc_repack_consolidates_and_retires_superseded_packs() {
+    let temp = TempDir::new().unwrap();
+    ironvcs::commands::init::execute(false, Some(temp.path().to_str().unwrap().to_string()))
+        .unwrap();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    for i in 0..2 {
+        let name = format!("f{}.txt", i);
+        fs::write(temp.path().join(&name), format!("body {}\n", i)).unwrap();
+        ironvcs::commands::add::execute(vec![name]).unwrap();
+        ironvcs::commands::commit::execute(format!("commit {}", i), None).unwrap();
+        ironvcs::commands::gc::execute().unwrap();
+    }
+    assert_eq!(pack_index_files(temp.path()).len(), 2);
+
+    let store = ironvcs::storage::ObjectStore::new(temp.path());
+    let expected = store.list().unwrap();
+
+    let repacked = ironvcs::commands::gc::execute_with_options(true).unwrap();
+    assert_eq!(repacked.packs_created, 1);
+    assert_eq!(repacked.packs_retired, 2);
+    assert_eq!(repacked.objects_packed as usize, expected.len());
+    assert!(repacked.message.contains("checksum"));
+
+    // Only the single consolidated pack remains on disk.
+    let (_pack, idx) = sole_pack(temp.path());
+    assert!(ironvcs::storage::pack::verify_pack_crcs(&idx)
+        .unwrap()
+        .is_intact());
+
+    for hash in &expected {
+        assert!(store.read(hash).is_ok());
+    }
+    assert!(ironvcs::commands::verify::execute().unwrap().valid);
+}
+
+#[test]
+fn gc_auto_consolidates_at_threshold_and_retires_old_packs() {
+    let temp = TempDir::new().unwrap();
+    ironvcs::commands::init::execute(false, Some(temp.path().to_str().unwrap().to_string()))
+        .unwrap();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    let threshold = ironvcs::commands::gc::PACK_CONSOLIDATION_THRESHOLD;
+    let mut last_resp = None;
+    for i in 0..threshold {
+        let name = format!("batch_{}.txt", i);
+        fs::write(temp.path().join(&name), format!("payload {}\n", i)).unwrap();
+        ironvcs::commands::add::execute(vec![name]).unwrap();
+        ironvcs::commands::commit::execute(format!("batch {}", i), None).unwrap();
+        last_resp = Some(ironvcs::commands::gc::execute().unwrap());
+    }
+
+    let last = last_resp.unwrap();
+    assert_eq!(
+        last.packs_retired, threshold as u64,
+        "hitting PACK_CONSOLIDATION_THRESHOLD should consolidate and retire all {} packs",
+        threshold
+    );
+
+    // Consolidated down to a single verified pack.
+    let (_pack, idx) = sole_pack(temp.path());
+    assert!(ironvcs::storage::pack::verify_pack_crcs(&idx)
+        .unwrap()
+        .is_intact());
+    assert!(ironvcs::commands::verify::execute().unwrap().valid);
+}
+
+#[test]
+fn gc_repack_does_not_retire_packs_when_an_existing_pack_is_corrupt() {
+    let temp = TempDir::new().unwrap();
+    ironvcs::commands::init::execute(false, Some(temp.path().to_str().unwrap().to_string()))
+        .unwrap();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    for i in 0..2 {
+        let name = format!("keep_{}.txt", i);
+        fs::write(temp.path().join(&name), format!("data {}\n", i)).unwrap();
+        ironvcs::commands::add::execute(vec![name]).unwrap();
+        ironvcs::commands::commit::execute(format!("commit {}", i), None).unwrap();
+        ironvcs::commands::gc::execute().unwrap();
+    }
+
+    let before_indices = pack_index_files(temp.path());
+    assert_eq!(before_indices.len(), 2);
+
+    // Corrupt the first pack so consolidation cannot read its objects.
+    flip_last_byte(&before_indices[0].with_extension("pack"));
+
+    let err = ironvcs::commands::gc::execute_with_options(true)
+        .expect_err("repack must refuse when an existing pack cannot be read");
+    assert!(!err.to_string().is_empty());
+
+    // Neither old pack may be deleted when consolidation fails.
+    let after_indices = pack_index_files(temp.path());
+    assert_eq!(
+        before_indices, after_indices,
+        "failed consolidation must leave all existing packs untouched"
+    );
+}

@@ -741,8 +741,12 @@ enum Commands {
     },
 
     // --- Phase 5: Performance ---
-    /// Garbage collection - pack loose objects
-    Gc,
+    /// Garbage collection - pack loose objects (and consolidate packs with --repack)
+    Gc {
+        /// Consolidate existing packs into a single verified pack and retire superseded packs
+        #[arg(long)]
+        repack: bool,
+    },
 
     /// Large File Storage operations
     Lfs {
@@ -2344,7 +2348,7 @@ fn run() {
         Commands::ExportGit { destination } => run!(commands::export_git::execute(destination)),
 
         // Phase 5: Performance
-        Commands::Gc => run!(commands::gc::execute()),
+        Commands::Gc { repack } => run!(commands::gc::execute_with_options(repack)),
         Commands::Lfs { command } => match command {
             LfsCommands::Track { patterns } => run!(commands::lfs::execute_track(patterns)),
             LfsCommands::Migrate { threshold } => run!(commands::lfs::execute_migrate(threshold)),

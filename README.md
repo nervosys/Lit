@@ -489,7 +489,7 @@ ironvcs lfs migrate [--threshold N]    # Migrate existing large files to LFS
 
 ```bash
 ironvcs verify                         # Full repository integrity check
-ironvcs gc                             # Garbage collection — pack loose objects
+ironvcs gc [--repack]                  # Garbage collection — incremental pack & retire old packs
 ironvcs import-git <source>            # Import from Git repository
 ironvcs export-git <destination>       # Export to Git format
 ironvcs rotate-key [--new-passphrase-file <path>] # Rotate encryption passphrase
