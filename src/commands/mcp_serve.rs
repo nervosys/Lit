@@ -423,6 +423,9 @@ pub(crate) const UNDO_SUBCOMMANDS: [&str; 3] = ["list", "revert", "redo"];
 /// The subcommands `ironvcs_config` accepts.
 pub(crate) const CONFIG_SUBCOMMANDS: [&str; 3] = ["show", "get", "set"];
 
+/// The subcommands `ironvcs_cad` accepts.
+pub(crate) const CAD_SUBCOMMANDS: [&str; 4] = ["validate", "compare", "review", "comment"];
+
 /// Read the subcommand selector an agent sent.
 ///
 /// The published schema (generated from the ontology's parameter list) names
@@ -511,6 +514,21 @@ fn optional_id(
                 "a non-negative whole number, as reported by `undo list`",
                 value,
             )),
+        },
+    }
+}
+
+/// Read an optional non-negative whole number strictly.
+fn optional_u64(
+    args: &serde_json::Value,
+    tool: &str,
+    name: &str,
+) -> Result<Option<u64>, crate::errors::LitError> {
+    match args.get(name) {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(value) => match value.as_u64() {
+            Some(n) => Ok(Some(n)),
+            None => Err(wrong_type(tool, name, "a non-negative whole number", value)),
         },
     }
 }
@@ -671,6 +689,11 @@ pub(crate) const TOOL_COMMANDS: &[(&str, &str, &str)] = &[
         "ironvcs_schema",
         "schema",
         "Generate JSON Schema from the ontology",
+    ),
+    (
+        "ironvcs_cad",
+        "cad",
+        "Validate, compare, review, or rebuild comments for CAD bundles (model.glb + review.json v1). `command` is validate, compare, review, or comment",
     ),
 ];
 
@@ -1147,6 +1170,61 @@ fn call_tool(
             };
             Ok(schema)
         }
+        "ironvcs_cad" => {
+            let action = subcommand(args, tool, &CAD_SUBCOMMANDS)?;
+            let resp = match action {
+                "validate" => {
+                    let bundle = required_text(args, tool, "bundle")?;
+                    commands::cad::execute_validate(bundle)?
+                }
+                "compare" => {
+                    let before = required_text(args, tool, "before")?;
+                    let after = required_text(args, tool, "after")?;
+                    let out = text(args, tool, "out")?.map(str::to_string);
+                    let base_commit = text(args, tool, "base_commit")?.map(str::to_string);
+                    let head_commit = text(args, tool, "head_commit")?.map(str::to_string);
+                    let title = text(args, tool, "title")?.unwrap_or("Assembly").to_string();
+                    let no_render = flag(args, tool, "no_render")?;
+                    commands::cad::execute_compare(
+                        before,
+                        after,
+                        out,
+                        base_commit,
+                        head_commit,
+                        title,
+                        no_render,
+                    )?
+                }
+                "review" => {
+                    let bundle = required_text(args, tool, "bundle")?;
+                    let base = text(args, tool, "base")?.map(str::to_string);
+                    let head = text(args, tool, "head")?.map(str::to_string);
+                    let out = text(args, tool, "out")?.map(str::to_string);
+                    let title = text(args, tool, "title")?.unwrap_or("Assembly").to_string();
+                    let no_render = flag(args, tool, "no_render")?;
+                    let pr = optional_u64(args, tool, "pr")?;
+                    commands::cad::execute_review(bundle, base, head, out, title, no_render, pr)?
+                }
+                "comment" => {
+                    let manifest = required_text(args, tool, "manifest")?;
+                    let title = text(args, tool, "title")?.unwrap_or("Assembly").to_string();
+                    let link = text(args, tool, "link")?.map(str::to_string);
+                    let attachments = text(args, tool, "attachments")?.map(str::to_string);
+                    let missing_secret = text(args, tool, "missing_secret")?.map(str::to_string);
+                    let out = text(args, tool, "out")?.map(str::to_string);
+                    commands::cad::execute_comment(
+                        manifest,
+                        title,
+                        link,
+                        attachments,
+                        missing_secret,
+                        out,
+                    )?
+                }
+                other => unreachable!("subcommand accepted {other}"),
+            };
+            serde_json::to_value(&resp).map_err(|e| e.to_string().into())
+        }
         _ => Err(format!("Unknown tool: {}", name).into()),
     }
 }
@@ -1402,6 +1480,7 @@ mod handler_conformance_tests {
             ("ironvcs_stash", "action"),
             ("ironvcs_config", "action"),
             ("ironvcs_undo", "action"),
+            ("ironvcs_cad", "action"),
         ];
         let mut extra: Vec<String> = Vec::new();
         for tool in get_mcp_tools() {
@@ -1483,6 +1562,7 @@ mod published_schema_tests {
             ("ironvcs_stash", STASH_SUBCOMMANDS.as_slice()),
             ("ironvcs_config", CONFIG_SUBCOMMANDS.as_slice()),
             ("ironvcs_undo", UNDO_SUBCOMMANDS.as_slice()),
+            ("ironvcs_cad", CAD_SUBCOMMANDS.as_slice()),
         ] {
             let (_, cmd_id, _) = TOOL_COMMANDS
                 .iter()

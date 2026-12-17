@@ -841,6 +841,15 @@ impl LitError {
                      values",
                 ]
             }
+            LitError::General(msg)
+                if msg.starts_with("ironvcs_cad") && msg.contains("is not a subcommand") =>
+            {
+                vec![
+                    "`ironvcs_cad` takes `command`, one of: validate, compare, review, comment",
+                    "`tools/list` returns the schema for every tool, including the accepted \
+                     values",
+                ]
+            }
             LitError::General(msg) | LitError::Network(msg) | LitError::IO(msg)
                 if msg.contains("AIRGAP MODE") =>
             {
@@ -1328,6 +1337,34 @@ impl LitError {
                     "A commit is refused rather than assumed because committing asserts the transaction's work is accounted for, and an unreadable state file is not evidence of that",
                 ]
             }
+            // `reword --target` refusals (must precede the broader `is not an ancestor of`
+            // rebase arm below so `reword` emits its own branch-history advice).
+            LitError::InvalidInput(msg)
+                if msg.contains(
+                    "Target commit is not an ancestor of HEAD on the current first-parent history",
+                ) =>
+            {
+                vec![
+                    "`reword --target` can only rewrite HEAD or an ancestor on the current first-parent history",
+                    "Run `ironvcs log --oneline` to inspect commits on the current branch; nothing was changed",
+                ]
+            }
+            LitError::InvalidInput(msg)
+                if msg.contains(
+                    "Cannot reword across a merge commit between the target and HEAD",
+                ) =>
+            {
+                vec![
+                    "A merge commit lies between the target commit and HEAD, so linear replay cannot preserve the merge topology automatically",
+                    "Checkout the branch before the merge or reword commits after the merge; nothing was changed",
+                ]
+            }
+            LitError::InvalidInput(msg) if msg.contains("Target revision is not a commit") => {
+                vec![
+                    "`reword --target` requires a branch, tag, `HEAD~N`, or full commit hash pointing to a commit object",
+                    "Run `ironvcs log --oneline` to find a valid commit hash; nothing was changed",
+                ]
+            }
             // The two rebase history refusals.
             LitError::General(msg) | LitError::InvalidInput(msg)
                 if msg.contains("is not an ancestor of") =>
@@ -1399,6 +1436,70 @@ impl LitError {
                     "`ref2` needs `ref1`: a comparison has two sides and only one was given",
                     "Send both to compare two commits, or neither to diff the working tree",
                     "This used to diff the working tree and report success, so a request naming one commit was answered with a different comparison entirely",
+                ]
+            }
+            // CAD assembly review & validation refusals (`ironvcs cad`).
+            LitError::InvalidInput(msg)
+                if msg.contains("native and STEP exchange were not reconciled")
+                    || msg.contains("exchange bounds disagree")
+                    || msg.contains("exchanges must be an object") =>
+            {
+                vec![
+                    "The CAD bundle's `exchanges` block failed reconciliation (`reconciled` must be true and `worst_bbox_mm` must be in `0..=0.05` mm)",
+                    "Fix any STEP/native geometry discrepancy, re-export the bundle, and re-run `ironvcs cad validate <bundle>`",
+                ]
+            }
+            LitError::InvalidInput(msg)
+                if msg.contains("mesh bounds differ from the report")
+                    || msg.contains("mesh differs from solid list")
+                    || msg.contains("GLB is missing a named solid")
+                    || msg.contains("unexpected GLB scene")
+                    || msg.contains("unexpected body transform")
+                    || msg.contains("bad GLB array")
+                    || msg.contains("short GLB")
+                    || msg.contains("empty mesh") =>
+            {
+                vec![
+                    "Each named solid in `review.json` must match a Z-up millimetre mesh in `model.glb` (root scale 0.001, X-rotation -90 deg, no extra child transforms) with per-axis bounds reconciled within 0.33 mm",
+                    "Re-export `model.glb` and `review.json` together from the same CAD revision and verify with `ironvcs cad validate <bundle>`",
+                ]
+            }
+            LitError::InvalidInput(msg)
+                if msg.contains("duplicate JSON field")
+                    || msg.contains("Invalid JSON:")
+                    || msg.contains("Trailing JSON data:")
+                    || msg.contains("unsupported bundle")
+                    || msg.contains("owners do not match solids")
+                    || msg.contains("Bundle missing")
+                    || msg.contains("expected a regular file")
+                    || msg.contains("bad wall")
+                    || msg.contains(" has unexpected fields ")
+                    || msg.contains(" is missing ") =>
+            {
+                vec![
+                    "A CAD bundle must contain regular, non-symlink `review.json` (version 1, strict JSON with no duplicate keys or unexpected fields) and `model.glb` files",
+                    "Run `ironvcs cad validate <bundle>` to verify the bundle structure before comparing or reviewing",
+                ]
+            }
+            LitError::InvalidInput(msg)
+                if msg.contains("invalid attachment URL")
+                    || msg.contains("incomplete attachments")
+                    || msg.contains("invalid run link")
+                    || msg.contains("invalid commit revision")
+                    || msg.contains("unsupported manifest version")
+                    || msg.contains("Invalid review manifest:")
+                    || msg.contains("Invalid attachments JSON:")
+                    || msg.contains("oversize review") =>
+            {
+                vec![
+                    "PR review comments are rebuilt strictly from a validated `manifest.json`; attachment URLs must use `https://github.com/user-attachments/assets/<uuid>` and cover every rendered frame",
+                    "Check `manifest.json` and the attachments map, or pass `--missing-secret` for a text-only fallback comment",
+                ]
+            }
+            LitError::InvalidInput(msg) if msg.contains("Head commit has no parent; specify") => {
+                vec![
+                    "The head revision is a root commit with no parent to compare against",
+                    "Pass `--base <ref>` to name an explicit base revision for `ironvcs cad review`",
                 ]
             }
             // The native-transport scheme refusal. Before this arm the
@@ -2351,6 +2452,10 @@ mod mcp_subcommand_tests {
             (
                 "ironvcs_undo",
                 crate::commands::mcp_serve::UNDO_SUBCOMMANDS.as_slice(),
+            ),
+            (
+                "ironvcs_cad",
+                crate::commands::mcp_serve::CAD_SUBCOMMANDS.as_slice(),
             ),
         ] {
             let err = crate::errors::LitError::General(format!(

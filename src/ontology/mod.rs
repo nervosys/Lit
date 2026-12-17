@@ -336,6 +336,18 @@ fn build_capabilities() -> Vec<Capability> {
              (so commit messages), packs, the index, refs and HEAD; the repository config, \
              description and the encryption config itself stay in the clear by design.",
         ),
+        cap(
+            "cad-review",
+            "CAD Assembly Review & Surface Diffing",
+            "Pure-Rust validation, comparison, orthographic surface-diff PNG rendering, and \
+             trust-boundary Markdown PR comment rebuilding for committed CAD bundles \
+             (`model.glb` + `review.json` v1). Enforces 0.33 mm GLB-to-report bounding-box \
+             reconciliation, <= 0.05 mm STEP/native exchange gates, order-independent SHA-256 \
+             triangle-set mesh signatures, 2x supersampled coral/teal/gray renders (0.001 mm \
+             ray display threshold), cylinder-wall topology checks, assembly context x-ray \
+             views, and 24-viewpoint detail close-ups with zero external CAD kernel or browser \
+             dependencies.",
+        ),
     ]
 }
 
@@ -1174,6 +1186,37 @@ fn build_commands() -> Vec<CommandDef> {
             "OntologyResponse", vec![], vec![],
             vec![ex("Get ontology", "ironvcs ontology", serde_json::json!({}))],
             vec![], vec![], true, true),
+        // CAD assembly review
+        cmd("cad", "CAD Assembly Review", "review",
+            "Validate, compare, review, or rebuild trust-boundary PR comments for committed CAD bundles (`model.glb` + `review.json` v1) in pure Rust",
+            vec![
+                param("command", "string", "CAD subcommand: validate, compare, review, or comment", true, None),
+                param("bundle", "string", "Path to CAD bundle directory (validate) or repo-relative bundle path (review)", false, None),
+                param("before", "string", "Base CAD bundle directory (compare)", false, None),
+                param("after", "string", "Revised CAD bundle directory (compare)", false, None),
+                param("manifest", "string", "Path to manifest.json (comment)", false, None),
+                param("base", "string", "Base branch, ref, or commit hash (review)", false, None),
+                param("head", "string", "Head branch, ref, or commit hash (review)", false, None),
+                param("base_commit", "string", "40/128/192-char hex base commit hash (compare)", false, None),
+                param("head_commit", "string", "40/128/192-char hex head commit hash (compare)", false, None),
+                param("out", "string", "Output directory for manifest/PNGs/comment (compare/review) or Markdown file path (comment)", false, None),
+                param("title", "string", "Review heading title (compare, review, comment)", false, None),
+                param("no_render", "boolean", "Skip orthographic PNG surface-diff rendering (compare, review)", false, None),
+                param("pr", "integer", "Local IronVCS pull request ID to update with the CAD review comment (review)", false, None),
+                param("link", "string", "Optional HTTPS CI run or artifact URL (comment)", false, None),
+                param("attachments", "string", "Path to JSON file mapping PNG filenames to GitHub user-attachment URLs (comment)", false, None),
+                param("missing_secret", "string", "Missing secret name to explain in a text-only fallback comment (comment)", false, None),
+            ],
+            "CadResponse",
+            vec!["May write manifest.json, comment.md, and surface-diff PNGs to `out`", "When `pr` is provided on `review`, inserts or updates the `<!-- cad-ci -->` PR comment"],
+            vec!["Bundle must contain valid `review.json` v1 and reconciled `model.glb`"],
+            vec![
+                ex("Validate a CAD bundle", "ironvcs cad validate cad/wheel", serde_json::json!({"command": "validate", "bundle": "cad/wheel"})),
+                ex("Compare two CAD bundles", "ironvcs cad compare before/ after/ --out review-out --title Wheel", serde_json::json!({"command": "compare", "before": "before/", "after": "after/", "out": "review-out", "title": "Wheel"})),
+                ex("Review committed CAD changes on a PR", "ironvcs cad review cad/wheel --pr 1 --out review-out", serde_json::json!({"command": "review", "bundle": "cad/wheel", "pr": 1, "out": "review-out"})),
+                ex("Rebuild Markdown comment from manifest", "ironvcs cad comment review-out/manifest.json --title Wheel", serde_json::json!({"command": "comment", "manifest": "review-out/manifest.json", "title": "Wheel"})),
+            ],
+            vec!["pr"], vec!["commit", "snapshot"], true, true),
     ]
 }
 
@@ -1349,6 +1392,17 @@ fn build_workflows() -> Vec<Workflow> {
                 wstep(3, "snapshot", "Create encrypted commits (passphrase via --passphrase or IRONVCS_PASSPHRASE)", false),
                 wstep(4, "rotate-key", "Periodically rotate encryption passphrase", true),
                 wstep(5, "verify", "Verify encrypted integrity", true),
+            ],
+        },
+        Workflow {
+            id: "cad-review".to_string(),
+            name: "CAD Assembly Review".to_string(),
+            description: "Validate a committed CAD bundle, render surface-diff PNGs between revisions, and post or rebuild the PR review comment".to_string(),
+            agent_optimized: true,
+            steps: vec![
+                wstep(1, "cad validate", "Validate review.json v1, exchanges gate (<= 0.05 mm), and 0.33 mm GLB bbox reconciliation", false),
+                wstep(2, "cad review", "Compare committed base/head bundles, render surface-diff PNGs, and upsert local PR review comment", false),
+                wstep(3, "cad comment", "Rebuild trust-boundary Markdown comment from manifest.json and validated attachment URLs", true),
             ],
         },
     ]

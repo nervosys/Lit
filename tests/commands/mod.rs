@@ -38,6 +38,7 @@ mod remote;
 mod reset;
 mod resolve;
 mod revert;
+mod reword;
 mod rotate_key;
 mod sandbox;
 mod search;

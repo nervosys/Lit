@@ -3176,10 +3176,13 @@ cheapest way to tell them apart is to run the fastest test in the same file.
 Found while connecting the configuration and fixing the rewrite paths, none
 of them fixed:
 
-- **`reword --target <commit>` is accepted and ignored.** The parameter is
-  `_target` in `reword::execute`, so the command rewords HEAD whatever is
-  passed and reports success. A flag that silently does nothing is worse
-  than one that errors.
+- ~~**`reword --target <commit>` is accepted and ignored.**~~ **Resolved (2026-12-17):**
+  `reword::execute` now resolves `--target <rev>` via `core::revision::resolve`,
+  walks first-parent history from `HEAD` to the target, rewrites the target
+  commit with the new message, and replays all descendant commits on top while
+  preserving trees, authors, and metadata. Non-ancestors and intervening merge
+  commits are refused cleanly with curated `suggestions()` and no ref movement
+  (pinned by `tests/commands/reword.rs`).
 - **`squash` discards the metadata of every commit it folds in.** Unlike the
   rewrite paths this is not an oversight to patch: there is no single source
   commit, so taking the newest, the oldest or the union are all defensible.

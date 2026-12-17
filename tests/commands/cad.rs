@@ -8,8 +8,9 @@ use ironvcs::cad::review::{compare_bundles, run_review, upsert_pr_cad_comment, R
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
 /// Build a closed, outward-normal axis-aligned box mesh in millimetres.
@@ -719,4 +720,237 @@ fn cad_review_compares_committed_ironvcs_revisions_and_upserts_pr_comment() {
     assert!(noop.groups.is_empty());
     let noop_md = build_comment(&noop, "Wheel", None, None, None).unwrap();
     assert!(noop_md.contains("No changes detected in named solid bounds, bores or mesh triangles."));
+}
+
+#[test]
+fn cad_cli_refusals_surface_actionable_suggestions_through_binary() {
+    let temp = TempDir::new().unwrap();
+    let bracket = make_box_mesh("bracket", [0.0, 0.0, 0.0], [10.0, 4.0, 2.0]);
+
+    // 1. Exchanges reconciliation refusal reaches the caller with curated suggestions
+    let bad_ex_dir = temp.path().join("bad-ex");
+    write_bundle_dir(
+        &bad_ex_dir,
+        &json!({
+            "version": 1,
+            "solids": { "bracket": { "bounds": { "min": [0, 0, 0], "max": [10, 4, 2] }, "holes": [] } },
+            "owners": { "bracket": "frame" },
+            "exchanges": { "reconciled": false, "worst_bbox_mm": 0.0 }
+        }),
+        std::slice::from_ref(&bracket),
+    );
+    let out_ex = Command::new(env!("CARGO_BIN_EXE_ironvcs"))
+        .args(["cad", "validate", bad_ex_dir.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!out_ex.status.success());
+    let err_ex: Value = serde_json::from_slice(&out_ex.stderr).unwrap();
+    assert_eq!(err_ex["error"]["code"], "INVALID_INPUT");
+    let sugg_ex = err_ex["error"]["suggestions"].to_string();
+    assert!(
+        sugg_ex.contains("0..=0.05"),
+        "expected exchanges suggestion, got: {sugg_ex}"
+    );
+
+    // 2. GLB 0.33 mm bbox mismatch refusal reaches the caller with curated suggestions
+    let bad_glb_dir = temp.path().join("bad-glb");
+    let shifted = make_box_mesh("bracket", [0.0, 0.0, 0.0], [10.8, 4.0, 2.0]);
+    write_bundle_dir(
+        &bad_glb_dir,
+        &json!({
+            "version": 1,
+            "solids": { "bracket": { "bounds": { "min": [0, 0, 0], "max": [10, 4, 2] }, "holes": [] } },
+            "owners": { "bracket": "frame" }
+        }),
+        &[shifted],
+    );
+    let out_glb = Command::new(env!("CARGO_BIN_EXE_ironvcs"))
+        .args(["cad", "validate", bad_glb_dir.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!out_glb.status.success());
+    let err_glb: Value = serde_json::from_slice(&out_glb.stderr).unwrap();
+    assert_eq!(err_glb["error"]["code"], "INVALID_INPUT");
+    let sugg_glb = err_glb["error"]["suggestions"].to_string();
+    assert!(
+        sugg_glb.contains("0.33 mm"),
+        "expected GLB reconciliation suggestion, got: {sugg_glb}"
+    );
+
+    // 3. Untrusted attachment URL in `cad comment` reaches caller with curated suggestions
+    let good_dir = temp.path().join("good");
+    let after_dir = temp.path().join("after");
+    let rev_out = temp.path().join("rev-out");
+    write_bundle_dir(
+        &good_dir,
+        &json!({
+            "version": 1,
+            "solids": { "bracket": { "bounds": { "min": [0, 0, 0], "max": [10, 4, 2] }, "holes": [] } },
+            "owners": { "bracket": "frame" }
+        }),
+        std::slice::from_ref(&bracket),
+    );
+    let wider = make_box_mesh("bracket", [0.0, 0.0, 0.0], [12.0, 4.0, 2.0]);
+    write_bundle_dir(
+        &after_dir,
+        &json!({
+            "version": 1,
+            "solids": { "bracket": { "bounds": { "min": [0, 0, 0], "max": [12, 4, 2] }, "holes": [] } },
+            "owners": { "bracket": "frame" }
+        }),
+        &[wider],
+    );
+    ironvcs::commands::cad::execute_compare_with_config(
+        &good_dir,
+        &after_dir,
+        Some(rev_out.clone()),
+        Some("0".repeat(40)),
+        Some("1".repeat(40)),
+        "Frame".to_string(),
+        false,
+        fast_render_config(),
+    )
+    .unwrap();
+    let bad_att = temp.path().join("bad-att.json");
+    fs::write(
+        &bad_att,
+        json!({
+            "0-0.png": "https://evil.example/0-0.png",
+            "0-1.png": "https://evil.example/0-1.png",
+            "context.png": "https://evil.example/context.png"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let out_att = Command::new(env!("CARGO_BIN_EXE_ironvcs"))
+        .args([
+            "cad",
+            "comment",
+            rev_out.join("manifest.json").to_str().unwrap(),
+            "--attachments",
+            bad_att.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!out_att.status.success());
+    let err_att: Value = serde_json::from_slice(&out_att.stderr).unwrap();
+    assert_eq!(err_att["error"]["code"], "INVALID_INPUT");
+    let sugg_att = err_att["error"]["suggestions"].to_string();
+    assert!(
+        sugg_att.contains("https://github.com/user-attachments/assets/"),
+        "expected attachment URL policy suggestion, got: {sugg_att}"
+    );
+}
+
+#[test]
+fn cad_mcp_tool_lists_validates_and_compares_bundles_over_stdio() {
+    let temp = TempDir::new().unwrap();
+    let before_dir = temp.path().join("before");
+    let after_dir = temp.path().join("after");
+
+    let m1 = make_box_mesh("plate", [0.0, 0.0, 0.0], [10.0, 10.0, 2.0]);
+    let m2 = make_box_mesh("plate", [0.0, 0.0, 0.0], [12.0, 10.0, 2.0]);
+    write_bundle_dir(
+        &before_dir,
+        &json!({
+            "version": 1,
+            "solids": { "plate": { "bounds": { "min": [0, 0, 0], "max": [10, 10, 2] }, "holes": [] } },
+            "owners": { "plate": "chassis" }
+        }),
+        &[m1],
+    );
+    write_bundle_dir(
+        &after_dir,
+        &json!({
+            "version": 1,
+            "solids": { "plate": { "bounds": { "min": [0, 0, 0], "max": [12, 10, 2] }, "holes": [] } },
+            "owners": { "plate": "chassis" }
+        }),
+        &[m2],
+    );
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ironvcs"))
+        .args(["mcp-serve", "--stdio"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("failed to spawn ironvcs mcp-serve --stdio");
+
+    let requests = [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "ironvcs_cad",
+                "arguments": {
+                    "command": "validate",
+                    "bundle": before_dir.to_str().unwrap()
+                }
+            }
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "lit_cad",
+                "arguments": {
+                    "command": "compare",
+                    "before": before_dir.to_str().unwrap(),
+                    "after": after_dir.to_str().unwrap(),
+                    "title": "Chassis",
+                    "no_render": true
+                }
+            }
+        }),
+    ];
+
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        for req in &requests {
+            writeln!(stdin, "{}", req).unwrap();
+        }
+    }
+
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "mcp-serve exited non-zero: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let lines: Vec<Value> = stdout
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .filter(|v| v.get("jsonrpc").is_some())
+        .collect();
+    assert_eq!(lines.len(), 3, "expected 3 JSON-RPC responses: {stdout}");
+
+    // 1. tools/list advertises ironvcs_cad with required `command`
+    let tools = lines[0]["result"]["tools"].as_array().unwrap();
+    let cad_tool = tools
+        .iter()
+        .find(|t| t["name"] == "ironvcs_cad")
+        .expect("ironvcs_cad missing from tools/list");
+    let req_fields = cad_tool["inputSchema"]["required"].as_array().unwrap();
+    assert!(req_fields.iter().any(|v| v == "command"));
+
+    // 2. ironvcs_cad validate succeeds
+    let val_text = lines[1]["result"]["content"][0]["text"].as_str().unwrap();
+    let val_payload: Value = serde_json::from_str(val_text).unwrap();
+    assert_eq!(val_payload["status"], "valid");
+
+    // 3. lit_cad (legacy prefix alias) compare with no_render=true reports 1 changed solid
+    let cmp_text = lines[2]["result"]["content"][0]["text"].as_str().unwrap();
+    let cmp_payload: Value = serde_json::from_str(cmp_text).unwrap();
+    assert_eq!(cmp_payload["changed_solids"], 1);
+    assert_eq!(cmp_payload["changed_components"], 1);
+    assert!(cmp_payload["comment_markdown"]
+        .as_str()
+        .unwrap()
+        .contains("## Chassis review"));
 }

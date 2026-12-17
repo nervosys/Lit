@@ -887,12 +887,12 @@ enum Commands {
         author: Option<String>,
     },
 
-    /// Reword the message of the most recent commit
+    /// Reword the message of HEAD or an ancestor commit on the current first-parent history
     Reword {
         /// New commit message
         message: String,
 
-        /// Target commit hash (defaults to HEAD)
+        /// Target revision (branch, tag, HEAD~N, or full commit hash; defaults to HEAD)
         #[arg(long)]
         target: Option<String>,
     },
