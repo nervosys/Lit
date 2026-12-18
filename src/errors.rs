@@ -850,6 +850,24 @@ impl LitError {
                      values",
                 ]
             }
+            LitError::General(msg)
+                if msg.starts_with("ironvcs_remote") && msg.contains("is not a subcommand") =>
+            {
+                vec![
+                    "`ironvcs_remote` takes `command`, one of: add, remove, list",
+                    "`tools/list` returns the schema for every tool, including the accepted \
+                     values",
+                ]
+            }
+            LitError::General(msg)
+                if msg.starts_with("ironvcs_bisect") && msg.contains("is not a subcommand") =>
+            {
+                vec![
+                    "`ironvcs_bisect` takes `command`, one of: start, good, bad, reset",
+                    "`tools/list` returns the schema for every tool, including the accepted \
+                     values",
+                ]
+            }
             LitError::General(msg) | LitError::Network(msg) | LitError::IO(msg)
                 if msg.contains("AIRGAP MODE") =>
             {
@@ -2522,6 +2540,14 @@ mod mcp_subcommand_tests {
             (
                 "ironvcs_cad",
                 crate::commands::mcp_serve::CAD_SUBCOMMANDS.as_slice(),
+            ),
+            (
+                "ironvcs_remote",
+                crate::commands::mcp_serve::REMOTE_SUBCOMMANDS.as_slice(),
+            ),
+            (
+                "ironvcs_bisect",
+                crate::commands::mcp_serve::BISECT_SUBCOMMANDS.as_slice(),
             ),
         ] {
             let err = crate::errors::LitError::General(format!(

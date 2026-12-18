@@ -426,6 +426,12 @@ pub(crate) const CONFIG_SUBCOMMANDS: [&str; 3] = ["show", "get", "set"];
 /// The subcommands `ironvcs_cad` accepts.
 pub(crate) const CAD_SUBCOMMANDS: [&str; 4] = ["validate", "compare", "review", "comment"];
 
+/// The subcommands `ironvcs_remote` accepts.
+pub(crate) const REMOTE_SUBCOMMANDS: [&str; 3] = ["add", "remove", "list"];
+
+/// The subcommands `ironvcs_bisect` accepts.
+pub(crate) const BISECT_SUBCOMMANDS: [&str; 4] = ["start", "good", "bad", "reset"];
+
 /// Read the subcommand selector an agent sent.
 ///
 /// The published schema (generated from the ontology's parameter list) names
@@ -695,6 +701,125 @@ pub(crate) const TOOL_COMMANDS: &[(&str, &str, &str)] = &[
         "cad",
         "Validate, compare, review, or rebuild comments for CAD bundles (model.glb + review.json v1). `command` is validate, compare, review, or comment",
     ),
+    // Remote, bisect, LFS, Git interop, transactions, and swarm coordination
+    (
+        "ironvcs_remote",
+        "remote",
+        "Add, remove, or list configured remote repositories. `command` is add, remove, or list",
+    ),
+    (
+        "ironvcs_bisect",
+        "bisect",
+        "Binary search commit history to locate a regression. `command` is start, good, bad, or reset",
+    ),
+    (
+        "ironvcs_lfs_track",
+        "lfs track",
+        "Track glob patterns for Large File Storage (.ironvcsattributes / .litattributes)",
+    ),
+    (
+        "ironvcs_lfs_migrate",
+        "lfs migrate",
+        "Migrate large blobs to LFS pointer format using an optional byte threshold",
+    ),
+    (
+        "ironvcs_import_git",
+        "import-git",
+        "Import a Git repository into IronVCS format",
+    ),
+    (
+        "ironvcs_export_git",
+        "export-git",
+        "Export an IronVCS repository to a bare Git repository",
+    ),
+    (
+        "ironvcs_tx_begin",
+        "tx begin",
+        "Begin a WAL-backed transaction that records pre-transaction state for rollback",
+    ),
+    (
+        "ironvcs_tx_commit",
+        "tx commit",
+        "Commit and finalize the active transaction, discarding its write-ahead log",
+    ),
+    (
+        "ironvcs_tx_rollback",
+        "tx rollback",
+        "Abort the active transaction and replay its write-ahead log to restore prior state",
+    ),
+    (
+        "ironvcs_swarm_register",
+        "swarm register",
+        "Register an autonomous agent identity in the repository swarm",
+    ),
+    (
+        "ironvcs_swarm_list",
+        "swarm list",
+        "List registered swarm agents",
+    ),
+    (
+        "ironvcs_swarm_lease_acquire",
+        "swarm lease-acquire",
+        "Acquire an advisory file lease for a swarm agent",
+    ),
+    (
+        "ironvcs_swarm_lease_release",
+        "swarm lease-release",
+        "Release a swarm agent's advisory file lease",
+    ),
+    (
+        "ironvcs_swarm_lease_list",
+        "swarm lease-list",
+        "List active advisory file leases in the swarm",
+    ),
+];
+
+/// Ontology command IDs intentionally omitted from the MCP tool surface, each
+/// paired with the reason. Pinned by `published_schema_tests` so newly added
+/// ontology commands cannot silently drift away from MCP exposure.
+#[cfg(test)]
+const MCP_OMITTED_COMMANDS: &[(&str, &str)] = &[
+    (
+        "batch",
+        "reads streaming JSONL from stdin; MCP clients invoke tools directly over JSON-RPC",
+    ),
+    (
+        "watch",
+        "indefinite streaming filesystem event loop, not a request/response tool call",
+    ),
+    (
+        "serve",
+        "starts a long-running local HTTP/daemon server process",
+    ),
+    ("mcp-serve", "starts the MCP server itself"),
+    (
+        "server serve",
+        "starts the long-running hardened HTTP/TLS server process",
+    ),
+    (
+        "server user",
+        "host account administration; account passwords must not traverse LLM tool arguments",
+    ),
+    (
+        "server token",
+        "host machine-token administration; operator-only CLI/Admin API minting long-lived secrets",
+    ),
+    (
+        "migrate-encryption",
+        "operator-only whole-repository cryptographic migration requiring passphrase access",
+    ),
+    (
+        "rotate-key",
+        "operator-only whole-repository key rotation requiring old and new passphrases",
+    ),
+    (
+        "undo list",
+        "exposed through the unified `ironvcs_undo` tool with `command: \"list\"`",
+    ),
+    (
+        "undo revert",
+        "exposed through the unified `ironvcs_undo` tool with `command: \"revert\"`",
+    ),
 ];
 
 fn get_mcp_tools() -> Vec<McpTool> {
@@ -719,10 +844,12 @@ fn get_mcp_tools() -> Vec<McpTool> {
                             "string" | "String" => serde_json::json!({ "type": "string" }),
                             "boolean" | "bool" => serde_json::json!({ "type": "boolean" }),
                             "integer" | "usize" => serde_json::json!({ "type": "integer" }),
-                            t if t.starts_with("array<") => serde_json::json!({
-                                "type": "array",
-                                "items": { "type": "string" }
-                            }),
+                            t if t.starts_with("array<") || t.ends_with("[]") => {
+                                serde_json::json!({
+                                    "type": "array",
+                                    "items": { "type": "string" }
+                                })
+                            }
                             _ => serde_json::json!({ "type": "string" }),
                         };
                         if let Some(obj) = prop.as_object_mut() {
@@ -857,6 +984,35 @@ fn required_text<'a>(
             tool, name
         )
         .into()),
+    }
+}
+
+/// Read a required non-empty array of strings strictly.
+fn required_string_list(
+    args: &serde_json::Value,
+    tool: &str,
+    name: &str,
+) -> Result<Vec<String>, crate::errors::LitError> {
+    match args.get(name) {
+        None | Some(serde_json::Value::Null) => Err(format!(
+            "{}: `{}` is required and was not sent. `tools/list` reports which arguments \
+             each tool requires.",
+            tool, name
+        )
+        .into()),
+        Some(serde_json::Value::Array(items)) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                match item.as_str() {
+                    Some(s) => out.push(s.to_string()),
+                    None => {
+                        return Err(wrong_type(tool, name, "an array of strings", item));
+                    }
+                }
+            }
+            Ok(out)
+        }
+        Some(other) => Err(wrong_type(tool, name, "an array of strings", other)),
     }
 }
 
@@ -1232,6 +1388,103 @@ fn call_tool(
             };
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
+        "ironvcs_remote" => {
+            let action = subcommand(args, tool, &REMOTE_SUBCOMMANDS)?;
+            let remote_cmd = match action {
+                "add" => {
+                    let name = required_text(args, tool, "name")?.to_string();
+                    let url = required_text(args, tool, "url")?.to_string();
+                    Some(crate::RemoteCommands::Add { name, url })
+                }
+                "remove" => {
+                    let name = required_text(args, tool, "name")?.to_string();
+                    Some(crate::RemoteCommands::Remove { name })
+                }
+                "list" => {
+                    let verbose = flag(args, tool, "verbose")?;
+                    Some(crate::RemoteCommands::List { verbose })
+                }
+                other => unreachable!("subcommand accepted {other}"),
+            };
+            let resp = commands::remote::execute(remote_cmd)?;
+            serde_json::to_value(&resp).map_err(|e| e.to_string().into())
+        }
+        "ironvcs_bisect" => {
+            let action = subcommand(args, tool, &BISECT_SUBCOMMANDS)?;
+            let bisect_cmd = match action {
+                "start" => Some(crate::BisectCommands::Start),
+                "good" => {
+                    let commit = required_text(args, tool, "commit")?.to_string();
+                    Some(crate::BisectCommands::Good { commit })
+                }
+                "bad" => {
+                    let commit = required_text(args, tool, "commit")?.to_string();
+                    Some(crate::BisectCommands::Bad { commit })
+                }
+                "reset" => Some(crate::BisectCommands::Reset),
+                other => unreachable!("subcommand accepted {other}"),
+            };
+            let resp = commands::bisect::execute(bisect_cmd)?;
+            serde_json::to_value(&resp).map_err(|e| e.to_string().into())
+        }
+        "ironvcs_lfs_track" => {
+            let patterns = required_string_list(args, tool, "patterns")?;
+            let resp = commands::lfs::execute_track(patterns)?;
+            serde_json::to_value(&resp).map_err(|e| e.to_string().into())
+        }
+        "ironvcs_lfs_migrate" => {
+            let threshold = optional_u64(args, tool, "threshold")?;
+            let resp = commands::lfs::execute_migrate(threshold)?;
+            serde_json::to_value(&resp).map_err(|e| e.to_string().into())
+        }
+        "ironvcs_import_git" => {
+            let source = required_text(args, tool, "source")?.to_string();
+            let resp = commands::import_git::execute(source)?;
+            serde_json::to_value(&resp).map_err(|e| e.to_string().into())
+        }
+        "ironvcs_export_git" => {
+            let destination = required_text(args, tool, "destination")?.to_string();
+            let resp = commands::export_git::execute(destination)?;
+            serde_json::to_value(&resp).map_err(|e| e.to_string().into())
+        }
+        "ironvcs_tx_begin" => {
+            let resp = commands::transaction::execute_begin()?;
+            serde_json::to_value(&resp).map_err(|e| e.to_string().into())
+        }
+        "ironvcs_tx_commit" => {
+            let resp = commands::transaction::execute_commit_tx()?;
+            serde_json::to_value(&resp).map_err(|e| e.to_string().into())
+        }
+        "ironvcs_tx_rollback" => {
+            let resp = commands::transaction::execute_rollback()?;
+            serde_json::to_value(&resp).map_err(|e| e.to_string().into())
+        }
+        "ironvcs_swarm_register" => {
+            let agent_id = required_text(args, tool, "agent_id")?.to_string();
+            let resp = commands::swarm::execute_register(agent_id)?;
+            serde_json::to_value(&resp).map_err(|e| e.to_string().into())
+        }
+        "ironvcs_swarm_list" => {
+            let resp = commands::swarm::execute_list()?;
+            serde_json::to_value(&resp).map_err(|e| e.to_string().into())
+        }
+        "ironvcs_swarm_lease_acquire" => {
+            let agent_id = required_text(args, tool, "agent_id")?.to_string();
+            let path = required_text(args, tool, "path")?.to_string();
+            let duration = optional_u64(args, tool, "duration")?.unwrap_or(300);
+            let resp = commands::swarm::execute_lease_acquire(agent_id, path, duration)?;
+            serde_json::to_value(&resp).map_err(|e| e.to_string().into())
+        }
+        "ironvcs_swarm_lease_release" => {
+            let agent_id = required_text(args, tool, "agent_id")?.to_string();
+            let path = required_text(args, tool, "path")?.to_string();
+            let resp = commands::swarm::execute_lease_release(agent_id, path)?;
+            serde_json::to_value(&resp).map_err(|e| e.to_string().into())
+        }
+        "ironvcs_swarm_lease_list" => {
+            let resp = commands::swarm::execute_lease_list()?;
+            serde_json::to_value(&resp).map_err(|e| e.to_string().into())
+        }
         _ => Err(format!("Unknown tool: {}", name).into()),
     }
 }
@@ -1488,6 +1741,8 @@ mod handler_conformance_tests {
             ("ironvcs_config", "action"),
             ("ironvcs_undo", "action"),
             ("ironvcs_cad", "action"),
+            ("ironvcs_remote", "action"),
+            ("ironvcs_bisect", "action"),
         ];
         let mut extra: Vec<String> = Vec::new();
         for tool in get_mcp_tools() {
@@ -1570,6 +1825,8 @@ mod published_schema_tests {
             ("ironvcs_config", CONFIG_SUBCOMMANDS.as_slice()),
             ("ironvcs_undo", UNDO_SUBCOMMANDS.as_slice()),
             ("ironvcs_cad", CAD_SUBCOMMANDS.as_slice()),
+            ("ironvcs_remote", REMOTE_SUBCOMMANDS.as_slice()),
+            ("ironvcs_bisect", BISECT_SUBCOMMANDS.as_slice()),
         ] {
             let (_, cmd_id, _) = TOOL_COMMANDS
                 .iter()
@@ -1603,6 +1860,55 @@ mod published_schema_tests {
                     selector.description
                 );
             }
+        }
+    }
+
+    /// Reconcile the entire ontology command list against MCP tools + explicit
+    /// CLI-only omissions so adding a command to the ontology can never leave
+    /// an unnoticed gap between what agents discover and what MCP serves.
+    #[test]
+    fn every_ontology_command_is_either_exposed_or_deliberately_omitted() {
+        let exposed: std::collections::BTreeSet<&str> =
+            TOOL_COMMANDS.iter().map(|(_, cmd_id, _)| *cmd_id).collect();
+        let omitted: std::collections::BTreeSet<&str> =
+            MCP_OMITTED_COMMANDS.iter().map(|(id, _)| *id).collect();
+
+        let mut unaccounted = Vec::new();
+        for cmd in crate::ontology::get_ontology().commands {
+            if !exposed.contains(cmd.id.as_str()) && !omitted.contains(cmd.id.as_str()) {
+                unaccounted.push(cmd.id);
+            }
+        }
+        assert!(
+            unaccounted.is_empty(),
+            "these ontology commands are neither exposed by `TOOL_COMMANDS` nor justified in \
+             `MCP_OMITTED_COMMANDS`: {unaccounted:?}"
+        );
+    }
+
+    #[test]
+    fn omitted_commands_exist_and_are_disjoint_from_exposed_tools() {
+        let ontology_ids: std::collections::BTreeSet<String> = crate::ontology::get_ontology()
+            .commands
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        let exposed: std::collections::BTreeSet<&str> =
+            TOOL_COMMANDS.iter().map(|(_, cmd_id, _)| *cmd_id).collect();
+
+        for (id, reason) in MCP_OMITTED_COMMANDS {
+            assert!(
+                !reason.trim().is_empty(),
+                "omitted command `{id}` needs a reason"
+            );
+            assert!(
+                ontology_ids.contains(*id),
+                "`{id}` is listed in `MCP_OMITTED_COMMANDS` but does not exist in the ontology"
+            );
+            assert!(
+                !exposed.contains(*id),
+                "`{id}` is both exposed in `TOOL_COMMANDS` and listed in `MCP_OMITTED_COMMANDS`"
+            );
         }
     }
 }

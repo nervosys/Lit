@@ -3192,10 +3192,22 @@ of them fixed:
   rebased or amended can no longer re-export to the same Git hash, which is
   the one thing `timezone` exists for. These three are one decision about Git
   fidelity and have to move together; see `Commit::rewriting`.
-- **The MCP server exposes 31 tools against 55 ontology commands.** `lfs` is
+- ~~**The MCP server exposes 31 tools against 55 ontology commands.** `lfs` is
   among the missing, so `ai` describes commands no MCP client can call. The
   exact size of the gap has not been verified -- the two lists need
-  reconciling the way the config key spaces now are, with a test.
+  reconciling the way the config key spaces now are, with a test.~~ **Resolved
+  (2026-12-17):** Added all 14 missing operational MCP tools (`ironvcs_remote`,
+  `ironvcs_bisect`, `ironvcs_lfs_track`, `ironvcs_lfs_migrate`,
+  `ironvcs_import_git`, `ironvcs_export_git`, `ironvcs_tx_begin`,
+  `ironvcs_tx_commit`, `ironvcs_tx_rollback`, `ironvcs_swarm_register`,
+  `ironvcs_swarm_list`, `ironvcs_swarm_lease_acquire`,
+  `ironvcs_swarm_lease_release`, `ironvcs_swarm_lease_list`; 46 tools total)
+  plus `MCP_OMITTED_COMMANDS` for the 11 intentionally CLI/process/operator-only
+  or unified-alias ontology entries, pinned by
+  `every_ontology_command_is_either_exposed_or_deliberately_omitted` and
+  `omitted_commands_exist_and_are_disjoint_from_exposed_tools` in
+  `src/commands/mcp_serve.rs`. Also fixed stale ontology capability descriptions
+  for WAL-backed `transactions` and `init --encrypt`.
 - **`content_type.rs` carries a per-content-type `lfs_threshold`** written in
   dozens of literals (256 KiB to 50 MiB, `None` for many types) and read
   nowhere. Dead data that reads as authoritative.

@@ -287,17 +287,14 @@ fn build_capabilities() -> Vec<Capability> {
         cap("fips-approved-algorithms", "FIPS-Approved Algorithms", "SHA-512, AES-256-GCM, HMAC-SHA-512, PBKDF2-HMAC-SHA512, HMAC_DRBG, with secure zeroization. Not a CMVP-validated module, and legacy object IDs also use BLAKE3, which is not approved -- so this does not satisfy a control requiring FIPS-validated cryptography."),
         cap("structured-io", "Structured I/O", "All commands produce structured JSON output by default, with human-readable alternative"),
         cap("batch-mode", "Batch Operations", "Execute multiple operations from JSONL stdin with atomic and dry-run modes"),
-        // Not "with write-ahead log for crash recovery". The log type exists
-        // and the replay is written, but no command records an entry, so a
-        // rollback restores nothing. Advertising recovery here is the same
-        // class of false claim as the ML-KEM one: an agent reads this list to
-        // decide what it may rely on.
         cap(
             "transactions",
-            "Transaction Markers",
-            "Begin/commit/rollback markers that serialize concurrent writers. Rollback does \
-             NOT undo committed work: no operation records an undo log yet, so a rollback \
-             reports zero paths restored.",
+            "WAL-Backed Transactions",
+            "Begin/commit/rollback transactions with file-level write-ahead logging (WAL). \
+             Serializes writers and records pre-transaction before-images for repository \
+             metadata (index, refs, HEAD, oplog, stash, merge state) and working-tree files \
+             modified by IronVCS commands so `tx rollback` and `batch --atomic` restore prior \
+             state cleanly. Encrypted at rest when repository encryption is enabled.",
         ),
         cap("agent-metadata", "Agent Metadata", "First-class metadata field on commits for agent_id, task_id, confidence, intent, tool_versions"),
         cap("search", "Full-Text Search", "Search file contents, commit messages, and agent metadata"),
@@ -329,12 +326,13 @@ fn build_capabilities() -> Vec<Capability> {
         cap(
             "encryption-at-rest",
             "Encryption at Rest",
-            "AES-256-GCM, key derived with PBKDF2-HMAC-SHA512. OFF BY DEFAULT, and `init` has \
-             no flag to turn it on: a new repository stores everything in the clear. Enabling \
-             it is two manual steps -- set `enabled = true` in the encryption config, then run \
-             `migrate-encryption` with a passphrase available. When enabled it covers objects \
-             (so commit messages), packs, the index, refs and HEAD; the repository config, \
-             description and the encryption config itself stay in the clear by design.",
+            "AES-256-GCM, key derived with PBKDF2-HMAC-SHA512. OFF BY DEFAULT for plain \
+             `init`, or enabled from creation with `init --encrypt` (which encrypts HEAD and \
+             the index immediately). Existing unencrypted repositories can be migrated by \
+             enabling encryption in config and running `migrate-encryption` with a passphrase. \
+             When enabled it covers objects (so commit messages), packs, the index, refs, \
+             HEAD, oplog, and transaction WAL; the repository config, description, and the \
+             encryption config itself stay in the clear by design.",
         ),
         cap(
             "cad-review",
@@ -1304,20 +1302,20 @@ fn build_workflows() -> Vec<Workflow> {
             description: "Group operations with rollback support".to_string(),
             agent_optimized: true,
             steps: vec![
-                wstep(1, "tx begin", "Start a new transaction", false),
+                wstep(1, "tx begin", "Start a new WAL-backed transaction", false),
                 wstep(
                     2,
                     "add",
-                    "Perform operations. Any command works here -- `add` is named because a \
-                     step has to name a real command -- and note that the marker does not \
-                     make them reversible.",
+                    "Perform repository operations (any mutating command works; before-images \
+                     of index, refs, HEAD, oplog, stash, merge state, and modified working-tree \
+                     files are recorded in the WAL)",
                     false,
                 ),
                 wstep(
                     3,
                     "tx commit",
-                    "Clear the marker. `tx rollback` clears it too, and undoes nothing \
-                     either -- there is no rollback to fall back on.",
+                    "Finalize the transaction and discard the WAL (or run `tx rollback` to \
+                     replay the WAL in reverse and restore pre-transaction state)",
                     false,
                 ),
             ],
@@ -1409,12 +1407,17 @@ fn build_workflows() -> Vec<Workflow> {
             description: "Work with an encrypted repository using passphrase-based access".to_string(),
             agent_optimized: true,
             steps: vec![
-                wstep(1, "init", "Initialize repository", false),
+                wstep(
+                    1,
+                    "init",
+                    "Initialize repository (pass `--encrypt` with a passphrase to encrypt HEAD and the index from creation)",
+                    false,
+                ),
                 wstep(
                     2,
                     "migrate-encryption",
-                    "Enable encryption. This is NOT a `config set`: set `enabled = true` in the repository's encryption config by hand, make the passphrase available (--passphrase or IRONVCS_PASSPHRASE), then run `migrate-encryption`, which rewrites existing objects, refs, HEAD and the index. `init` cannot create an encrypted repository directly.",
-                    false,
+                    "For an existing unencrypted repository, set `enabled = true` in encryption config and run `migrate-encryption` with a passphrase to rewrite objects, refs, HEAD, and the index",
+                    true,
                 ),
                 wstep(3, "snapshot", "Create encrypted commits (passphrase via --passphrase or IRONVCS_PASSPHRASE)", false),
                 wstep(4, "rotate-key", "Periodically rotate encryption passphrase", true),
