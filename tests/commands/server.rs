@@ -178,6 +178,32 @@ fn post(url: &str, token: Option<&str>, body: serde_json::Value) -> (u16, String
     }
 }
 
+/// Status code and body of a POST with an empty body (e.g. `curl -X POST`).
+fn post_empty(url: &str, token: Option<&str>) -> (u16, String) {
+    let mut req = ureq::post(url);
+    if let Some(t) = token {
+        req = req.set("Authorization", &format!("Bearer {}", t));
+    }
+    match req.call() {
+        Ok(r) => (r.status(), r.into_string().unwrap_or_default()),
+        Err(ureq::Error::Status(code, r)) => (code, r.into_string().unwrap_or_default()),
+        Err(e) => panic!("transport error for {}: {}", url, e),
+    }
+}
+
+/// Status code and body of a PUT.
+fn put(url: &str, token: Option<&str>, body: serde_json::Value) -> (u16, String) {
+    let mut req = ureq::put(url);
+    if let Some(t) = token {
+        req = req.set("Authorization", &format!("Bearer {}", t));
+    }
+    match req.send_json(body) {
+        Ok(r) => (r.status(), r.into_string().unwrap_or_default()),
+        Err(ureq::Error::Status(code, r)) => (code, r.into_string().unwrap_or_default()),
+        Err(e) => panic!("transport error for {}: {}", url, e),
+    }
+}
+
 fn delete(url: &str, token: Option<&str>) -> u16 {
     let mut req = ureq::delete(url);
     if let Some(t) = token {
@@ -1054,4 +1080,316 @@ fn a_machine_token_tracks_owner_demotion_and_disable_immediately() {
     // Disabling `ci-bot` immediately blocks the machine token (403).
     server.cli().set_disabled("ci-bot", true).unwrap();
     assert_eq!(get(&server.url("/api/v1/auth/whoami"), Some(&token)), 403);
+}
+
+#[test]
+fn admin_api_supports_disable_enable_role_password_and_unlock_with_session_and_audit_controls() {
+    let dir = TempDir::new().unwrap();
+    let audit_path = dir.path().join("admin-actions-audit.log");
+    let audit_str = audit_path.to_string_lossy().into_owned();
+
+    let server = start(|o| {
+        o.audit_path = Some(audit_str.clone());
+        o.lockout_policy = LockoutPolicy {
+            max_attempts: 3,
+            window_secs: 900,
+            lockout_secs: 900,
+        };
+    });
+
+    let admin = login(&server, "admin1", PW_ADMIN);
+    let reader = login(&server, "read1", PW_READER);
+
+    // 1. Non-admin sessions are refused on every new admin user route (403).
+    assert_eq!(
+        get(&server.url("/api/v1/admin/users/read1"), Some(&reader)),
+        403
+    );
+    assert_eq!(
+        post_empty(
+            &server.url("/api/v1/admin/users/read1/disable"),
+            Some(&reader)
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        post_empty(
+            &server.url("/api/v1/admin/users/read1/enable"),
+            Some(&reader)
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        put(
+            &server.url("/api/v1/admin/users/read1/role"),
+            Some(&reader),
+            serde_json::json!({"role": "admin"}),
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        put(
+            &server.url("/api/v1/admin/users/read1/password"),
+            Some(&reader),
+            serde_json::json!({"password": "attempt to hijack password"}),
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        post_empty(
+            &server.url("/api/v1/admin/users/read1/unlock"),
+            Some(&reader)
+        )
+        .0,
+        403
+    );
+
+    // 2. Single-user GET returns summary without secret material; unknown user is 404.
+    let (s, body) = get_with_body(&server.url("/api/v1/admin/users/read1"), Some(&admin));
+    assert_eq!(s, 200, "body: {body}");
+    let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(parsed["user"]["username"], "read1");
+    assert_eq!(parsed["user"]["role"], "reader");
+    assert_eq!(parsed["user"]["disabled"], false);
+    assert_eq!(parsed["user"]["locked"], false);
+    assert!(!body.contains("verifier") && !body.contains("salt"));
+    assert_eq!(
+        get(&server.url("/api/v1/admin/users/ghost"), Some(&admin)),
+        404
+    );
+
+    // 3. Disable terminates open sessions immediately and blocks login; last admin stays protected.
+    let (s, body) = post_empty(
+        &server.url("/api/v1/admin/users/read1/disable"),
+        Some(&admin),
+    );
+    assert_eq!(s, 200, "disable failed: {body}");
+    let dis: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(dis["disabled"], true);
+    assert_eq!(dis["sessions_terminated"], 1);
+    assert_eq!(
+        get(&server.url("/api/v1/auth/whoami"), Some(&reader)),
+        401,
+        "API disable must terminate the user's open session immediately"
+    );
+    assert_eq!(
+        post(
+            &server.url("/api/v1/auth/login"),
+            None,
+            serde_json::json!({"username": "read1", "password": PW_READER}),
+        )
+        .0,
+        403
+    );
+    let (last_admin_s, last_admin_body) = post_empty(
+        &server.url("/api/v1/admin/users/admin1/disable"),
+        Some(&admin),
+    );
+    assert_eq!(last_admin_s, 400, "body: {last_admin_body}");
+    assert!(last_admin_body.contains("only enabled admin"));
+
+    // 4. Enable restores login.
+    let (s, body) = post_empty(
+        &server.url("/api/v1/admin/users/read1/enable"),
+        Some(&admin),
+    );
+    assert_eq!(s, 200, "enable failed: {body}");
+    let reader = login(&server, "read1", PW_READER);
+    assert_eq!(get(&server.url("/api/v1/auth/whoami"), Some(&reader)), 200);
+
+    // 5. Role update works via both PUT and POST, updates live session listing and enforcement,
+    //    and protects the last enabled admin.
+    let (s, body) = put(
+        &server.url("/api/v1/admin/users/read1/role"),
+        Some(&admin),
+        serde_json::json!({"role": "admin"}),
+    );
+    assert_eq!(s, 200, "role promotion failed: {body}");
+    let promoted: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(promoted["role"], "admin");
+    assert_eq!(promoted["sessions_updated"], 1);
+    assert_eq!(
+        get(&server.url("/api/v1/admin/users"), Some(&reader)),
+        200,
+        "promoted session should immediately hold admin privileges"
+    );
+    let (sess_s, sess_body) = get_with_body(&server.url("/api/v1/admin/sessions"), Some(&admin));
+    assert_eq!(sess_s, 200);
+    let sessions_json: serde_json::Value = serde_json::from_str(&sess_body).unwrap();
+    let read1_sess = sessions_json["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["username"] == "read1")
+        .expect("read1 session should be listed");
+    assert_eq!(read1_sess["role"], "admin");
+
+    // Demote back to contributor via POST.
+    let (s, body) = post(
+        &server.url("/api/v1/admin/users/read1/role"),
+        Some(&admin),
+        serde_json::json!({"role": "contributor"}),
+    );
+    assert_eq!(s, 200, "role demotion failed: {body}");
+    assert_eq!(
+        get(&server.url("/api/v1/admin/users"), Some(&reader)),
+        403,
+        "demoted session must lose admin privileges immediately"
+    );
+    let (who_s, who_body) = get_with_body(&server.url("/api/v1/auth/whoami"), Some(&reader));
+    assert_eq!(who_s, 200);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&who_body).unwrap()["role"],
+        "contributor"
+    );
+    // Last-admin demotion guard and invalid role rejection.
+    assert_eq!(
+        put(
+            &server.url("/api/v1/admin/users/admin1/role"),
+            Some(&admin),
+            serde_json::json!({"role": "reader"}),
+        )
+        .0,
+        400
+    );
+    assert_eq!(
+        put(
+            &server.url("/api/v1/admin/users/read1/role"),
+            Some(&admin),
+            serde_json::json!({"role": "superuser"}),
+        )
+        .0,
+        400
+    );
+    assert_eq!(
+        put(
+            &server.url("/api/v1/admin/users/read1/role"),
+            Some(&admin),
+            serde_json::json!({}),
+        )
+        .0,
+        400
+    );
+
+    // 6. Password rotation enforces policy, terminates open sessions, and never logs the secret.
+    let (weak_s, weak_body) = put(
+        &server.url("/api/v1/admin/users/read1/password"),
+        Some(&admin),
+        serde_json::json!({"password": "too short"}),
+    );
+    assert_eq!(weak_s, 400, "weak password body: {weak_body}");
+    assert!(weak_body.contains("15 characters"));
+    assert_eq!(
+        get(&server.url("/api/v1/auth/whoami"), Some(&reader)),
+        200,
+        "failed password change must not drop existing sessions"
+    );
+
+    let new_password = "a brand new very strong passphrase";
+    let (pw_s, pw_body) = post(
+        &server.url("/api/v1/admin/users/read1/password"),
+        Some(&admin),
+        serde_json::json!({"password": new_password}),
+    );
+    assert_eq!(pw_s, 200, "password update failed: {pw_body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&pw_body).unwrap()["sessions_terminated"],
+        1
+    );
+    assert_eq!(
+        get(&server.url("/api/v1/auth/whoami"), Some(&reader)),
+        401,
+        "password rotation must invalidate sessions minted under the old password"
+    );
+    assert_eq!(
+        post(
+            &server.url("/api/v1/auth/login"),
+            None,
+            serde_json::json!({"username": "read1", "password": PW_READER}),
+        )
+        .0,
+        401
+    );
+    let _fresh = login(&server, "read1", new_password);
+
+    // 7. Lockout + API unlock.
+    for _ in 0..3 {
+        let _ = post(
+            &server.url("/api/v1/auth/login"),
+            None,
+            serde_json::json!({"username": "read1", "password": "wrong password attempt"}),
+        );
+    }
+    assert_eq!(
+        post(
+            &server.url("/api/v1/auth/login"),
+            None,
+            serde_json::json!({"username": "read1", "password": new_password}),
+        )
+        .0,
+        423
+    );
+    let (_, locked_body) = get_with_body(&server.url("/api/v1/admin/users/read1"), Some(&admin));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&locked_body).unwrap()["user"]["locked"],
+        true
+    );
+
+    let (unlock_s, unlock_body) = post_empty(
+        &server.url("/api/v1/admin/users/read1/unlock"),
+        Some(&admin),
+    );
+    assert_eq!(unlock_s, 200, "unlock failed: {unlock_body}");
+    let _unlocked_session = login(&server, "read1", new_password);
+
+    // 8. Unknown actions, extra path segments, and unknown accounts return clean errors.
+    assert_eq!(
+        post_empty(&server.url("/api/v1/admin/users/read1/bogus"), Some(&admin)).0,
+        404
+    );
+    assert_eq!(
+        post_empty(
+            &server.url("/api/v1/admin/users/read1/disable/extra"),
+            Some(&admin)
+        )
+        .0,
+        404
+    );
+    assert_eq!(
+        post_empty(
+            &server.url("/api/v1/admin/users/ghost/disable"),
+            Some(&admin)
+        )
+        .0,
+        400
+    );
+
+    // 9. Every administrative change reached the audit log attributed to `admin1`,
+    //    and the plaintext password NEVER appeared in the audit log.
+    drop(server);
+    let log = std::fs::read_to_string(&audit_path).expect("audit log should exist");
+    for expected in [
+        "disable user=read1 sessions_terminated=1",
+        "enable user=read1",
+        "role user=read1 role=admin",
+        "role user=read1 role=contributor",
+        "password user=read1 sessions_terminated=1",
+        "unlock user=read1",
+    ] {
+        assert!(
+            log.contains(expected),
+            "expected audit entry `{}` in log:\n{}",
+            expected,
+            log
+        );
+    }
+    assert!(
+        !log.contains(new_password),
+        "plaintext password MUST NEVER reach the audit log:\n{}",
+        log
+    );
 }

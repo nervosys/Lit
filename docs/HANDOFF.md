@@ -3501,8 +3501,12 @@ There are at least three now, and they did not converge on their own.
 
 ### What is known-open
 
-- `disable`, `enable`, `role`, `password`, `unlock` have no API route. The CLI
-  covers them and works against a running server.
+- **Resolved (2026-12-17):** `disable`, `enable`, `role`, `password`, and
+  `unlock` are now exposed over `/api/v1/admin/users/<name>/...` (`POST` for
+  `disable`/`enable`/`unlock`, `POST|PUT` for `role`/`password`, plus `GET
+  /api/v1/admin/users/<name>`), all Admin-gated with `ACCOUNT_CHANGE` audit
+  records (passwords are never logged), live session termination on
+  `disable`/`password`, and live session role sync on `role`.
 - IronVCS's TLS is `rustls`, **not FIPS-validated**. The at-rest cryptography is.
   Both serve `https://`, so the difference is invisible from outside — which is
   why it is stated in `src/server/tls.rs` as well as in the docs.

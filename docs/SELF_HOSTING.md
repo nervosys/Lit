@@ -263,17 +263,23 @@ ironvcs server user unlock carol            # clear a lockout
 ironvcs server user remove dave             # delete
 ```
 
-The same operations, minus a few, are on the API to an `admin` session:
+The same operations are exposed on the API to an `admin` session:
 
 ```
-GET    /api/v1/admin/users
-POST   /api/v1/admin/users            {"username","password","role"}
-DELETE /api/v1/admin/users/<name>     # also terminates that account's sessions & tokens
-GET    /api/v1/admin/sessions
-GET    /api/v1/admin/tokens
-POST   /api/v1/admin/tokens           {"owner","label","role"?: "reader","expires_days"?}
-DELETE /api/v1/admin/tokens/<id>      # revoke a machine token immediately
-POST   /api/v1/admin/tokens/<id>/revoke
+GET      /api/v1/admin/users
+POST     /api/v1/admin/users                    {"username","password","role"}
+GET      /api/v1/admin/users/<name>
+DELETE   /api/v1/admin/users/<name>             # terminates sessions & revokes tokens
+POST     /api/v1/admin/users/<name>/disable     # terminates open sessions immediately
+POST     /api/v1/admin/users/<name>/enable
+POST|PUT /api/v1/admin/users/<name>/role        {"role"}
+POST|PUT /api/v1/admin/users/<name>/password    {"password"} # terminates sessions & clears lockout
+POST     /api/v1/admin/users/<name>/unlock
+GET      /api/v1/admin/sessions
+GET      /api/v1/admin/tokens
+POST     /api/v1/admin/tokens                   {"owner","label","role"?: "reader","expires_days"?}
+DELETE   /api/v1/admin/tokens/<id>              # revoke a machine token immediately
+POST     /api/v1/admin/tokens/<id>/revoke
 ```
 
 #### Machine credentials (CI runners & automated cloners)
@@ -294,14 +300,14 @@ never hold `admin`, effective privilege is capped at `min(token.role,
 owner.role)` on every request, and revoking a token or disabling/removing its
 owner takes effect on the next request without restarting the server.
 
-`disable`, `enable`, `role`, `password`, and `unlock` have no API equivalent
-yet — they are CLI-only.
-
 **Revocation takes effect immediately, including on open sessions.** Every
 request re-checks the account behind its session, so an account you disable or
 remove loses its existing session on its very next request — it does not linger
-until the idle timeout. A demotion applies the same way: the session drops to
-the account's current role rather than the one it was issued with.
+until the idle timeout. Over the API, `DELETE /api/v1/admin/users/<name>`,
+`POST /api/v1/admin/users/<name>/disable`, and
+`POST|PUT /api/v1/admin/users/<name>/password` terminate live sessions
+immediately; a role change applies on the next request and updates active
+session listings in place.
 
 Verify this yourself rather than taking it on trust; §6 step 11 below is the
 check, and it is the one an assessor runs for personnel termination.
@@ -439,7 +445,7 @@ Before a server handles CUI:
 - [ ] `~/.ironvcs/server/users.json`, the audit log, and the TLS key confirmed owner-only
 - [ ] Repository encryption configured, and `.ironvcs/HEAD` disclosure (§5.4 of the mapping) accepted or mitigated
 - [ ] `ironvcs verify` runs clean and is scheduled
-- [ ] Personnel-termination runbook uses `DELETE /api/v1/admin/users/<name>`, or restarts the server after a CLI revocation — a CLI change alone leaves open sessions alive (`docs/NIST_800-171.md` §5.0)
+- [ ] Personnel-termination runbook uses `DELETE /api/v1/admin/users/<name>`, `POST /api/v1/admin/users/<name>/disable`, or `ironvcs server user disable/remove` (`docs/NIST_800-171.md` §5.0)
 - [ ] Revocation actually tested: revoke an account, then confirm both that it cannot authenticate *and* that its existing session stopped working
 
 ---

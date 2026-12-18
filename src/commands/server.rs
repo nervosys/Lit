@@ -728,6 +728,33 @@ fn whoami_body(caller: &Caller) -> String {
     body.to_string()
 }
 
+/// Parsed route shape under `/api/v1/admin/users`.
+#[derive(Debug, PartialEq, Eq)]
+enum AdminUserRoute<'a> {
+    Collection,
+    User(&'a str),
+    Action(&'a str, &'a str),
+}
+
+/// Parse `/api/v1/admin/users` and its single-user / action sub-routes without
+/// accepting empty usernames or stray extra path segments.
+fn parse_admin_user_route(path: &str) -> Option<AdminUserRoute<'_>> {
+    if path == "/api/v1/admin/users" {
+        return Some(AdminUserRoute::Collection);
+    }
+    let rest = path.strip_prefix("/api/v1/admin/users/")?;
+    if rest.is_empty() {
+        return None;
+    }
+    match rest.split_once('/') {
+        None => Some(AdminUserRoute::User(rest)),
+        Some((user, action)) if !user.is_empty() && !action.is_empty() && !action.contains('/') => {
+            Some(AdminUserRoute::Action(user, action))
+        }
+        _ => None,
+    }
+}
+
 /// Administrative routes under `/api/v1/admin/`. Reaching here means the
 /// caller already holds `Admin`.
 fn handle_admin(
@@ -742,32 +769,400 @@ fn handle_admin(
         Ok(_) => context.recorder.record(
             ServerEvent::AccountChange,
             AuditRecord::success()
-                .subject(caller.username.clone())
+                .subject(caller.audit_subject())
                 .source(remote)
                 .object(object),
         ),
         Err(reason) => context.recorder.record(
             ServerEvent::AccountChange,
             AuditRecord::failure(reason)
-                .subject(caller.username.clone())
+                .subject(caller.audit_subject())
                 .source(remote)
                 .object(object),
         ),
     };
 
-    match (method, path) {
-        (Method::Get, "/api/v1/admin/users") => {
-            let mut users = match context.users.lock() {
-                Ok(u) => u,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            let list = serde_json::to_value(users.list()).unwrap_or(serde_json::Value::Null);
-            json_response(
-                200,
-                serde_json::json!({"status": "ok", "users": list}).to_string(),
-            )
-        }
+    if let Some(user_route) = parse_admin_user_route(path) {
+        return match (method, user_route) {
+            (Method::Get, AdminUserRoute::Collection) => {
+                let mut users = match context.users.lock() {
+                    Ok(u) => u,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                let list = serde_json::to_value(users.list()).unwrap_or(serde_json::Value::Null);
+                json_response(
+                    200,
+                    serde_json::json!({"status": "ok", "users": list}).to_string(),
+                )
+            }
 
+            (Method::Post, AdminUserRoute::Collection) => {
+                let payload: serde_json::Value = match serde_json::from_str(body) {
+                    Ok(v) => v,
+                    Err(_) => return json_response(400, error_body("Invalid JSON")),
+                };
+                let username = payload
+                    .get("username")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let password = payload
+                    .get("password")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let role = payload
+                    .get("role")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("reader");
+                let role = match Role::parse(role) {
+                    Ok(r) => r,
+                    Err(e) => return json_response(400, error_body(&e)),
+                };
+                let result = {
+                    let mut users = match context.users.lock() {
+                        Ok(u) => u,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    users.add_user(username, password, role)
+                };
+                match result {
+                    Ok(()) => {
+                        audit(
+                            Ok("created"),
+                            format!("create user={} role={}", username, role),
+                        );
+                        json_response(
+                            201,
+                            serde_json::json!({"status":"ok","message":"Account created"})
+                                .to_string(),
+                        )
+                    }
+                    Err(e) => {
+                        audit(
+                            Err(e.message().to_string()),
+                            format!("create user={}", username),
+                        );
+                        let (status, body) = admin_error_response(&e);
+                        json_response(status, body)
+                    }
+                }
+            }
+
+            (Method::Get, AdminUserRoute::User(username)) => {
+                let summary = {
+                    let mut users = match context.users.lock() {
+                        Ok(u) => u,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    users.get_summary(username)
+                };
+                match summary {
+                    Some(user) => json_response(
+                        200,
+                        serde_json::json!({"status": "ok", "user": user}).to_string(),
+                    ),
+                    None => {
+                        json_response(404, error_body(&format!("No such account '{}'", username)))
+                    }
+                }
+            }
+
+            (Method::Delete, AdminUserRoute::User(username)) => {
+                let result = {
+                    let mut users = match context.users.lock() {
+                        Ok(u) => u,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    users.remove_user(username)
+                };
+                match result {
+                    Ok(()) => {
+                        // Removing an account must also remove its reach: a live
+                        // session would otherwise outlive the account it belongs to.
+                        let terminated = {
+                            let mut sessions = match context.sessions.lock() {
+                                Ok(s) => s,
+                                Err(poisoned) => poisoned.into_inner(),
+                            };
+                            sessions.terminate_user(username)
+                        };
+                        let tokens_revoked = {
+                            let mut tokens = match context.tokens.lock() {
+                                Ok(t) => t,
+                                Err(poisoned) => poisoned.into_inner(),
+                            };
+                            tokens.revoke_owner(username).unwrap_or(0)
+                        };
+                        audit(
+                            Ok("removed"),
+                            format!(
+                                "remove user={} sessions_terminated={} tokens_revoked={}",
+                                username, terminated, tokens_revoked
+                            ),
+                        );
+                        json_response(
+                            200,
+                            serde_json::json!({
+                                "status": "ok",
+                                "message": "Account removed",
+                                "sessions_terminated": terminated,
+                                "tokens_revoked": tokens_revoked
+                            })
+                            .to_string(),
+                        )
+                    }
+                    Err(e) => {
+                        audit(
+                            Err(e.message().to_string()),
+                            format!("remove user={}", username),
+                        );
+                        let (status, body) = admin_error_response(&e);
+                        json_response(status, body)
+                    }
+                }
+            }
+
+            (Method::Post, AdminUserRoute::Action(username, "disable")) => {
+                let result = {
+                    let mut users = match context.users.lock() {
+                        Ok(u) => u,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    users.set_disabled(username, true)
+                };
+                match result {
+                    Ok(()) => {
+                        // Terminate open interactive sessions immediately; machine
+                        // tokens are already blocked on the next request while the
+                        // owner is disabled and resume only if re-enabled.
+                        let terminated = {
+                            let mut sessions = match context.sessions.lock() {
+                                Ok(s) => s,
+                                Err(poisoned) => poisoned.into_inner(),
+                            };
+                            sessions.terminate_user(username)
+                        };
+                        audit(
+                            Ok("disabled"),
+                            format!(
+                                "disable user={} sessions_terminated={}",
+                                username, terminated
+                            ),
+                        );
+                        json_response(
+                            200,
+                            serde_json::json!({
+                                "status": "ok",
+                                "message": "Account disabled",
+                                "username": username,
+                                "disabled": true,
+                                "sessions_terminated": terminated
+                            })
+                            .to_string(),
+                        )
+                    }
+                    Err(e) => {
+                        audit(
+                            Err(e.message().to_string()),
+                            format!("disable user={}", username),
+                        );
+                        let (status, body) = admin_error_response(&e);
+                        json_response(status, body)
+                    }
+                }
+            }
+
+            (Method::Post, AdminUserRoute::Action(username, "enable")) => {
+                let result = {
+                    let mut users = match context.users.lock() {
+                        Ok(u) => u,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    users.set_disabled(username, false)
+                };
+                match result {
+                    Ok(()) => {
+                        audit(Ok("enabled"), format!("enable user={}", username));
+                        json_response(
+                            200,
+                            serde_json::json!({
+                                "status": "ok",
+                                "message": "Account enabled",
+                                "username": username,
+                                "disabled": false
+                            })
+                            .to_string(),
+                        )
+                    }
+                    Err(e) => {
+                        audit(
+                            Err(e.message().to_string()),
+                            format!("enable user={}", username),
+                        );
+                        let (status, body) = admin_error_response(&e);
+                        json_response(status, body)
+                    }
+                }
+            }
+
+            (Method::Post | Method::Put, AdminUserRoute::Action(username, "role")) => {
+                let payload: serde_json::Value = match serde_json::from_str(body) {
+                    Ok(v) => v,
+                    Err(_) => return json_response(400, error_body("Invalid JSON")),
+                };
+                let role_str = match payload
+                    .get("role")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    Some(r) => r,
+                    None => return json_response(400, error_body("'role' is required")),
+                };
+                let role = match Role::parse(role_str) {
+                    Ok(r) => r,
+                    Err(e) => return json_response(400, error_body(&e)),
+                };
+                let result = {
+                    let mut users = match context.users.lock() {
+                        Ok(u) => u,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    users.set_role(username, role)
+                };
+                match result {
+                    Ok(()) => {
+                        let sessions_updated = {
+                            let mut sessions = match context.sessions.lock() {
+                                Ok(s) => s,
+                                Err(poisoned) => poisoned.into_inner(),
+                            };
+                            sessions.update_user_role(username, role)
+                        };
+                        audit(
+                            Ok("role_updated"),
+                            format!("role user={} role={}", username, role),
+                        );
+                        json_response(
+                            200,
+                            serde_json::json!({
+                                "status": "ok",
+                                "message": "Account role updated",
+                                "username": username,
+                                "role": role.as_str(),
+                                "sessions_updated": sessions_updated
+                            })
+                            .to_string(),
+                        )
+                    }
+                    Err(e) => {
+                        audit(
+                            Err(e.message().to_string()),
+                            format!("role user={} role={}", username, role),
+                        );
+                        let (status, body) = admin_error_response(&e);
+                        json_response(status, body)
+                    }
+                }
+            }
+
+            (Method::Post | Method::Put, AdminUserRoute::Action(username, "password")) => {
+                let payload: serde_json::Value = match serde_json::from_str(body) {
+                    Ok(v) => v,
+                    Err(_) => return json_response(400, error_body("Invalid JSON")),
+                };
+                let password = match payload
+                    .get("password")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    Some(pw) => pw,
+                    None => return json_response(400, error_body("'password' is required")),
+                };
+                let result = {
+                    let mut users = match context.users.lock() {
+                        Ok(u) => u,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    users.set_password(username, password)
+                };
+                match result {
+                    Ok(()) => {
+                        // A password rotation invalidates open sessions minted under
+                        // the previous credential; the password itself is never logged.
+                        let terminated = {
+                            let mut sessions = match context.sessions.lock() {
+                                Ok(s) => s,
+                                Err(poisoned) => poisoned.into_inner(),
+                            };
+                            sessions.terminate_user(username)
+                        };
+                        audit(
+                            Ok("password_updated"),
+                            format!(
+                                "password user={} sessions_terminated={}",
+                                username, terminated
+                            ),
+                        );
+                        json_response(
+                            200,
+                            serde_json::json!({
+                                "status": "ok",
+                                "message": "Password updated",
+                                "username": username,
+                                "sessions_terminated": terminated
+                            })
+                            .to_string(),
+                        )
+                    }
+                    Err(e) => {
+                        audit(
+                            Err(e.message().to_string()),
+                            format!("password user={}", username),
+                        );
+                        let (status, body) = admin_error_response(&e);
+                        json_response(status, body)
+                    }
+                }
+            }
+
+            (Method::Post, AdminUserRoute::Action(username, "unlock")) => {
+                let result = {
+                    let mut users = match context.users.lock() {
+                        Ok(u) => u,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    users.unlock(username)
+                };
+                match result {
+                    Ok(()) => {
+                        audit(Ok("unlocked"), format!("unlock user={}", username));
+                        json_response(
+                            200,
+                            serde_json::json!({
+                                "status": "ok",
+                                "message": "Account unlocked",
+                                "username": username,
+                                "locked": false
+                            })
+                            .to_string(),
+                        )
+                    }
+                    Err(e) => {
+                        audit(
+                            Err(e.message().to_string()),
+                            format!("unlock user={}", username),
+                        );
+                        let (status, body) = admin_error_response(&e);
+                        json_response(status, body)
+                    }
+                }
+            }
+
+            _ => json_response(404, error_body("Unknown administrative route")),
+        };
+    }
+
+    match (method, path) {
         (Method::Get, "/api/v1/admin/sessions") => {
             let sessions = match context.sessions.lock() {
                 Ok(s) => s,
@@ -778,112 +1173,6 @@ fn handle_admin(
                 200,
                 serde_json::json!({"status": "ok", "sessions": list}).to_string(),
             )
-        }
-
-        (Method::Post, "/api/v1/admin/users") => {
-            let payload: serde_json::Value = match serde_json::from_str(body) {
-                Ok(v) => v,
-                Err(_) => return json_response(400, error_body("Invalid JSON")),
-            };
-            let username = payload
-                .get("username")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            let password = payload
-                .get("password")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            let role = payload
-                .get("role")
-                .and_then(|v| v.as_str())
-                .unwrap_or("reader");
-            let role = match Role::parse(role) {
-                Ok(r) => r,
-                Err(e) => return json_response(400, error_body(&e)),
-            };
-            let result = {
-                let mut users = match context.users.lock() {
-                    Ok(u) => u,
-                    Err(poisoned) => poisoned.into_inner(),
-                };
-                users.add_user(username, password, role)
-            };
-            match result {
-                Ok(()) => {
-                    audit(
-                        Ok("created"),
-                        format!("create user={} role={}", username, role),
-                    );
-                    json_response(
-                        201,
-                        serde_json::json!({"status":"ok","message":"Account created"}).to_string(),
-                    )
-                }
-                Err(e) => {
-                    audit(
-                        Err(e.message().to_string()),
-                        format!("create user={}", username),
-                    );
-                    let (status, body) = admin_error_response(&e);
-                    json_response(status, body)
-                }
-            }
-        }
-
-        (Method::Delete, p) if p.starts_with("/api/v1/admin/users/") => {
-            let username = p.trim_start_matches("/api/v1/admin/users/").to_string();
-            let result = {
-                let mut users = match context.users.lock() {
-                    Ok(u) => u,
-                    Err(poisoned) => poisoned.into_inner(),
-                };
-                users.remove_user(&username)
-            };
-            match result {
-                Ok(()) => {
-                    // Removing an account must also remove its reach: a live
-                    // session would otherwise outlive the account it belongs to.
-                    let terminated = {
-                        let mut sessions = match context.sessions.lock() {
-                            Ok(s) => s,
-                            Err(poisoned) => poisoned.into_inner(),
-                        };
-                        sessions.terminate_user(&username)
-                    };
-                    let tokens_revoked = {
-                        let mut tokens = match context.tokens.lock() {
-                            Ok(t) => t,
-                            Err(poisoned) => poisoned.into_inner(),
-                        };
-                        tokens.revoke_owner(&username).unwrap_or(0)
-                    };
-                    audit(
-                        Ok("removed"),
-                        format!(
-                            "remove user={} sessions_terminated={} tokens_revoked={}",
-                            username, terminated, tokens_revoked
-                        ),
-                    );
-                    json_response(
-                        200,
-                        serde_json::json!({
-                            "status": "ok",
-                            "message": "Account removed",
-                            "sessions_terminated": terminated,
-                            "tokens_revoked": tokens_revoked
-                        })
-                        .to_string(),
-                    )
-                }
-                Err(e) => {
-                    audit(
-                        Err(e.message().to_string()),
-                        format!("remove user={}", username),
-                    );
-                    let (status, body) = admin_error_response(&e);
-                    json_response(status, body)
-                }
-            }
         }
 
         (Method::Get, "/api/v1/admin/tokens") => {
@@ -1119,8 +1408,7 @@ pub fn user_role(
     Ok(ServerAdminResponse {
         action: "user-role".to_string(),
         message: format!(
-            "Account '{}' now holds role {}. Existing sessions keep their previous role \
-             until they expire; restart the server to end them immediately.",
+            "Account '{}' now holds role {}. Existing sessions take the new role on their next request.",
             username, role
         ),
         users: None,
@@ -1444,6 +1732,33 @@ mod tests {
         };
         let body = whoami_body(&admin);
         assert!(body.contains("\"administer\""));
+    }
+
+    #[test]
+    fn admin_user_route_parser_handles_actions_and_rejects_malformed_paths() {
+        assert_eq!(
+            parse_admin_user_route("/api/v1/admin/users"),
+            Some(AdminUserRoute::Collection)
+        );
+        assert_eq!(
+            parse_admin_user_route("/api/v1/admin/users/alice"),
+            Some(AdminUserRoute::User("alice"))
+        );
+        for action in ["disable", "enable", "role", "password", "unlock"] {
+            let path = format!("/api/v1/admin/users/alice/{}", action);
+            assert_eq!(
+                parse_admin_user_route(&path),
+                Some(AdminUserRoute::Action("alice", action))
+            );
+        }
+        assert_eq!(parse_admin_user_route("/api/v1/admin/users/"), None);
+        assert_eq!(parse_admin_user_route("/api/v1/admin/users/alice/"), None);
+        assert_eq!(parse_admin_user_route("/api/v1/admin/users//disable"), None);
+        assert_eq!(
+            parse_admin_user_route("/api/v1/admin/users/alice/disable/extra"),
+            None
+        );
+        assert_eq!(parse_admin_user_route("/api/v1/admin/tokens"), None);
     }
 
     #[test]

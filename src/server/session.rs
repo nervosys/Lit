@@ -130,7 +130,7 @@ impl SessionStore {
         let mut owned: Vec<(String, Instant)> = self
             .sessions
             .iter()
-            .filter(|(_, s)| s.username == username)
+            .filter(|(_, s)| s.username.eq_ignore_ascii_case(username))
             .map(|(k, s)| (k.clone(), s.created))
             .collect();
         if owned.len() >= self.policy.max_per_user {
@@ -196,12 +196,29 @@ impl SessionStore {
     }
 
     /// Terminate every session belonging to `username`, returning how many.
-    /// Used when an account is disabled, deleted, or has its role reduced, so
-    /// that a privilege change takes effect immediately rather than at expiry.
+    /// Used when an account is disabled, deleted, or has its password rotated,
+    /// so that revocation takes effect immediately rather than at expiry.
     pub fn terminate_user(&mut self, username: &str) -> usize {
         let before = self.sessions.len();
-        self.sessions.retain(|_, s| s.username != username);
+        self.sessions
+            .retain(|_, s| !s.username.eq_ignore_ascii_case(username));
         before - self.sessions.len()
+    }
+
+    /// Update the recorded role on every live session belonging to `username`,
+    /// returning how many sessions were updated.
+    ///
+    /// Per-request enforcement already consults the account store directly;
+    /// this keeps `GET /api/v1/admin/sessions` in sync after an API role change.
+    pub fn update_user_role(&mut self, username: &str, role: Role) -> usize {
+        let mut updated = 0;
+        for session in self.sessions.values_mut() {
+            if session.username.eq_ignore_ascii_case(username) {
+                session.role = role;
+                updated += 1;
+            }
+        }
+        updated
     }
 
     /// Drop sessions that have passed either limit.

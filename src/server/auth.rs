@@ -521,22 +521,26 @@ impl UserStore {
     pub fn set_password(&mut self, username: &str, password: &str) -> Result<(), AdminError> {
         self.refresh().map_err(AdminError::Store)?;
         let key = username.to_ascii_lowercase();
-        Self::check_password_policy(username, password).map_err(AdminError::Request)?;
-        let user = self
+        let canonical = self
             .users
-            .get_mut(&key)
-            .ok_or_else(|| AdminError::request(format!("No such account '{}'", username)))?;
+            .get(&key)
+            .ok_or_else(|| AdminError::request(format!("No such account '{}'", username)))?
+            .username
+            .clone();
+        Self::check_password_policy(&canonical, password).map_err(AdminError::Request)?;
 
         let salt = crate::crypto::random::array::<SALT_SIZE>().map_err(AdminError::Store)?;
         let verifier =
             Self::derive(password, &salt, PBKDF2_ITERATIONS).map_err(AdminError::Store)?;
-        user.salt = hex::encode(salt);
-        user.verifier = hex::encode(verifier.as_slice());
-        user.iterations = PBKDF2_ITERATIONS;
-        // A password change clears a lockout: the credential it locked is gone.
-        user.failed_attempts = 0;
-        user.first_failure = None;
-        user.locked_until = None;
+        if let Some(user) = self.users.get_mut(&key) {
+            user.salt = hex::encode(salt);
+            user.verifier = hex::encode(verifier.as_slice());
+            user.iterations = PBKDF2_ITERATIONS;
+            // A password change clears a lockout: the credential it locked is gone.
+            user.failed_attempts = 0;
+            user.first_failure = None;
+            user.locked_until = None;
+        }
         self.save().map_err(AdminError::Store)
     }
 
@@ -631,6 +635,24 @@ impl UserStore {
         self.users
             .get(&username.to_ascii_lowercase())
             .map(|u| (u.role, !u.disabled))
+    }
+
+    /// One account without secret material, or `None` if absent.
+    pub fn get_summary(&mut self, username: &str) -> Option<UserSummary> {
+        if let Err(e) = self.refresh() {
+            eprintln!("WARNING: could not re-read the account store: {}", e);
+        }
+        let now = chrono::Utc::now();
+        self.users
+            .get(&username.to_ascii_lowercase())
+            .map(|u| UserSummary {
+                username: u.username.clone(),
+                role: u.role,
+                disabled: u.disabled,
+                created: u.created.clone(),
+                last_login: u.last_login.clone(),
+                locked: u.is_locked(now).is_some(),
+            })
     }
 
     /// All accounts, without secret material.

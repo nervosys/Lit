@@ -426,6 +426,28 @@ mod tests {
             required_role(&Method::Post, "/api/v1/admin/users"),
             Role::Admin
         );
+        assert_eq!(
+            required_role(&Method::Get, "/api/v1/admin/users/alice"),
+            Role::Admin
+        );
+        for (method, suffix) in [
+            (Method::Post, "disable"),
+            (Method::Post, "enable"),
+            (Method::Post, "role"),
+            (Method::Put, "role"),
+            (Method::Post, "password"),
+            (Method::Put, "password"),
+            (Method::Post, "unlock"),
+        ] {
+            let path = format!("/api/v1/admin/users/alice/{}", suffix);
+            assert_eq!(
+                required_role(&method, &path),
+                Role::Admin,
+                "{:?} {} must require Admin",
+                method,
+                path
+            );
+        }
     }
 
     #[test]
