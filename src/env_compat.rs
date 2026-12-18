@@ -43,6 +43,7 @@ const RENAMED: &[&str] = &[
     "SERVER_PASSWORD",
     "TLS_CA_FILE",
     "TOKEN",
+    "UCAN",
 ];
 
 /// Copy any `LIT_*` variable into its `IRONVCS_*` name, unless that is already
