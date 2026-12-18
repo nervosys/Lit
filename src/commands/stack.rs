@@ -1,7 +1,12 @@
-use crate::core::{find_repo_root, get_current_branch, list_refs, read_head, write_ref};
-use crate::errors::LitError;
-use crate::response::CommandResponse;
+use crate::core::merge::{find_merge_base, is_ancestor};
+use crate::core::{
+    find_repo_root, get_current_branch, list_refs, read_head, read_ref, write_ref, ObjectHash,
+};
+use crate::errors::{ErrorDetails, LitError};
+use crate::response::{CommandResponse, FileMergeInfo};
+use crate::storage::ObjectStore;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 
 /// A branch in a stack (dependent chain)
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -24,7 +29,19 @@ pub enum StackResponse {
     },
     Restack {
         branches: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        up_to_date: Vec<String>,
+        #[serde(default)]
+        has_conflicts: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paused_branch: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        conflicts: Vec<FileMergeInfo>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remaining_branches: Vec<String>,
         message: String,
+        #[serde(skip)]
+        warnings: Vec<String>,
     },
     Show {
         stack: Vec<StackEntry>,
@@ -32,6 +49,12 @@ pub enum StackResponse {
 }
 
 impl CommandResponse for StackResponse {
+    fn warnings(&self) -> Vec<String> {
+        match self {
+            StackResponse::Restack { warnings, .. } => warnings.clone(),
+            _ => Vec::new(),
+        }
+    }
     fn command_name(&self) -> &'static str {
         "stack"
     }
@@ -67,10 +90,40 @@ impl CommandResponse for StackResponse {
                 base,
                 message,
             } => format!("Pushed {} onto {}: {}\n", branch, base, message),
-            StackResponse::Restack { branches, message } => {
+            StackResponse::Restack {
+                branches,
+                up_to_date,
+                has_conflicts,
+                paused_branch,
+                conflicts,
+                remaining_branches,
+                message,
+                ..
+            } => {
                 let mut out = format!("{}\n", message);
                 for b in branches {
                     out.push_str(&format!("  Restacked: {}\n", b));
+                }
+                for b in up_to_date {
+                    out.push_str(&format!("  Up to date: {}\n", b));
+                }
+                if *has_conflicts {
+                    if let Some(branch) = paused_branch {
+                        out.push_str(&format!("  Paused on: {}\n", branch));
+                    }
+                    for c in conflicts {
+                        let icon = match c.status.as_str() {
+                            "conflict" => "C",
+                            "added" => "A",
+                            "deleted" => "D",
+                            "autoresolved" => "M",
+                            _ => " ",
+                        };
+                        out.push_str(&format!("  {} {}\n", icon, c.path));
+                    }
+                    if !remaining_branches.is_empty() {
+                        out.push_str(&format!("  Remaining: {}\n", remaining_branches.join(", ")));
+                    }
                 }
                 out
             }
@@ -101,11 +154,16 @@ fn stack_meta_path(repo_root: &std::path::Path) -> std::path::PathBuf {
     crate::core::layout::metadata_dir(repo_root).join("stack.json")
 }
 
-/// Stack metadata: maps branch -> base branch
+/// Stack metadata: maps branch -> base branch and last-known base tip
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct StackMeta {
     /// branch_name -> base_branch_name
-    bases: std::collections::HashMap<String, String>,
+    bases: HashMap<String, String>,
+    /// branch_name -> commit hash of `base_branch_name` at the time `branch_name`
+    /// was pushed or last restacked. Used as the rebase stop point so amending
+    /// or rebasing a base branch replays only the child branch's own commits.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    base_heads: HashMap<String, String>,
 }
 
 /// The recorded stack relationships, or a refusal.
@@ -149,9 +207,54 @@ fn save_stack_meta(repo_root: &std::path::Path, meta: &StackMeta) -> Result<(), 
     let path = stack_meta_path(repo_root);
     let data = serde_json::to_string_pretty(meta)
         .map_err(|e| LitError::general(format!("Failed to serialize stack meta: {}", e)))?;
+    crate::commands::transaction::record_path_before_write(repo_root, &path)?;
     std::fs::write(path, data)
         .map_err(|e| LitError::io(format!("Failed to write stack meta: {}", e)))?;
     Ok(())
+}
+
+/// Order all stacked `(branch, base)` pairs parent-before-child so every base
+/// branch is restacked before any branch stacked on top of it.
+///
+/// Fails if `stack.json` contains a cycle (including a self-loop).
+fn topological_stack_order(meta: &StackMeta) -> Result<Vec<(String, String)>, LitError> {
+    fn visit(
+        branch: &str,
+        bases: &HashMap<String, String>,
+        state: &mut HashMap<String, u8>,
+        order: &mut Vec<(String, String)>,
+    ) -> Result<(), LitError> {
+        match state.get(branch).copied() {
+            Some(2) => return Ok(()),
+            Some(1) => {
+                return Err(LitError::general(format!(
+                    "Stack metadata contains a cycle involving branch '{}'",
+                    branch
+                ))
+                .with_details(ErrorDetails::names(vec![branch.to_string()])));
+            }
+            _ => {}
+        }
+        state.insert(branch.to_string(), 1);
+        if let Some(base) = bases.get(branch) {
+            if bases.contains_key(base) {
+                visit(base, bases, state, order)?;
+            }
+            order.push((branch.to_string(), base.clone()));
+        }
+        state.insert(branch.to_string(), 2);
+        Ok(())
+    }
+
+    let mut keys: Vec<String> = meta.bases.keys().cloned().collect();
+    keys.sort();
+
+    let mut state: HashMap<String, u8> = HashMap::new();
+    let mut order: Vec<(String, String)> = Vec::with_capacity(keys.len());
+    for branch in &keys {
+        visit(branch, &meta.bases, &mut state, &mut order)?;
+    }
+    Ok(order)
 }
 
 /// List all stacks
@@ -162,15 +265,17 @@ pub fn execute_list() -> Result<StackResponse, LitError> {
     let refs = list_refs(&repo_root, "heads").unwrap_or_default();
 
     // Build adjacency: find root branches (no base or base not in stack)
-    let mut children: std::collections::HashMap<String, Vec<String>> =
-        std::collections::HashMap::new();
+    let mut children: HashMap<String, Vec<String>> = HashMap::new();
     let mut roots: Vec<String> = Vec::new();
 
-    for (branch, _base) in &meta.bases {
+    for (branch, base) in &meta.bases {
         children
-            .entry(_base.clone())
+            .entry(base.clone())
             .or_default()
             .push(branch.clone());
+    }
+    for ch in children.values_mut() {
+        ch.sort();
     }
 
     // Find roots: branches that are bases but not stacked on anything
@@ -179,12 +284,17 @@ pub fn execute_list() -> Result<StackResponse, LitError> {
             roots.push(base.clone());
         }
     }
+    roots.sort();
 
     let mut stacks = Vec::new();
     for root in &roots {
         let mut stack = Vec::new();
         let mut queue = vec![root.clone()];
+        let mut visited: HashSet<String> = HashSet::new();
         while let Some(branch) = queue.pop() {
+            if !visited.insert(branch.clone()) {
+                continue;
+            }
             let head = refs
                 .iter()
                 .find(|r| r.name == branch)
@@ -197,7 +307,7 @@ pub fn execute_list() -> Result<StackResponse, LitError> {
                 is_current: Some(&branch) == current.as_ref(),
             });
             if let Some(ch) = children.get(&branch) {
-                for c in ch {
+                for c in ch.iter().rev() {
                     queue.push(c.clone());
                 }
             }
@@ -222,9 +332,11 @@ pub fn execute_push(name: String) -> Result<StackResponse, LitError> {
     crate::commands::branch::refuse_if_branch_exists(&repo_root, &name)?;
     write_ref(&repo_root, &format!("heads/{}", name), &head_hash)?;
 
-    // Record stack relationship
+    // Record stack relationship and base tip hash so future restacks know the
+    // exact commit where this stacked branch diverged from its base.
     let mut meta = load_stack_meta(&repo_root)?;
     meta.bases.insert(name.clone(), current.clone());
+    meta.base_heads.insert(name.clone(), head_hash.clone());
     save_stack_meta(&repo_root, &meta)?;
 
     // Checkout the new branch.
@@ -242,45 +354,270 @@ pub fn execute_push(name: String) -> Result<StackResponse, LitError> {
     })
 }
 
-/// Restack: rebase all child branches after amending/editing commits.
+/// Restack: cascade-rebase all stacked branches onto their updated bases in
+/// topological (parent-before-child) order.
 ///
-/// Not implemented, and it now says so instead of claiming to have done it.
+/// Uses the per-branch `base_heads` recorded in `stack.json` as the rebase stop
+/// point (`rebase --onto <base_tip> <old_base_head>`), so amending or rebasing
+/// a base branch replays only each child branch's own commits rather than
+/// duplicating its base's pre-rewrite commits.
 ///
-/// The previous body read both refs into `let _base_hash` and
-/// `let _branch_hash`, discarded them, pushed every branch name onto a
-/// `restacked` list and returned "All stacked branches restacked". Its own
-/// comment said "In a full implementation, this would rebase branch onto
-/// base". So the command rebased nothing, and reported every stacked branch
-/// as rebased -- unconditionally, with no failure needed to trigger it. An
-/// agent running `stack restack` after amending a base commit was told its
-/// stack was consistent when none of it had moved.
-///
-/// Refusing is the same call made for `rebase` on a real conflict and for
-/// the transaction WAL: a code path that reads as though it handles a case
-/// and handles it by doing nothing is worse than its absence.
+/// If any branch encounters a merge conflict, restacking pauses on that branch
+/// with `.ironvcs/rebase/` active. After resolving conflicts and running
+/// `rebase --continue`, re-running `stack restack` finishes the remaining
+/// downstream branches cleanly.
 pub fn execute_restack() -> Result<StackResponse, LitError> {
     let repo_root = find_repo_root()?;
-    let meta = load_stack_meta(&repo_root)?;
 
-    let mut stacked: Vec<String> = meta.bases.keys().cloned().collect();
-    stacked.sort();
+    // Guard against clobbering an active rebase or merge conflict session.
+    let meta_dir = crate::core::layout::metadata_dir(&repo_root);
+    if meta_dir.join("rebase").exists() {
+        return Err(LitError::general("A rebase is already in progress"));
+    }
+    let merge_dir = meta_dir.join("merge");
+    if merge_dir.join("conflicts.json").exists() || merge_dir.join("MERGE_HEAD").exists() {
+        return Err(LitError::general(
+            "a merge is already in progress and is waiting on conflicts",
+        ));
+    }
 
-    Err(LitError::not_implemented(format!(
-        "`stack restack` is not implemented: it does not rebase anything. It previously \
-         reported every stacked branch as restacked without touching any of them. There \
-         {} stacked branch(es) recorded{}{}.",
-        if stacked.len() == 1 { "is 1" } else { "are" },
-        if stacked.len() == 1 {
-            String::new()
-        } else {
-            format!(" ({})", stacked.len())
-        },
-        if stacked.is_empty() {
-            String::new()
-        } else {
-            format!(": {}", stacked.join(", "))
+    let mut meta = load_stack_meta(&repo_root)?;
+    if meta.bases.is_empty() {
+        return Ok(StackResponse::Restack {
+            branches: Vec::new(),
+            up_to_date: Vec::new(),
+            has_conflicts: false,
+            paused_branch: None,
+            conflicts: Vec::new(),
+            remaining_branches: Vec::new(),
+            message: "No stacked branches to restack".to_string(),
+            warnings: Vec::new(),
+        });
+    }
+
+    let ordered = topological_stack_order(&meta)?;
+
+    // Refuse before switching branches or moving refs if the working tree or
+    // index has uncommitted changes.
+    let st = crate::commands::status::execute_at(repo_root.clone())?;
+    if !st.staged.is_empty() || !st.staged_deletions.is_empty() || !st.modified.is_empty() {
+        let mut dirty = Vec::new();
+        dirty.extend(st.staged);
+        dirty.extend(st.staged_deletions);
+        dirty.extend(st.modified);
+        dirty.sort();
+        dirty.dedup();
+        let dirty_paths: Vec<std::path::PathBuf> =
+            dirty.iter().map(|p| repo_root.join(p)).collect();
+        return Err(LitError::general(format!(
+            "Cannot restack with uncommitted changes in: {}. Commit or stash them first.",
+            dirty.join(", ")
+        ))
+        .with_details(ErrorDetails::paths(&repo_root, dirty_paths)));
+    }
+
+    // Pre-flight validation of branch refs so a missing base branch aborts
+    // before any upstream ref has been rewritten.
+    let mut warnings: Vec<String> = Vec::new();
+    let mut active_plan: Vec<(String, String)> = Vec::new();
+    for (branch, base) in ordered {
+        if read_ref(&repo_root, &format!("heads/{}", branch)).is_err() {
+            warnings.push(format!(
+                "Skipping stacked branch '{}' because its ref no longer exists",
+                branch
+            ));
+            continue;
         }
-    )))
+        if read_ref(&repo_root, &format!("heads/{}", base)).is_err() {
+            return Err(LitError::general(format!(
+                "Cannot restack '{}' because its base branch '{}' does not exist",
+                branch, base
+            ))
+            .with_details(ErrorDetails::names(vec![branch, base])));
+        }
+        active_plan.push((branch, base));
+    }
+
+    if active_plan.is_empty() {
+        return Ok(StackResponse::Restack {
+            branches: Vec::new(),
+            up_to_date: Vec::new(),
+            has_conflicts: false,
+            paused_branch: None,
+            conflicts: Vec::new(),
+            remaining_branches: Vec::new(),
+            message: "No active stacked branches to restack".to_string(),
+            warnings,
+        });
+    }
+
+    let original_branch = get_current_branch(&repo_root).ok();
+    let original_detached = if original_branch.is_none() {
+        read_head(&repo_root).ok()
+    } else {
+        None
+    };
+
+    let store = ObjectStore::new(&repo_root);
+    let mut restacked: Vec<String> = Vec::new();
+    let mut up_to_date: Vec<String> = Vec::new();
+
+    for (idx, (branch, base)) in active_plan.iter().enumerate() {
+        let base_tip = read_ref(&repo_root, &format!("heads/{}", base))?;
+        let branch_tip = read_ref(&repo_root, &format!("heads/{}", branch))?;
+        let base_obj = ObjectHash::from_hex(base_tip.clone());
+        let branch_obj = ObjectHash::from_hex(branch_tip.clone());
+
+        if is_ancestor(&store, &base_obj, &branch_obj)? {
+            if meta.base_heads.get(branch).map(String::as_str) != Some(base_tip.as_str()) {
+                meta.base_heads.insert(branch.clone(), base_tip);
+                save_stack_meta(&repo_root, &meta)?;
+            }
+            up_to_date.push(branch.clone());
+            continue;
+        }
+
+        // Prefer the recorded base tip hash when it is still an ancestor of
+        // `branch_tip` so an amended or rebased base never drags its old
+        // commits into `branch`'s replay list. Fall back to the merge base for
+        // stacks created before `base_heads` was persisted.
+        let recorded_stop = meta.base_heads.get(branch).and_then(|recorded| {
+            let rec_obj = ObjectHash::from_hex(recorded.clone());
+            if store.exists(&rec_obj) && is_ancestor(&store, &rec_obj, &branch_obj).unwrap_or(false)
+            {
+                Some(recorded.clone())
+            } else {
+                None
+            }
+        });
+
+        let stop_hash = match recorded_stop {
+            Some(stop) => stop,
+            None => match find_merge_base(&store, &branch_obj, &base_obj)? {
+                Some(mb) => mb.to_string(),
+                None => {
+                    return Err(LitError::general(format!(
+                        "{} and {} share no common commit, so there is no point to rebase from",
+                        branch_obj.short(),
+                        base_obj.short()
+                    )));
+                }
+            },
+        };
+
+        // Zero unique commits on this stacked branch: fast-forward directly to
+        // its base tip (syncing the working tree if this branch is checked out).
+        if branch_tip == stop_hash {
+            let on_this_branch =
+                get_current_branch(&repo_root).ok().as_deref() == Some(branch.as_str());
+            if on_this_branch {
+                let prev_tracked = crate::core::worktree::tracked_paths(
+                    &repo_root,
+                    "this stack restack",
+                    &mut warnings,
+                );
+                write_ref(&repo_root, &format!("heads/{}", branch), &base_tip)?;
+                crate::core::worktree::restore_to_commit(
+                    &repo_root,
+                    &store,
+                    &base_obj,
+                    &prev_tracked,
+                )?;
+            } else {
+                write_ref(&repo_root, &format!("heads/{}", branch), &base_tip)?;
+            }
+            meta.base_heads.insert(branch.clone(), base_tip);
+            save_stack_meta(&repo_root, &meta)?;
+            restacked.push(branch.clone());
+            continue;
+        }
+
+        // Switch to the stacked branch and replay only `stop_hash..branch_tip`
+        // onto `base_tip`.
+        if get_current_branch(&repo_root).ok().as_deref() != Some(branch.as_str()) {
+            let co = crate::commands::checkout::execute_at(
+                repo_root.clone(),
+                branch.clone(),
+                false,
+                false,
+            )?;
+            warnings.extend(co.warnings);
+        }
+
+        let resp = crate::commands::rebase::execute(
+            Some(stop_hash),
+            false,
+            Some(base_tip.clone()),
+            false,
+            false,
+        )?;
+        warnings.extend(resp.warnings);
+
+        if resp.has_conflicts {
+            let remaining_branches: Vec<String> = active_plan[idx + 1..]
+                .iter()
+                .map(|(b, _)| b.clone())
+                .collect();
+            let prog = crate::progname::get();
+            return Ok(StackResponse::Restack {
+                branches: restacked,
+                up_to_date,
+                has_conflicts: true,
+                paused_branch: Some(branch.clone()),
+                conflicts: resp.conflicts,
+                remaining_branches,
+                message: format!(
+                    "CONFLICT: Restack paused on '{}' (base '{}'). Resolve conflicts and run \
+                     `{} rebase --continue`, then re-run `{} stack restack` to finish the rest \
+                     of the stack.",
+                    branch, base, prog, prog
+                ),
+                warnings,
+            });
+        }
+
+        meta.base_heads.insert(branch.clone(), base_tip);
+        save_stack_meta(&repo_root, &meta)?;
+        restacked.push(branch.clone());
+    }
+
+    // Restore the caller's original branch (or detached commit) so the working
+    // tree and HEAD reflect the updated tip of where they started.
+    if let Some(orig) = original_branch {
+        if get_current_branch(&repo_root).ok().as_deref() != Some(orig.as_str()) {
+            let co = crate::commands::checkout::execute_at(repo_root.clone(), orig, false, false)?;
+            warnings.extend(co.warnings);
+        }
+    } else if let Some(orig_hash) = original_detached {
+        if get_current_branch(&repo_root).is_ok() {
+            let co =
+                crate::commands::checkout::execute_at(repo_root.clone(), orig_hash, false, false)?;
+            warnings.extend(co.warnings);
+        }
+    }
+
+    let message = if restacked.is_empty() {
+        "All stacked branches are already up to date".to_string()
+    } else if up_to_date.is_empty() {
+        format!("Restacked {} branch(es)", restacked.len())
+    } else {
+        format!(
+            "Restacked {} branch(es); {} already up to date",
+            restacked.len(),
+            up_to_date.len()
+        )
+    };
+
+    Ok(StackResponse::Restack {
+        branches: restacked,
+        up_to_date,
+        has_conflicts: false,
+        paused_branch: None,
+        conflicts: Vec::new(),
+        remaining_branches: Vec::new(),
+        message,
+        warnings,
+    })
 }
 
 /// Show the stack containing the current branch
@@ -290,16 +627,29 @@ pub fn execute_show() -> Result<StackResponse, LitError> {
     let meta = load_stack_meta(&repo_root)?;
     let refs = list_refs(&repo_root, "heads").unwrap_or_default();
 
-    // Walk up to find root
+    // Walk up to find root (with cycle guard)
     let mut root = current.clone();
+    let mut seen_up: HashSet<String> = HashSet::new();
+    seen_up.insert(root.clone());
     while let Some(base) = meta.bases.get(&root) {
+        if !seen_up.insert(base.clone()) {
+            return Err(LitError::general(format!(
+                "Stack metadata contains a cycle involving branch '{}'",
+                base
+            ))
+            .with_details(ErrorDetails::names(vec![base.clone()])));
+        }
         root = base.clone();
     }
 
-    // Walk down to collect full stack
+    // Walk down to collect full stack deterministically
     let mut stack = Vec::new();
     let mut queue = vec![root];
+    let mut visited: HashSet<String> = HashSet::new();
     while let Some(branch) = queue.pop() {
+        if !visited.insert(branch.clone()) {
+            continue;
+        }
         let head = refs
             .iter()
             .find(|r| r.name == branch)
@@ -311,10 +661,15 @@ pub fn execute_show() -> Result<StackResponse, LitError> {
             head,
             is_current: branch == current,
         });
-        for (child, base) in &meta.bases {
-            if base == &branch {
-                queue.push(child.clone());
-            }
+        let mut children: Vec<String> = meta
+            .bases
+            .iter()
+            .filter(|(_, base)| *base == &branch)
+            .map(|(child, _)| child.clone())
+            .collect();
+        children.sort();
+        for child in children.into_iter().rev() {
+            queue.push(child);
         }
     }
 

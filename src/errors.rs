@@ -1042,16 +1042,32 @@ impl LitError {
                      call at all",
                 ]
             }
-            LitError::General(msg) if msg.contains("is not implemented: it does not rebase") => {
+            LitError::General(msg) if msg.contains("Cannot restack with uncommitted changes") => {
                 vec![
-                    "`stack restack` rebases nothing. It used to report every stacked \
-                     branch as restacked without touching any of them, which is why it \
-                     now refuses instead",
-                    "`stack show` lists each stacked branch with its base; rebase them \
-                     yourself from base to tip with `checkout <branch>` then \
-                     `rebase <base>`",
-                    "`rebase` pauses on conflicts so you can settle them with `resolve` or `add` \
-                     and resume with `rebase --continue` (or cancel with `rebase --abort`)",
+                    "Restacking switches across stacked branches, so the working tree and index \
+                     must be clean before starting",
+                    hint!(
+                        "Commit your changes with `{0} snapshot -m \"...\"` or shelve them with \
+                         `{0} stash push`, then re-run `{0} stack restack`"
+                    ),
+                ]
+            }
+            LitError::General(msg) if msg.contains("Stack metadata contains a cycle") => {
+                vec![
+                    "One or more entries in `stack.json` form a circular base relationship, so \
+                     parent-before-child ordering is impossible",
+                    "Repair the `bases` map in `.ironvcs/stack.json` (or `.lit/stack.json`) so \
+                     every stack terminates at a non-stacked root branch",
+                ]
+            }
+            LitError::General(msg) if msg.contains("because its base branch") => {
+                vec![
+                    "A stacked branch still points to a base branch ref that no longer exists, \
+                     so restacking aborted before moving any branch",
+                    hint!(
+                        "Run `{0} branch --all` and update `.ironvcs/stack.json` (or recreate the \
+                         missing base branch) before running `{0} stack restack` again"
+                    ),
                 ]
             }
             LitError::General(msg) if msg.contains("whether any conflicts remain is unknown") => {

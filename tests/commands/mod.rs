@@ -47,6 +47,7 @@ mod server;
 mod show;
 mod snapshot;
 mod ssh_transport;
+mod stack;
 mod stash;
 mod status;
 mod swarm;
