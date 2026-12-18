@@ -21,10 +21,17 @@ pub fn execute_at(
     let mut index = Index::load(&repo_root)?;
 
     let mut total_added = 0usize;
+    let mut staged_records: Vec<(String, String, bool)> = Vec::new();
 
     for file_pattern in &files {
         if file_pattern == "." {
-            total_added += add_directory(&repo_root, &repo_root, &store, &mut index)?;
+            total_added += add_directory(
+                &repo_root,
+                &repo_root,
+                &store,
+                &mut index,
+                &mut staged_records,
+            )?;
         } else {
             let file_path = PathBuf::from(file_pattern);
             let full_path = if file_path.is_absolute() {
@@ -40,8 +47,16 @@ pub fn execute_at(
             }
 
             if full_path.is_dir() {
-                total_added += add_directory(&repo_root, &full_path, &store, &mut index)?;
-            } else if add_file(&repo_root, &full_path, &store, &mut index)? {
+                total_added += add_directory(
+                    &repo_root,
+                    &full_path,
+                    &store,
+                    &mut index,
+                    &mut staged_records,
+                )?;
+            } else if let Some((rel, hash)) = add_file(&repo_root, &full_path, &store, &mut index)?
+            {
+                staged_records.push((rel, hash, true));
                 total_added += 1;
             } else {
                 // Named one file, got it declined. Reporting `files_added: 0`
@@ -55,6 +70,9 @@ pub fn execute_at(
     }
 
     index.save(&repo_root)?;
+    if !staged_records.is_empty() {
+        crate::commands::rebase::mark_paths_resolved_by_add(&repo_root, &staged_records)?;
+    }
 
     Ok(AddResponse {
         files_added: total_added,
@@ -73,7 +91,7 @@ fn add_file(
     file_path: &Path,
     store: &ObjectStore,
     index: &mut Index,
-) -> Result<bool, crate::errors::LitError> {
+) -> Result<Option<(String, String)>, crate::errors::LitError> {
     // Get the repository-relative path first: it is what the metadata check
     // below has to judge, and it is also the only path that can fail.
     let rel_path = file_path
@@ -103,7 +121,7 @@ fn add_file(
         .components()
         .any(|c| crate::core::layout::is_metadata_dir_name(&c.as_os_str().to_string_lossy()))
     {
-        return Ok(false);
+        return Ok(None);
     }
 
     // Read file content
@@ -121,11 +139,12 @@ fn add_file(
     })?;
 
     let rel_path = rel_path.to_string_lossy().replace('\\', "/");
+    let hash_hex = hash.to_string();
 
     // Add to index
-    index.add(rel_path, hash.to_string(), "100644".to_string());
+    index.add(rel_path.clone(), hash_hex.clone(), "100644".to_string());
 
-    Ok(true)
+    Ok(Some((rel_path, hash_hex)))
 }
 
 /// Refuse an explicitly named path inside a metadata directory.
@@ -141,6 +160,7 @@ fn add_directory(
     dir_path: &Path,
     store: &ObjectStore,
     index: &mut Index,
+    staged_records: &mut Vec<(String, String, bool)>,
 ) -> Result<usize, crate::errors::LitError> {
     let mut count = 0usize;
     for entry in WalkDir::new(dir_path)
@@ -149,8 +169,11 @@ fn add_directory(
     {
         let entry = entry.map_err(|e| format!("Failed to read directory: {}", e))?;
 
-        if entry.file_type().is_file() && add_file(repo_root, entry.path(), store, index)? {
-            count += 1;
+        if entry.file_type().is_file() {
+            if let Some((rel, hash)) = add_file(repo_root, entry.path(), store, index)? {
+                staged_records.push((rel, hash, false));
+                count += 1;
+            }
         }
     }
 

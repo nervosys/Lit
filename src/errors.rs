@@ -764,13 +764,24 @@ impl LitError {
                 if msg.contains("rebase conflict on") =>
             {
                 vec![
-                    "A path was changed both by the commit being replayed and on the new base, \
-                     so replaying it would silently drop one of the two changes",
-                    "`rebase <base> --abort` returns the branch to where it started; nothing \
-                     has been committed, so the branch is still intact",
-                    "There is no conflict resolution in `rebase` yet: `merge` the branches \
-                     instead, resolve with `resolve <file> --strategy=...`, and finish with \
-                     `resolve --continue`",
+                    "Unresolved conflicts remain from the paused rebase commit, so `--continue` \
+                     refused rather than committing unresolved markers",
+                    "Settle each conflicted path with `resolve <file> --strategy=ours` or \
+                     `--strategy=theirs` (or `resolve --all --strategy=ours`), or edit the file \
+                     to remove conflict markers and stage it with `add <file>`",
+                    "Once every conflict is settled, resume with `rebase --continue` (or \
+                     `resolve --continue`), or cancel and restore the branch with `rebase --abort`",
+                ]
+            }
+            LitError::General(msg) | LitError::Repository(msg)
+                if msg.contains("A rebase is already in progress") =>
+            {
+                vec![
+                    "An earlier rebase is paused and still holds state under the repository \
+                     metadata directory, so starting another would overwrite it",
+                    "Finish it by settling any remaining conflicts with `resolve` or `add` and \
+                     running `rebase --continue`, or cancel and restore the original branch with \
+                     `rebase --abort`",
                 ]
             }
             // `undo` with nothing in the log to act on. `commit` and `reset`
@@ -1039,9 +1050,8 @@ impl LitError {
                     "`stack show` lists each stacked branch with its base; rebase them \
                      yourself from base to tip with `checkout <branch>` then \
                      `rebase <base>`",
-                    "`rebase` refuses rather than guessing when a commit and the new base \
-                     have both touched a path, so a stack with real conflicts cannot be \
-                     replayed this way; `merge` is the alternative",
+                    "`rebase` pauses on conflicts so you can settle them with `resolve` or `add` \
+                     and resume with `rebase --continue` (or cancel with `rebase --abort`)",
                 ]
             }
             LitError::General(msg) if msg.contains("whether any conflicts remain is unknown") => {
@@ -2002,9 +2012,11 @@ impl LitError {
             }
             LitError::General(msg) if msg.contains("No merge in progress") => {
                 vec![
-                    "No merge is waiting on conflicts, so `resolve` has nothing to settle",
-                    "Start one with `merge <branch>`; a merge that conflicts leaves its state \
-                     behind until `resolve --continue` commits it",
+                    "No merge or paused rebase is waiting on conflicts, so `resolve` has nothing \
+                     to settle",
+                    "Start one with `merge <branch>` or `rebase <base>`; when conflicts arise, \
+                     settle them with `resolve <file> --strategy=ours` or `--strategy=theirs` and \
+                     resume with `resolve --continue` or `rebase --continue`",
                 ]
             }
             LitError::General(msg) if msg.contains("--strategy is required for resolve") => {
@@ -2054,10 +2066,10 @@ impl LitError {
                     || msg.contains("No conflicts to resolve") =>
             {
                 vec![
-                    "Only a path in the merge's conflict list can be settled, and a side that \
-                     deleted the file has no version to take",
-                    "If the path is listed, try the other side: `--strategy=theirs` or `ours`",
-                    "If nothing is listed, `resolve --continue` commits the merge",
+                    "Only a path in the active conflict list can be settled with `resolve`",
+                    "Check which paths remain conflicted, or settle all remaining paths with \
+                     `resolve --all --strategy=ours` or `--strategy=theirs`",
+                    "If no conflicts remain, finish with `resolve --continue` or `rebase --continue`",
                 ]
             }
             LitError::General(msg) if msg.contains("rebase needs a base") => {

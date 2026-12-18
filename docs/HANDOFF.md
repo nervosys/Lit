@@ -3255,15 +3255,20 @@ as patterns rather than as fixed bugs:
   **done.** A bare name resolves against the remote-tracking refs; one match
   creates the local branch, `<remote>/<branch>` checks out detached, and a name
   two remotes claim is refused rather than guessed.
-- **`rebase` has no conflict resolution, and now refuses instead of guessing.**
-  `apply_commit_onto` was silently dropping a change when the commit and the
-  new base had both touched a path -- the commit's version won for a shared
-  modification, the base's for a shared add, and neither case was reported.
-  It now returns an error naming the path. The gap that remains is the feature:
-  a rebase that hits a real conflict cannot be completed, only aborted, and the
-  advice in the suggestion is to `merge` instead. Worth noting the shape, which
-  is the same one as the transactions entry above: a code path that reads as
-  though it handles a case, and handles it by losing data.
+- ~~**`rebase` has no conflict resolution, and now refuses instead of guessing.**~~
+  **Resolved (2026-12-17):** `rebase` now performs full 3-way file merging
+  (shift-safe base-interval text auto-merging for non-overlapping edits plus
+  nested mode-preserving trees), pauses cleanly on real conflicts (overlapping
+  text edits, binary/model divergence, add/add, modify/delete, and
+  delete/modify) by persisting `<metadata_dir>/rebase/state.json`, staging the
+  partial merged tree, writing standard conflict markers to UTF-8 text files,
+  and returning `RebaseResponse { has_conflicts: true, paused_commit, conflicts }`.
+  Conflicts can be settled programmatically via
+  `resolve <file>|--all --strategy=ours|theirs` or manually by editing out
+  conflict markers and staging with `add <file>`, then resumed across multiple
+  commits via `rebase --continue` or `resolve --continue` (or cancelled cleanly
+  via `rebase --abort`). Pinned by `src/core/merge.rs` and
+  `tests/commands/rebase.rs`.
 - ~~`clone` has no `--branch`, `--rev` or `--depth`.~~ **Resolved (2026-12-17):**
   `ironvcs clone` (CLI, `execute_with_options`, ontology, and `ironvcs_clone`
   MCP tool) now supports `--branch` (`-b`), `--rev` (detached HEAD at branch,

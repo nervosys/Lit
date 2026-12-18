@@ -1380,6 +1380,16 @@ pub struct RebaseResponse {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub todo: Option<serde_json::Value>,
+    /// True when the rebase paused because a replayed commit conflicted with
+    /// the new base and awaits `resolve` / `add` + `rebase --continue` (or `--abort`).
+    #[serde(default)]
+    pub has_conflicts: bool,
+    /// Conflicting paths when `has_conflicts` is true.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<FileMergeInfo>,
+    /// Short hash of the commit where the rebase paused on conflicts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_commit: Option<String>,
     /// Conditions the caller has to know about that are not failures.
     ///
     /// Handed to `CommandOutput::warnings`, which is the one place this
@@ -1399,7 +1409,18 @@ impl CommandResponse for RebaseResponse {
     }
     fn human_readable(&self) -> String {
         let mut out = format!("{}\n", self.message);
-        if self.rebased_commits > 0 {
+        if self.has_conflicts {
+            for c in &self.conflicts {
+                let icon = match c.status.as_str() {
+                    "conflict" => "C",
+                    "added" => "A",
+                    "deleted" => "D",
+                    "autoresolved" => "M",
+                    _ => " ",
+                };
+                out.push_str(&format!("  {} {}\n", icon, c.path));
+            }
+        } else if self.rebased_commits > 0 {
             out.push_str(&format!(
                 "Rebased {} commit(s) onto {}\n",
                 self.rebased_commits, self.onto
