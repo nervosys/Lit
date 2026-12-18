@@ -297,6 +297,7 @@ impl UserStore {
                 .map_err(|e| format!("Failed to create server directory: {}", e))?;
         }
 
+        let _guard = crate::server::lock::StoreLock::shared(path)?;
         let users = if path.exists() {
             // Tighten permissions before reading: a store left world-readable by
             // an earlier version should not stay that way just because nobody
@@ -325,19 +326,24 @@ impl UserStore {
 
     /// Re-read the store if the file changed underneath this instance.
     ///
-    /// The server holds one `UserStore` for its whole lifetime, while
-    /// `lit server user …` edits the same file from another process. Without
-    /// this, an administrative change was invisible to the running server *and*
-    /// was then erased by the server's next save — so a `disable` appeared to
-    /// succeed while the account kept working. Called before reading the
-    /// account set and before writing it.
-    ///
-    /// Residual race: two processes that write between one another's refresh
-    /// and save can still lose an update. Closing that needs file locking.
-    /// Administer a running server over its API rather than the CLI.
+    /// Acquires a shared advisory lock on `<path>.lock` so readers never observe
+    /// a half-replaced file on Windows or race with an in-progress atomic rename.
+    /// Mutating operations acquire an exclusive lock and unconditionally reload
+    /// from disk (`refresh_unlocked(true)`) so two writes within the same
+    /// filesystem timestamp tick with identical byte length can never lose an
+    /// update.
     pub fn refresh(&mut self) -> Result<(), String> {
+        let _guard = crate::server::lock::StoreLock::shared(&self.path)?;
+        self.refresh_unlocked(false)
+    }
+
+    /// Re-read the store while the caller already holds a shared or exclusive
+    /// [`crate::server::lock::StoreLock`]. When `force` is true, bypasses the
+    /// `(mtime, len)` cache check so same-tick equal-length edits are always
+    /// observed before a mutation writes back.
+    fn refresh_unlocked(&mut self, force: bool) -> Result<(), String> {
         let current = stamp_of(&self.path);
-        if current == self.stamp {
+        if !force && current == self.stamp {
             return Ok(());
         }
         // The file went away. Keep what is in memory rather than silently
@@ -379,8 +385,16 @@ impl UserStore {
             .count()
     }
 
-    /// Persist the store, with owner-only permissions.
+    /// Persist the store under an exclusive lock, with owner-only permissions.
+    #[cfg_attr(not(test), allow(dead_code))]
     fn save(&mut self) -> Result<(), String> {
+        let _guard = crate::server::lock::StoreLock::exclusive(&self.path)?;
+        self.save_unlocked()
+    }
+
+    /// Persist the store while the caller already holds an exclusive
+    /// [`crate::server::lock::StoreLock`].
+    fn save_unlocked(&mut self) -> Result<(), String> {
         let mut users: Vec<User> = self.users.values().cloned().collect();
         users.sort_by(|a, b| a.username.cmp(&b.username));
         let file = StoreFile { users };
@@ -391,14 +405,7 @@ impl UserStore {
         // rename. Writing in place would leave a window in which the store is
         // truncated, and restricting after writing would leave one in which the
         // verifiers are readable — the pattern §3 of the handoff calls out.
-        //
-        // The temporary name carries the process id, because two processes
-        // administering one store is a case this deliberately supports: a fixed
-        // `users.json.tmp` would have them overwrite each other's half-written
-        // file and race on the rename.
-        let tmp = self
-            .path
-            .with_extension(format!("{}.tmp", std::process::id()));
+        let tmp = crate::server::lock::temp_path_for(&self.path);
         fs::write(&tmp, json.as_bytes())
             .map_err(|e| format!("Failed to write account store: {}", e))?;
         restrict_to_owner(&tmp)?;
@@ -473,7 +480,6 @@ impl UserStore {
         password: &str,
         role: Role,
     ) -> Result<(), AdminError> {
-        self.refresh().map_err(AdminError::Store)?;
         let key = username.to_ascii_lowercase();
         if username.trim().is_empty() {
             return Err(AdminError::request("Username must not be empty"));
@@ -486,20 +492,26 @@ impl UserStore {
                 "Username may contain only letters, digits, and the characters -_.@",
             ));
         }
+        Self::check_password_policy(username, password).map_err(AdminError::Request)?;
+
+        // Derive PBKDF2 verifier before taking the exclusive lock so concurrent
+        // readers/writers are not stalled behind key derivation.
+        let salt = crate::crypto::random::array::<SALT_SIZE>().map_err(AdminError::Store)?;
+        let verifier =
+            Self::derive(password, &salt, PBKDF2_ITERATIONS).map_err(AdminError::Store)?;
+
+        let _guard =
+            crate::server::lock::StoreLock::exclusive(&self.path).map_err(AdminError::Store)?;
+        self.refresh_unlocked(true).map_err(AdminError::Store)?;
         if self.users.contains_key(&key) {
             return Err(AdminError::request(format!(
                 "Account '{}' already exists",
                 username
             )));
         }
-        Self::check_password_policy(username, password).map_err(AdminError::Request)?;
-
-        let salt = crate::crypto::random::array::<SALT_SIZE>().map_err(AdminError::Store)?;
-        let verifier =
-            Self::derive(password, &salt, PBKDF2_ITERATIONS).map_err(AdminError::Store)?;
 
         self.users.insert(
-            key,
+            key.clone(),
             User {
                 username: username.to_string(),
                 role,
@@ -514,24 +526,32 @@ impl UserStore {
                 locked_until: None,
             },
         );
-        self.save().map_err(AdminError::Store)
+        if let Err(e) = self.save_unlocked() {
+            self.users.remove(&key);
+            return Err(AdminError::Store(e));
+        }
+        Ok(())
     }
 
     /// Replace an account's password.
     pub fn set_password(&mut self, username: &str, password: &str) -> Result<(), AdminError> {
-        self.refresh().map_err(AdminError::Store)?;
-        let key = username.to_ascii_lowercase();
-        let canonical = self
-            .users
-            .get(&key)
-            .ok_or_else(|| AdminError::request(format!("No such account '{}'", username)))?
-            .username
-            .clone();
-        Self::check_password_policy(&canonical, password).map_err(AdminError::Request)?;
-
+        // Password policy matches the username case-insensitively, so policy
+        // validation and slow PBKDF2 derivation can run before acquiring the
+        // exclusive lock.
+        Self::check_password_policy(username, password).map_err(AdminError::Request)?;
         let salt = crate::crypto::random::array::<SALT_SIZE>().map_err(AdminError::Store)?;
         let verifier =
             Self::derive(password, &salt, PBKDF2_ITERATIONS).map_err(AdminError::Store)?;
+
+        let _guard =
+            crate::server::lock::StoreLock::exclusive(&self.path).map_err(AdminError::Store)?;
+        self.refresh_unlocked(true).map_err(AdminError::Store)?;
+        let key = username.to_ascii_lowercase();
+        let prev = self
+            .users
+            .get(&key)
+            .cloned()
+            .ok_or_else(|| AdminError::request(format!("No such account '{}'", username)))?;
         if let Some(user) = self.users.get_mut(&key) {
             user.salt = hex::encode(salt);
             user.verifier = hex::encode(verifier.as_slice());
@@ -541,16 +561,23 @@ impl UserStore {
             user.first_failure = None;
             user.locked_until = None;
         }
-        self.save().map_err(AdminError::Store)
+        if let Err(e) = self.save_unlocked() {
+            self.users.insert(key, prev);
+            return Err(AdminError::Store(e));
+        }
+        Ok(())
     }
 
     /// Change an account's role, refusing to strand the server without an admin.
     pub fn set_role(&mut self, username: &str, role: Role) -> Result<(), AdminError> {
-        self.refresh().map_err(AdminError::Store)?;
+        let _guard =
+            crate::server::lock::StoreLock::exclusive(&self.path).map_err(AdminError::Store)?;
+        self.refresh_unlocked(true).map_err(AdminError::Store)?;
         let key = username.to_ascii_lowercase();
         let current = self
             .users
             .get(&key)
+            .cloned()
             .ok_or_else(|| AdminError::request(format!("No such account '{}'", username)))?;
         if current.role == Role::Admin
             && !current.disabled
@@ -564,16 +591,23 @@ impl UserStore {
         if let Some(user) = self.users.get_mut(&key) {
             user.role = role;
         }
-        self.save().map_err(AdminError::Store)
+        if let Err(e) = self.save_unlocked() {
+            self.users.insert(key, current);
+            return Err(AdminError::Store(e));
+        }
+        Ok(())
     }
 
     /// Enable or disable an account (`03.01.01`).
     pub fn set_disabled(&mut self, username: &str, disabled: bool) -> Result<(), AdminError> {
-        self.refresh().map_err(AdminError::Store)?;
+        let _guard =
+            crate::server::lock::StoreLock::exclusive(&self.path).map_err(AdminError::Store)?;
+        self.refresh_unlocked(true).map_err(AdminError::Store)?;
         let key = username.to_ascii_lowercase();
         let current = self
             .users
             .get(&key)
+            .cloned()
             .ok_or_else(|| AdminError::request(format!("No such account '{}'", username)))?;
         if disabled
             && current.role == Role::Admin
@@ -587,16 +621,23 @@ impl UserStore {
         if let Some(user) = self.users.get_mut(&key) {
             user.disabled = disabled;
         }
-        self.save().map_err(AdminError::Store)
+        if let Err(e) = self.save_unlocked() {
+            self.users.insert(key, current);
+            return Err(AdminError::Store(e));
+        }
+        Ok(())
     }
 
     /// Remove an account.
     pub fn remove_user(&mut self, username: &str) -> Result<(), AdminError> {
-        self.refresh().map_err(AdminError::Store)?;
+        let _guard =
+            crate::server::lock::StoreLock::exclusive(&self.path).map_err(AdminError::Store)?;
+        self.refresh_unlocked(true).map_err(AdminError::Store)?;
         let key = username.to_ascii_lowercase();
         let current = self
             .users
             .get(&key)
+            .cloned()
             .ok_or_else(|| AdminError::request(format!("No such account '{}'", username)))?;
         if current.role == Role::Admin && !current.disabled && self.enabled_admin_count() <= 1 {
             return Err(AdminError::request(
@@ -604,21 +645,34 @@ impl UserStore {
             ));
         }
         self.users.remove(&key);
-        self.save().map_err(AdminError::Store)
+        if let Err(e) = self.save_unlocked() {
+            self.users.insert(key, current);
+            return Err(AdminError::Store(e));
+        }
+        Ok(())
     }
 
     /// Clear a lockout ahead of its expiry.
     pub fn unlock(&mut self, username: &str) -> Result<(), AdminError> {
-        self.refresh().map_err(AdminError::Store)?;
+        let _guard =
+            crate::server::lock::StoreLock::exclusive(&self.path).map_err(AdminError::Store)?;
+        self.refresh_unlocked(true).map_err(AdminError::Store)?;
         let key = username.to_ascii_lowercase();
-        let user = self
+        let prev = self
             .users
-            .get_mut(&key)
+            .get(&key)
+            .cloned()
             .ok_or_else(|| AdminError::request(format!("No such account '{}'", username)))?;
-        user.failed_attempts = 0;
-        user.first_failure = None;
-        user.locked_until = None;
-        self.save().map_err(AdminError::Store)
+        if let Some(user) = self.users.get_mut(&key) {
+            user.failed_attempts = 0;
+            user.first_failure = None;
+            user.locked_until = None;
+        }
+        if let Err(e) = self.save_unlocked() {
+            self.users.insert(key, prev);
+            return Err(AdminError::Store(e));
+        }
+        Ok(())
     }
 
     /// The account's current role and whether it is enabled, or `None` if the
@@ -725,19 +779,58 @@ impl UserStore {
         };
         let matches = ic_core::ct::verify(expected.as_slice(), candidate.as_slice());
 
-        if matches {
+        // Phase 2: acquire the exclusive store lock and force-reload so any
+        // concurrent administrative change (`disable`, `remove`, `set_role`,
+        // `set_password`, or another failed login attempt) that occurred while
+        // PBKDF2 was running is observed and never overwritten.
+        let lock_guard = match crate::server::lock::StoreLock::exclusive(&self.path) {
+            Ok(g) => {
+                if let Err(e) = self.refresh_unlocked(true) {
+                    eprintln!("WARNING: could not re-read the account store: {}", e);
+                }
+                Some(g)
+            }
+            Err(e) => {
+                eprintln!("WARNING: could not lock the account store: {}", e);
+                None
+            }
+        };
+
+        let now = chrono::Utc::now();
+        let Some(live) = self.users.get(&key).cloned() else {
+            return AuthOutcome::InvalidCredentials;
+        };
+        if let Some(until) = live.is_locked(now) {
+            return AuthOutcome::Locked {
+                until: until.to_rfc3339(),
+            };
+        }
+        if live.disabled {
+            return AuthOutcome::Disabled;
+        }
+
+        // If an admin rotated the password during PBKDF2, the old verifier
+        // comparison is stale and must not authenticate or overwrite the new
+        // verifier.
+        let still_matches = matches && live.salt == user.salt && live.verifier == user.verifier;
+
+        if still_matches {
             if let Some(u) = self.users.get_mut(&key) {
                 u.failed_attempts = 0;
                 u.first_failure = None;
                 u.locked_until = None;
                 u.last_login = Some(now.to_rfc3339());
             }
-            if let Err(e) = self.save() {
-                eprintln!("WARNING: could not persist the account store: {}", e);
+            if lock_guard.is_some() {
+                if let Err(e) = self.save_unlocked() {
+                    eprintln!("WARNING: could not persist the account store: {}", e);
+                }
+            } else {
+                eprintln!("WARNING: could not persist the account store (lock unavailable)");
             }
             AuthOutcome::Success {
-                username: user.username,
-                role: user.role,
+                username: live.username,
+                role: live.role,
             }
         } else {
             let outcome = self.record_failure(&key, now);
@@ -745,11 +838,18 @@ impl UserStore {
             // meant a store that could not be written lost the failure count
             // silently, so a restart handed an attacker a fresh allowance of
             // attempts with nothing anywhere saying so.
-            if let Err(e) = self.save() {
+            if lock_guard.is_some() {
+                if let Err(e) = self.save_unlocked() {
+                    eprintln!(
+                        "WARNING: could not persist the account store ({}), so this failed \
+                         login attempt and any lockout it caused will not survive a restart",
+                        e
+                    );
+                }
+            } else {
                 eprintln!(
-                    "WARNING: could not persist the account store ({}), so this failed \
-                     login attempt and any lockout it caused will not survive a restart",
-                    e
+                    "WARNING: could not persist the account store (lock unavailable), so this \
+                     failed login attempt and any lockout it caused will not survive a restart"
                 );
             }
             outcome
@@ -1206,6 +1306,163 @@ mod tests {
         assert!(matches!(
             s.authenticate("frank", "a different long passphrase"),
             AuthOutcome::Success { .. }
+        ));
+    }
+
+    #[test]
+    fn concurrent_writers_never_lose_updates_or_strand_the_last_admin() {
+        use std::sync::{Arc, Barrier};
+        use std::thread;
+
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("users.json");
+
+        // Seed two enabled admins.
+        {
+            let mut seed = UserStore::open(&path, LockoutPolicy::default()).unwrap();
+            seed.add_user("admin1", PW, Role::Admin).unwrap();
+            seed.add_user("admin2", PW, Role::Admin).unwrap();
+        }
+
+        // 4 independent store handles add distinct users concurrently.
+        let barrier = Arc::new(Barrier::new(4));
+        let mut handles = Vec::new();
+        for i in 0..4 {
+            let p = path.clone();
+            let b = Arc::clone(&barrier);
+            handles.push(thread::spawn(move || {
+                let mut s = UserStore::open(&p, LockoutPolicy::default()).unwrap();
+                b.wait();
+                s.add_user(&format!("worker-{i}"), PW, Role::Reader)
+                    .unwrap();
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+
+        let mut verify = UserStore::open(&path, LockoutPolicy::default()).unwrap();
+        let names: Vec<String> = verify.list().into_iter().map(|u| u.username).collect();
+        for i in 0..4 {
+            assert!(
+                names.contains(&format!("worker-{i}")),
+                "concurrent add_user lost worker-{i}: {:?}",
+                names
+            );
+        }
+
+        // 2 independent handles concurrently try to remove the two admins:
+        // advisory locking + forced reload guarantees exactly one succeeds and
+        // the second refuses rather than stranding the server with zero admins.
+        let admin_barrier = Arc::new(Barrier::new(2));
+        let p1 = path.clone();
+        let b1 = Arc::clone(&admin_barrier);
+        let t1 = thread::spawn(move || {
+            let mut s = UserStore::open(&p1, LockoutPolicy::default()).unwrap();
+            b1.wait();
+            s.remove_user("admin1")
+        });
+        let p2 = path.clone();
+        let b2 = Arc::clone(&admin_barrier);
+        let t2 = thread::spawn(move || {
+            let mut s = UserStore::open(&p2, LockoutPolicy::default()).unwrap();
+            b2.wait();
+            s.remove_user("admin2")
+        });
+
+        let r1 = t1.join().unwrap();
+        let r2 = t2.join().unwrap();
+        assert_eq!(
+            usize::from(r1.is_ok()) + usize::from(r2.is_ok()),
+            1,
+            "exactly one concurrent admin removal must succeed; got r1={r1:?}, r2={r2:?}"
+        );
+        let err = r1.err().or_else(|| r2.err()).unwrap();
+        assert!(
+            err.message().contains("only enabled admin"),
+            "unexpected refusal: {err}"
+        );
+
+        let mut final_store = UserStore::open(&path, LockoutPolicy::default()).unwrap();
+        let enabled_admins = final_store
+            .list()
+            .into_iter()
+            .filter(|u| u.role == Role::Admin && !u.disabled)
+            .count();
+        assert_eq!(enabled_admins, 1);
+    }
+
+    #[test]
+    fn concurrent_same_tick_disables_and_lockout_counting_preserve_all_updates() {
+        use std::sync::{Arc, Barrier};
+        use std::thread;
+
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("users.json");
+        let policy = LockoutPolicy {
+            max_attempts: 2,
+            window_secs: 900,
+            lockout_secs: 900,
+        };
+
+        {
+            let mut seed = UserStore::open(&path, policy).unwrap();
+            seed.add_user("root", PW, Role::Admin).unwrap();
+            seed.add_user("alice", PW, Role::Reader).unwrap();
+            seed.add_user("bob", PW, Role::Reader).unwrap();
+        }
+
+        // Two separate stores concurrently disable different users (same tick).
+        let barrier = Arc::new(Barrier::new(2));
+        let p1 = path.clone();
+        let b1 = Arc::clone(&barrier);
+        let t1 = thread::spawn(move || {
+            let mut s = UserStore::open(&p1, policy).unwrap();
+            b1.wait();
+            s.set_disabled("alice", true).unwrap();
+        });
+        let p2 = path.clone();
+        let b2 = Arc::clone(&barrier);
+        let t2 = thread::spawn(move || {
+            let mut s = UserStore::open(&p2, policy).unwrap();
+            b2.wait();
+            s.set_disabled("bob", true).unwrap();
+        });
+        t1.join().unwrap();
+        t2.join().unwrap();
+
+        let mut check = UserStore::open(&path, policy).unwrap();
+        assert_eq!(check.account_state("alice"), Some((Role::Reader, false)));
+        assert_eq!(check.account_state("bob"), Some((Role::Reader, false)));
+
+        // Re-enable alice and verify two concurrent wrong-password attempts
+        // across separate store instances lock the account atomically.
+        check.set_disabled("alice", false).unwrap();
+        let auth_barrier = Arc::new(Barrier::new(2));
+        let pa1 = path.clone();
+        let ba1 = Arc::clone(&auth_barrier);
+        let a1 = thread::spawn(move || {
+            let mut s = UserStore::open(&pa1, policy).unwrap();
+            ba1.wait();
+            s.authenticate("alice", "wrong password attempt one")
+        });
+        let pa2 = path.clone();
+        let ba2 = Arc::clone(&auth_barrier);
+        let a2 = thread::spawn(move || {
+            let mut s = UserStore::open(&pa2, policy).unwrap();
+            ba2.wait();
+            s.authenticate("alice", "wrong password attempt two")
+        });
+        let o1 = a1.join().unwrap();
+        let o2 = a2.join().unwrap();
+        assert!(
+            matches!(o1, AuthOutcome::Locked { .. }) || matches!(o2, AuthOutcome::Locked { .. }),
+            "two concurrent failed logins with max_attempts=2 must trigger lockout; got o1={o1:?}, o2={o2:?}"
+        );
+        let mut after_lock = UserStore::open(&path, policy).unwrap();
+        assert!(matches!(
+            after_lock.authenticate("alice", PW),
+            AuthOutcome::Locked { .. }
         ));
     }
 }

@@ -179,6 +179,7 @@ impl TokenStore {
                 .map_err(|e| format!("Failed to create server directory: {}", e))?;
         }
 
+        let _guard = crate::server::lock::StoreLock::shared(path)?;
         let by_hash = if path.exists() {
             restrict_to_owner(path)?;
             let raw = fs::read_to_string(path)
@@ -204,8 +205,16 @@ impl TokenStore {
 
     /// Re-read `tokens.json` if modified externally (e.g. CLI `revoke` while server runs).
     pub fn refresh(&mut self) -> Result<(), String> {
+        let _guard = crate::server::lock::StoreLock::shared(&self.path)?;
+        self.refresh_unlocked(false)
+    }
+
+    /// Re-read `tokens.json` while the caller already holds a shared or
+    /// exclusive [`crate::server::lock::StoreLock`]. When `force` is true,
+    /// bypasses the `(mtime, len)` cache check before mutating and saving.
+    fn refresh_unlocked(&mut self, force: bool) -> Result<(), String> {
         let current = stamp_of(&self.path);
-        if current == self.stamp {
+        if !force && current == self.stamp {
             return Ok(());
         }
         if current.is_none() {
@@ -224,17 +233,16 @@ impl TokenStore {
         Ok(())
     }
 
-    /// Persist atomically with owner-only permissions before rename.
-    fn save(&mut self) -> Result<(), String> {
+    /// Persist atomically with owner-only permissions before rename while the
+    /// caller already holds an exclusive [`crate::server::lock::StoreLock`].
+    fn save_unlocked(&mut self) -> Result<(), String> {
         let mut tokens: Vec<MachineTokenRecord> = self.by_hash.values().cloned().collect();
         tokens.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.id.cmp(&b.id)));
         let file = TokenStoreFile { tokens };
         let json = serde_json::to_string_pretty(&file)
             .map_err(|e| format!("Failed to serialize token store: {}", e))?;
 
-        let tmp = self
-            .path
-            .with_extension(format!("{}.tmp", std::process::id()));
+        let tmp = crate::server::lock::temp_path_for(&self.path);
         fs::write(&tmp, json.as_bytes())
             .map_err(|e| format!("Failed to write token store: {}", e))?;
         restrict_to_owner(&tmp)?;
@@ -263,7 +271,6 @@ impl TokenStore {
         role: Role,
         expires_days: Option<u64>,
     ) -> Result<CreatedToken, AdminError> {
-        self.refresh().map_err(AdminError::Store)?;
         validate_label(label)?;
 
         if role == Role::Admin {
@@ -300,6 +307,10 @@ impl TokenStore {
         let plaintext = format!("{}{}", TOKEN_PREFIX, hex::encode(secret_bytes));
         let token_hash = digest_token(&plaintext).map_err(AdminError::Store)?;
 
+        let _guard =
+            crate::server::lock::StoreLock::exclusive(&self.path).map_err(AdminError::Store)?;
+        self.refresh_unlocked(true).map_err(AdminError::Store)?;
+
         let id = loop {
             let id_bytes =
                 crate::crypto::random::array::<TOKEN_ID_BYTES>().map_err(AdminError::Store)?;
@@ -322,7 +333,7 @@ impl TokenStore {
         };
         let summary = self.summarize(&record);
         self.by_hash.insert(token_hash, record);
-        if let Err(e) = self.save() {
+        if let Err(e) = self.save_unlocked() {
             // Roll back in-memory insertion if disk persistence fails.
             self.by_hash.retain(|_, r| r.id != id);
             return Err(AdminError::Store(e));
@@ -375,7 +386,9 @@ impl TokenStore {
 
     /// Revoke a token by its public ID (`tok-...`).
     pub fn revoke(&mut self, id: &str) -> Result<TokenSummary, AdminError> {
-        self.refresh().map_err(AdminError::Store)?;
+        let _guard =
+            crate::server::lock::StoreLock::exclusive(&self.path).map_err(AdminError::Store)?;
+        self.refresh_unlocked(true).map_err(AdminError::Store)?;
         let key = self
             .by_hash
             .iter()
@@ -390,7 +403,7 @@ impl TokenStore {
                 rec.revoked_at = Some(chrono::Utc::now().to_rfc3339());
             }
         }
-        if let Err(e) = self.save() {
+        if let Err(e) = self.save_unlocked() {
             self.by_hash.insert(key, prev);
             return Err(AdminError::Store(e));
         }
@@ -400,7 +413,8 @@ impl TokenStore {
     /// Revoke every active token belonging to `owner` (used when an account is
     /// removed so orphaned tokens cannot linger).
     pub fn revoke_owner(&mut self, owner: &str) -> Result<usize, String> {
-        self.refresh()?;
+        let _guard = crate::server::lock::StoreLock::exclusive(&self.path)?;
+        self.refresh_unlocked(true)?;
         let now = chrono::Utc::now().to_rfc3339();
         let mut changed = 0usize;
         for rec in self.by_hash.values_mut() {
@@ -411,7 +425,7 @@ impl TokenStore {
             }
         }
         if changed > 0 {
-            self.save()?;
+            self.save_unlocked()?;
         }
         Ok(changed)
     }
@@ -536,5 +550,95 @@ mod tests {
             store.validate(&created.token),
             Err(TokenError::Expired { .. })
         ));
+    }
+
+    #[test]
+    fn concurrent_token_creates_and_revocations_never_lose_updates() {
+        use std::sync::{Arc, Barrier};
+        use std::thread;
+
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("tokens.json");
+
+        // 6 independent stores concurrently mint 2 tokens each (12 total).
+        let barrier = Arc::new(Barrier::new(6));
+        let mut handles = Vec::new();
+        for t in 0..6 {
+            let p = path.clone();
+            let b = Arc::clone(&barrier);
+            handles.push(thread::spawn(move || {
+                let mut store = TokenStore::open(&p).unwrap();
+                b.wait();
+                let c1 = store
+                    .create(
+                        "ci-bot",
+                        Role::Contributor,
+                        &format!("runner-{t}-a"),
+                        Role::Reader,
+                        None,
+                    )
+                    .unwrap();
+                let c2 = store
+                    .create(
+                        "ci-bot",
+                        Role::Contributor,
+                        &format!("runner-{t}-b"),
+                        Role::Contributor,
+                        None,
+                    )
+                    .unwrap();
+                (c1, c2)
+            }));
+        }
+
+        let mut all_created = Vec::new();
+        for h in handles {
+            let (c1, c2) = h.join().unwrap();
+            all_created.push(c1);
+            all_created.push(c2);
+        }
+
+        let mut check = TokenStore::open(&path).unwrap();
+        assert_eq!(
+            check.list(None).len(),
+            12,
+            "every concurrently minted token must persist"
+        );
+        for c in &all_created {
+            assert!(check.validate(&c.token).is_ok());
+        }
+
+        // Concurrently revoke the first 6 tokens from 6 separate store handles.
+        let rev_barrier = Arc::new(Barrier::new(6));
+        let mut rev_handles = Vec::new();
+        for c in all_created.iter().take(6) {
+            let p = path.clone();
+            let b = Arc::clone(&rev_barrier);
+            let id = c.summary.id.clone();
+            rev_handles.push(thread::spawn(move || {
+                let mut store = TokenStore::open(&p).unwrap();
+                b.wait();
+                store.revoke(&id).unwrap();
+            }));
+        }
+        for h in rev_handles {
+            h.join().unwrap();
+        }
+
+        let mut after = TokenStore::open(&path).unwrap();
+        for c in all_created.iter().take(6) {
+            assert!(
+                matches!(after.validate(&c.token), Err(TokenError::Revoked { .. })),
+                "token {} should remain revoked",
+                c.summary.id
+            );
+        }
+        for c in all_created.iter().skip(6) {
+            assert!(
+                after.validate(&c.token).is_ok(),
+                "unrevoked token {} should remain valid",
+                c.summary.id
+            );
+        }
     }
 }

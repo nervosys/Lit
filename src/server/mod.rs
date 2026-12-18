@@ -20,6 +20,7 @@
 pub mod audit;
 pub mod auth;
 pub mod banner;
+pub(crate) mod lock;
 pub mod proxy;
 pub mod session;
 pub mod tls;
