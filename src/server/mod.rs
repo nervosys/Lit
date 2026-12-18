@@ -23,6 +23,7 @@ pub mod banner;
 pub mod proxy;
 pub mod session;
 pub mod tls;
+pub mod token;
 
 use audit::{AuditRecord, AuditRecorder, ServerEvent};
 use auth::{LockoutPolicy, Role, UserStore};
@@ -31,6 +32,7 @@ use session::{SessionPolicy, SessionStore};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tiny_http::Method;
+use token::TokenStore;
 
 /// Where server state lives, under the user's IronVCS directory.
 pub fn default_server_dir() -> Result<PathBuf, String> {
@@ -49,6 +51,8 @@ pub struct ServerOptions {
     pub banner_path: Option<PathBuf>,
     /// Account store location.
     pub users_path: PathBuf,
+    /// Machine token store location. Defaults to `tokens.json` beside `users_path`.
+    pub tokens_path: Option<PathBuf>,
     /// Audit log location. `None` uses the default path.
     pub audit_path: Option<String>,
     /// Whether to write audit records at all.
@@ -75,6 +79,7 @@ impl ServerOptions {
             tls: None,
             banner_path: None,
             users_path: dir.join("users.json"),
+            tokens_path: None,
             audit_path: None,
             audit_enabled: true,
             session_policy: SessionPolicy::default(),
@@ -82,6 +87,13 @@ impl ServerOptions {
             allow_plaintext: false,
             trusted_proxies: Vec::new(),
         })
+    }
+
+    /// Effective path to `tokens.json` (defaults to sibling of `users_path`).
+    pub fn resolved_tokens_path(&self) -> PathBuf {
+        self.tokens_path
+            .clone()
+            .unwrap_or_else(|| self.users_path.with_file_name("tokens.json"))
     }
 
     /// Reject configurations that would transmit credentials in the clear.
@@ -203,16 +215,31 @@ pub fn is_public_route(method: &Method, path: &str) -> bool {
 pub struct Caller {
     pub username: String,
     pub role: Role,
+    /// Set when authenticated via a long-lived machine token (`tok-...`).
+    pub token_id: Option<String>,
+}
+
+impl Caller {
+    /// Subject string for audit records (`user` for interactive sessions,
+    /// `user[tok-...]` for machine tokens so both owner and credential are
+    /// attributable).
+    pub fn audit_subject(&self) -> String {
+        match &self.token_id {
+            Some(id) => format!("{}[{}]", self.username, id),
+            None => self.username.clone(),
+        }
+    }
 }
 
 /// Shared, mutable server state.
 ///
-/// The two stores are separately locked because they are contended on
-/// different paths: every request touches sessions, while accounts are touched
-/// only at login and by administration.
+/// The stores are separately locked because they are contended on different
+/// paths: every request touches sessions or machine tokens, while accounts are
+/// touched at login, live-role re-check, and administration.
 pub struct ServerContext {
     pub users: Mutex<UserStore>,
     pub sessions: Mutex<SessionStore>,
+    pub tokens: Mutex<TokenStore>,
     pub recorder: AuditRecorder,
     pub banner: Banner,
     pub options: ServerOptions,
@@ -233,6 +260,7 @@ impl ServerContext {
             ));
         }
 
+        let tokens = TokenStore::open(&options.resolved_tokens_path())?;
         let banner = Banner::load(options.banner_path.as_deref())?;
         let recorder = if options.audit_enabled {
             AuditRecorder::enabled(options.audit_path.as_deref())?
@@ -243,6 +271,7 @@ impl ServerContext {
         Ok(ServerContext {
             users: Mutex::new(users),
             sessions: Mutex::new(SessionStore::new(options.session_policy)),
+            tokens: Mutex::new(tokens),
             recorder,
             banner,
             options,

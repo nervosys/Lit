@@ -1861,6 +1861,82 @@ impl CommandResponse for ServerAdminResponse {
     }
 }
 
+/// Response for `ironvcs server token` administration commands.
+#[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ServerTokenResponse {
+    /// Action performed: `token-create`, `token-list`, or `token-revoke`.
+    pub action: String,
+    pub message: String,
+    /// Plaintext bearer secret (`ivcs_tok_...`), returned ONCE on creation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    /// Single token summary (`token-create`, `token-revoke`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record: Option<serde_json::Value>,
+    /// Token listing (`token-list`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<serde_json::Value>,
+}
+
+impl CommandResponse for ServerTokenResponse {
+    fn command_name(&self) -> &'static str {
+        "server"
+    }
+    fn human_readable(&self) -> String {
+        if let Some(ref secret) = self.token {
+            return format!(
+                "{}\nToken (shown once — save it now):\n  {}\n",
+                self.message, secret
+            );
+        }
+        if let Some(ref tokens) = self.tokens {
+            let mut out = String::new();
+            if let Some(rows) = tokens.as_array() {
+                if rows.is_empty() {
+                    return self.message.clone();
+                }
+                out.push_str(&format!(
+                    "{:<22} {:<18} {:<14} {:<12} {:<8} {}\n",
+                    "ID", "LABEL", "OWNER", "ROLE", "STATUS", "EXPIRES"
+                ));
+                for row in rows {
+                    let get = |k: &str| {
+                        row.get(k)
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("-")
+                            .to_string()
+                    };
+                    let status = if row
+                        .get("revoked")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false)
+                    {
+                        "revoked"
+                    } else {
+                        "active"
+                    };
+                    let expires = row
+                        .get("expires_at")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("never");
+                    out.push_str(&format!(
+                        "{:<22} {:<18} {:<14} {:<12} {:<8} {}\n",
+                        get("id"),
+                        get("label"),
+                        get("owner"),
+                        get("role"),
+                        status,
+                        expires,
+                    ));
+                }
+            }
+            return out.trim_end_matches('\n').to_string();
+        }
+        self.message.clone()
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ServeResponse {

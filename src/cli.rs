@@ -136,6 +136,10 @@ enum ServerCommands {
         #[arg(long)]
         users: Option<PathBuf>,
 
+        /// Machine token store (default: tokens.json beside --users)
+        #[arg(long)]
+        tokens: Option<PathBuf>,
+
         /// Audit log path (default: ~/.ironvcs/audit.log)
         #[arg(long)]
         audit_log: Option<String>,
@@ -176,6 +180,70 @@ enum ServerCommands {
     User {
         #[command(subcommand)]
         command: ServerUserCommands,
+    },
+
+    /// Manage long-lived, revocable, role-scoped machine tokens for CI and automation
+    Token {
+        #[command(subcommand)]
+        command: ServerTokenCommands,
+    },
+}
+
+#[derive(Subcommand, Clone, Debug)]
+enum ServerTokenCommands {
+    /// Mint a new machine token (secret is printed once; only its SHA-512 digest is stored)
+    Create {
+        /// Existing enabled account that owns this machine token
+        owner: String,
+
+        /// Human/automation label for audit and listing (e.g. ci-cloner)
+        #[arg(long)]
+        label: String,
+
+        /// Scoped role: reader (default), contributor, or maintainer (never admin)
+        #[arg(long, default_value = "reader")]
+        role: String,
+
+        /// Optional expiry in days (omit for non-expiring until revoked)
+        #[arg(long)]
+        expires_days: Option<u64>,
+
+        /// Account store (default: ~/.ironvcs/server/users.json)
+        #[arg(long)]
+        users: Option<PathBuf>,
+
+        /// Machine token store (default: tokens.json beside --users)
+        #[arg(long)]
+        tokens: Option<PathBuf>,
+    },
+
+    /// List machine tokens (metadata only; hashes and secrets are never shown)
+    List {
+        /// Optional owner username filter
+        #[arg(long)]
+        owner: Option<String>,
+
+        /// Account store (used to locate sibling tokens.json when --tokens is omitted)
+        #[arg(long)]
+        users: Option<PathBuf>,
+
+        /// Machine token store (default: tokens.json beside --users)
+        #[arg(long)]
+        tokens: Option<PathBuf>,
+    },
+
+    /// Revoke a machine token immediately by ID (tok-...)
+    Revoke {
+        /// Public token ID (e.g. tok-0123456789abcdef)
+        id: String,
+
+        /// Account store (used to locate sibling tokens.json when --tokens is omitted)
+        #[arg(long)]
+        users: Option<PathBuf>,
+
+        /// Machine token store (default: tokens.json beside --users)
+        #[arg(long)]
+        tokens: Option<PathBuf>,
     },
 }
 
@@ -2290,6 +2358,7 @@ fn run() {
                 tls_key,
                 banner,
                 users,
+                tokens,
                 audit_log,
                 no_audit,
                 allow_plaintext,
@@ -2326,6 +2395,7 @@ fn run() {
                 if let Some(path) = users {
                     options.users_path = path;
                 }
+                options.tokens_path = tokens;
                 options.audit_path = audit_log;
                 options.audit_enabled = !no_audit;
                 options.allow_plaintext = allow_plaintext;
@@ -2406,6 +2476,32 @@ fn run() {
                 }
                 ServerUserCommands::Unlock { username, users } => {
                     run!(commands::server::user_unlock(username, users))
+                }
+            },
+
+            ServerCommands::Token { command } => match command {
+                ServerTokenCommands::Create {
+                    owner,
+                    label,
+                    role,
+                    expires_days,
+                    users,
+                    tokens,
+                } => run!(commands::server::token_create(
+                    owner,
+                    label,
+                    role,
+                    expires_days,
+                    users,
+                    tokens,
+                )),
+                ServerTokenCommands::List {
+                    owner,
+                    users,
+                    tokens,
+                } => run!(commands::server::token_list(owner, users, tokens)),
+                ServerTokenCommands::Revoke { id, users, tokens } => {
+                    run!(commands::server::token_revoke(id, users, tokens))
                 }
             },
         },

@@ -3259,9 +3259,17 @@ as patterns rather than as fixed bugs:
   HTTPS, SSH, and `ironvcs://` transports with `<metadata_dir>/shallow`
   boundaries respected by `log` and `verify`). Pinned by `tests/commands/clone.rs`
   and `tests/commands/server.rs`.
-- No machine credential: there is no long-lived, revocable, read-scoped token,
+- ~~No machine credential: there is no long-lived, revocable, read-scoped token,
   so an automated cloner stores a username and password and logs in per clone.
-  Session tokens expire (900 s idle, 8 h lifetime).
+  Session tokens expire (900 s idle, 8 h lifetime).~~ **Resolved (2026-12-17):**
+  `src/server/token.rs` and `ironvcs server token create|list|revoke` (plus
+  `/api/v1/admin/tokens` REST routes) provide long-lived, revocable, role-scoped
+  machine tokens (`ivcs_tok_...`, 256-bit CSPRNG, SHA-512 hash-only persistence
+  in `tokens.json`). Tokens default to `reader`, cannot hold `admin`, are capped
+  at `min(token.role, owner_live_role)` on every request, survive interactive
+  session timeouts, and honor live CLI/API revocation and owner disable/removal
+  on the next request. Pinned by unit tests in `src/server/token.rs` and live
+  HTTP tests in `tests/commands/server.rs`.
 
 ---
 

@@ -149,13 +149,18 @@ fn start_with_repo() -> TestServer {
 
 /// Status code of a GET, with an optional bearer token.
 fn get(url: &str, token: Option<&str>) -> u16 {
+    get_with_body(url, token).0
+}
+
+/// Status code and response body of a GET, with an optional bearer token.
+fn get_with_body(url: &str, token: Option<&str>) -> (u16, String) {
     let mut req = ureq::get(url);
     if let Some(t) = token {
         req = req.set("Authorization", &format!("Bearer {}", t));
     }
     match req.call() {
-        Ok(r) => r.status(),
-        Err(ureq::Error::Status(code, _)) => code,
+        Ok(r) => (r.status(), r.into_string().unwrap_or_default()),
+        Err(ureq::Error::Status(code, r)) => (code, r.into_string().unwrap_or_default()),
         Err(e) => panic!("transport error for {}: {}", url, e),
     }
 }
@@ -872,4 +877,181 @@ fn a_reader_can_clone_over_http_and_is_refused_on_push() {
         ironvcs::core::refs::read_ref(&server.repo, "heads/feature").unwrap(),
         feat_hash
     );
+}
+
+#[test]
+fn a_machine_token_clones_over_http_caps_role_at_reader_and_honors_live_revocation() {
+    use std::process::Command;
+
+    let server = start_with_repo();
+
+    // Seed a commit in the served repository.
+    std::fs::write(server.repo.join("hello.txt"), "machine-token\n").unwrap();
+    assert!(Command::new(env!("CARGO_BIN_EXE_ironvcs"))
+        .current_dir(&server.repo)
+        .args(["add", "hello.txt"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert!(Command::new(env!("CARGO_BIN_EXE_ironvcs"))
+        .current_dir(&server.repo)
+        .args(["commit", "-m", "seed"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+
+    let admin_session = login(&server, "admin1", PW_ADMIN);
+
+    // Refuses minting an `admin`-scoped machine token (least privilege).
+    let (bad_status, _) = post(
+        &server.url("/api/v1/admin/tokens"),
+        Some(&admin_session),
+        serde_json::json!({"owner": "admin1", "label": "too-strong", "role": "admin"}),
+    );
+    assert_eq!(bad_status, 400);
+
+    // Mint a `reader` machine token owned by `admin1`.
+    let (status, body) = post(
+        &server.url("/api/v1/admin/tokens"),
+        Some(&admin_session),
+        serde_json::json!({"owner": "admin1", "label": "ci-cloner", "role": "reader"}),
+    );
+    assert_eq!(status, 201, "create machine token failed: {body}");
+    let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let machine_token = parsed["token"].as_str().unwrap().to_string();
+    let token_id = parsed["record"]["id"].as_str().unwrap().to_string();
+    assert!(machine_token.starts_with("ivcs_tok_"));
+    assert!(token_id.starts_with("tok-"));
+
+    // Plaintext secret is NOT listed by `/api/v1/admin/tokens`.
+    let (list_status, list_body) =
+        get_with_body(&server.url("/api/v1/admin/tokens"), Some(&admin_session));
+    assert_eq!(list_status, 200);
+    assert!(list_body.contains(&token_id));
+    assert!(!list_body.contains(&machine_token));
+
+    // `whoami` reports the capped `reader` role and `machine_token` auth_type.
+    let (who_status, who_body) =
+        get_with_body(&server.url("/api/v1/auth/whoami"), Some(&machine_token));
+    assert_eq!(who_status, 200, "whoami failed: {who_body}");
+    let who: serde_json::Value = serde_json::from_str(&who_body).unwrap();
+    assert_eq!(who["username"], "admin1");
+    assert_eq!(who["role"], "reader");
+    assert_eq!(who["auth_type"], "machine_token");
+    assert_eq!(who["token_id"], token_id);
+
+    // Even though owned by `admin1`, the `reader` token is refused on admin routes (403).
+    assert_eq!(
+        get(&server.url("/api/v1/admin/users"), Some(&machine_token)),
+        403
+    );
+
+    // `logout` refuses honestly rather than pretending the machine token was revoked.
+    let (logout_status, _) = post(
+        &server.url("/api/v1/auth/logout"),
+        Some(&machine_token),
+        serde_json::json!({}),
+    );
+    assert_eq!(logout_status, 400);
+
+    // Clone over live HTTP directly with `IRONVCS_TOKEN=<machine_token>` (no password login).
+    let client_dir = TempDir::new().unwrap();
+    let dest = client_dir.path().join("cloned");
+    let clone_out = Command::new(env!("CARGO_BIN_EXE_ironvcs"))
+        .current_dir(client_dir.path())
+        .env("IRONVCS_TOKEN", &machine_token)
+        .args(["clone", &server.base, dest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        clone_out.status.success(),
+        "machine token clone failed: {}",
+        String::from_utf8_lossy(&clone_out.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(dest.join("hello.txt")).unwrap(),
+        "machine-token\n"
+    );
+
+    // Revoke from the CLI while the server is running -> takes effect on the next request!
+    let rev_out = Command::new(env!("CARGO_BIN_EXE_ironvcs"))
+        .args([
+            "server",
+            "token",
+            "revoke",
+            &token_id,
+            "--users",
+            server.users_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        rev_out.status.success(),
+        "CLI token revoke failed: {}",
+        String::from_utf8_lossy(&rev_out.stderr)
+    );
+
+    let (after_revoke, after_body) =
+        get_with_body(&server.url("/api/v1/auth/whoami"), Some(&machine_token));
+    assert_eq!(
+        after_revoke, 401,
+        "revoked machine token must be rejected immediately: {after_body}"
+    );
+}
+
+#[test]
+fn a_machine_token_tracks_owner_demotion_and_disable_immediately() {
+    use std::process::Command;
+
+    let server = start(|_| {});
+    server
+        .cli()
+        .add_user("ci-bot", "correct horse battery staple", Role::Contributor)
+        .unwrap();
+
+    // Mint a `contributor` machine token via the CLI binary.
+    let create_out = Command::new(env!("CARGO_BIN_EXE_ironvcs"))
+        .args([
+            "server",
+            "token",
+            "create",
+            "ci-bot",
+            "--label",
+            "builder",
+            "--role",
+            "contributor",
+            "--users",
+            server.users_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        create_out.status.success(),
+        "CLI token create failed: {}",
+        String::from_utf8_lossy(&create_out.stderr)
+    );
+    let created: serde_json::Value = serde_json::from_slice(&create_out.stdout).unwrap();
+    let token = created["token"].as_str().unwrap().to_string();
+
+    let (s1, b1) = get_with_body(&server.url("/api/v1/auth/whoami"), Some(&token));
+    assert_eq!(s1, 200);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&b1).unwrap()["role"],
+        "contributor"
+    );
+
+    // Demoting `ci-bot` to `reader` immediately caps the live machine token to `reader`.
+    server.cli().set_role("ci-bot", Role::Reader).unwrap();
+    let (s2, b2) = get_with_body(&server.url("/api/v1/auth/whoami"), Some(&token));
+    assert_eq!(s2, 200);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&b2).unwrap()["role"],
+        "reader"
+    );
+
+    // Disabling `ci-bot` immediately blocks the machine token (403).
+    server.cli().set_disabled("ci-bot", true).unwrap();
+    assert_eq!(get(&server.url("/api/v1/auth/whoami"), Some(&token)), 403);
 }

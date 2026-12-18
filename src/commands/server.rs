@@ -15,11 +15,12 @@
 use crate::commands::serve::{json_content_type, read_body, route_request, RateLimiter};
 use crate::core::find_repo_root;
 use crate::errors::LitError;
-use crate::response::{ServeResponse, ServerAdminResponse};
+use crate::response::{ServeResponse, ServerAdminResponse, ServerTokenResponse};
 use crate::server::audit::{AuditRecord, ServerEvent};
 use crate::server::auth::{AuthOutcome, LockoutPolicy, Role, UserStore};
 use crate::server::session::SessionError;
 use crate::server::tls::TlsMaterial;
+use crate::server::token::{TokenError, TokenStore, TOKEN_PREFIX};
 use crate::server::{
     default_server_dir, is_public_route, required_role, Caller, ServerContext, ServerOptions,
 };
@@ -333,7 +334,42 @@ impl BoundServer {
                 }
             };
 
-            let caller = {
+            let caller = if token.starts_with(TOKEN_PREFIX) {
+                let mut tokens = match context.tokens.lock() {
+                    Ok(t) => t,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                match tokens.validate(&token) {
+                    Ok(validated) => Caller {
+                        username: validated.owner,
+                        role: validated.role,
+                        token_id: Some(validated.id),
+                    },
+                    Err(e) => {
+                        drop(tokens);
+                        let (subject, message) = match &e {
+                            TokenError::Revoked { id, owner } => (
+                                Some(format!("{}[{}]", owner, id)),
+                                "Machine token has been revoked",
+                            ),
+                            TokenError::Expired { id, owner } => (
+                                Some(format!("{}[{}]", owner, id)),
+                                "Machine token has expired",
+                            ),
+                            TokenError::Unknown => (None, "Authentication required"),
+                        };
+                        context.recorder.record(
+                            ServerEvent::SessionInvalid,
+                            AuditRecord::failure(e.as_str())
+                                .maybe_subject(subject)
+                                .source(remote)
+                                .object(path.clone()),
+                        );
+                        let _ = request.respond(json_response(401, error_body(message)));
+                        continue;
+                    }
+                }
+            } else {
                 let mut sessions = match context.sessions.lock() {
                     Ok(s) => s,
                     Err(poisoned) => poisoned.into_inner(),
@@ -342,6 +378,7 @@ impl BoundServer {
                     Ok(session) => Caller {
                         username: session.username,
                         role: session.role,
+                        token_id: None,
                     },
                     Err(e) => {
                         drop(sessions);
@@ -363,14 +400,12 @@ impl BoundServer {
                 }
             };
 
-            // 4b. Re-check the account behind the session, every request.
+            // 4b. Re-check the account behind the session or machine token, every request.
             //
-            // A session carries the role it was issued with. Without consulting the
-            // store again, an account disabled, demoted, or removed from the CLI
-            // kept its open session working until that session happened to expire —
-            // up to the absolute lifetime, eight hours on the defaults. Revocation
-            // has to bite now, not eventually, so the current role wins over the
-            // one the session was minted with.
+            // Interactive sessions take the account's live role; machine tokens
+            // are capped at `min(token.role, owner_live_role)` so least-privilege
+            // scoping holds even when owned by a higher-privileged account, and
+            // demoting, disabling, or removing the owner bites immediately.
             let caller = {
                 let state = {
                     let mut users = match context.users.lock() {
@@ -380,10 +415,18 @@ impl BoundServer {
                     users.account_state(&caller.username)
                 };
                 match state {
-                    Some((role, true)) => Caller {
-                        username: caller.username,
-                        role,
-                    },
+                    Some((live_role, true)) => {
+                        let effective_role = if caller.token_id.is_some() {
+                            std::cmp::min(caller.role, live_role)
+                        } else {
+                            live_role
+                        };
+                        Caller {
+                            username: caller.username,
+                            role: effective_role,
+                            token_id: caller.token_id,
+                        }
+                    }
                     other => {
                         let reason = if other.is_none() {
                             "account_removed"
@@ -400,7 +443,7 @@ impl BoundServer {
                         context.recorder.record(
                             ServerEvent::AccessDenied,
                             AuditRecord::failure(reason)
-                                .subject(caller.username.clone())
+                                .subject(caller.audit_subject())
                                 .source(remote)
                                 .object(format!("{:?} {}", method, path)),
                         );
@@ -419,7 +462,7 @@ impl BoundServer {
                 context.recorder.record(
                     ServerEvent::AccessDenied,
                     AuditRecord::failure(format!("requires_{}", needed))
-                        .subject(caller.username.clone())
+                        .subject(caller.audit_subject())
                         .source(remote)
                         .object(format!("{:?} {}", method, path)),
                 );
@@ -440,7 +483,7 @@ impl BoundServer {
                         context.recorder.record(
                             ServerEvent::ApiRequest,
                             AuditRecord::success()
-                                .subject(caller.username.clone())
+                                .subject(caller.audit_subject())
                                 .source(remote)
                                 .object(format!("{:?} {} -> {}", method, path, status)),
                         );
@@ -454,7 +497,7 @@ impl BoundServer {
                         context.recorder.record(
                             ServerEvent::ApiRequest,
                             AuditRecord::failure(e.internal_message())
-                                .subject(caller.username.clone())
+                                .subject(caller.audit_subject())
                                 .source(remote)
                                 .object(format!("{:?} {}", method, path)),
                         );
@@ -633,6 +676,12 @@ fn handle_logout(
     caller: &Caller,
     remote: Option<IpAddr>,
 ) -> Response<std::io::Cursor<Vec<u8>>> {
+    if caller.token_id.is_some() {
+        return json_response(
+            400,
+            error_body("Machine tokens are revoked administratively, not via session logout"),
+        );
+    }
     {
         let mut sessions = match context.sessions.lock() {
             Ok(s) => s,
@@ -643,7 +692,7 @@ fn handle_logout(
     context.recorder.record(
         ServerEvent::SessionEnd,
         AuditRecord::success()
-            .subject(caller.username.clone())
+            .subject(caller.audit_subject())
             .source(remote)
             .object("/api/v1/auth/logout"),
     );
@@ -666,13 +715,17 @@ fn whoami_body(caller: &Caller) -> String {
             permissions.push(name);
         }
     }
-    serde_json::json!({
+    let mut body = serde_json::json!({
         "status": "ok",
         "username": caller.username,
         "role": caller.role.as_str(),
         "permissions": permissions,
-    })
-    .to_string()
+        "auth_type": if caller.token_id.is_some() { "machine_token" } else { "session" },
+    });
+    if let Some(ref id) = caller.token_id {
+        body["token_id"] = serde_json::json!(id);
+    }
+    body.to_string()
 }
 
 /// Administrative routes under `/api/v1/admin/`. Reaching here means the
@@ -797,17 +850,28 @@ fn handle_admin(
                         };
                         sessions.terminate_user(&username)
                     };
+                    let tokens_revoked = {
+                        let mut tokens = match context.tokens.lock() {
+                            Ok(t) => t,
+                            Err(poisoned) => poisoned.into_inner(),
+                        };
+                        tokens.revoke_owner(&username).unwrap_or(0)
+                    };
                     audit(
                         Ok("removed"),
                         format!(
-                            "remove user={} sessions_terminated={}",
-                            username, terminated
+                            "remove user={} sessions_terminated={} tokens_revoked={}",
+                            username, terminated, tokens_revoked
                         ),
                     );
                     json_response(
                         200,
-                        serde_json::json!({"status":"ok","message":"Account removed",
-                                           "sessions_terminated": terminated})
+                        serde_json::json!({
+                            "status": "ok",
+                            "message": "Account removed",
+                            "sessions_terminated": terminated,
+                            "tokens_revoked": tokens_revoked
+                        })
                         .to_string(),
                     )
                 }
@@ -816,6 +880,175 @@ fn handle_admin(
                         Err(e.message().to_string()),
                         format!("remove user={}", username),
                     );
+                    let (status, body) = admin_error_response(&e);
+                    json_response(status, body)
+                }
+            }
+        }
+
+        (Method::Get, "/api/v1/admin/tokens") => {
+            let mut tokens = match context.tokens.lock() {
+                Ok(t) => t,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            let list = serde_json::to_value(tokens.list(None)).unwrap_or(serde_json::Value::Null);
+            json_response(
+                200,
+                serde_json::json!({"status": "ok", "tokens": list}).to_string(),
+            )
+        }
+
+        (Method::Post, "/api/v1/admin/tokens") => {
+            let payload: serde_json::Value = match serde_json::from_str(body) {
+                Ok(v) => v,
+                Err(_) => return json_response(400, error_body("Invalid JSON")),
+            };
+            let owner = payload
+                .get("owner")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let label = payload
+                .get("label")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if owner.is_empty() || label.is_empty() {
+                return json_response(400, error_body("Both 'owner' and 'label' are required"));
+            }
+            let role_str = payload
+                .get("role")
+                .and_then(|v| v.as_str())
+                .unwrap_or("reader");
+            let role = match Role::parse(role_str) {
+                Ok(r) => r,
+                Err(e) => return json_response(400, error_body(&e)),
+            };
+            let expires_days = match payload.get("expires_days") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(v) => match v.as_u64() {
+                    Some(d) => Some(d),
+                    None => {
+                        return json_response(
+                            400,
+                            error_body("'expires_days' must be a positive integer"),
+                        )
+                    }
+                },
+            };
+
+            let owner_state = {
+                let mut users = match context.users.lock() {
+                    Ok(u) => u,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                users.account_state(owner)
+            };
+            let Some((owner_role, true)) = owner_state else {
+                let msg = if owner_state.is_none() {
+                    format!("Unknown account '{}'", owner)
+                } else {
+                    format!("Account '{}' is disabled", owner)
+                };
+                audit(Err(msg.clone()), format!("create token owner={}", owner));
+                return json_response(400, error_body(&msg));
+            };
+
+            let result = {
+                let mut tokens = match context.tokens.lock() {
+                    Ok(t) => t,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                tokens.create(owner, owner_role, label, role, expires_days)
+            };
+            match result {
+                Ok(created) => {
+                    audit(
+                        Ok("created"),
+                        format!(
+                            "create token={} owner={} label={} role={}",
+                            created.summary.id, owner, label, role
+                        ),
+                    );
+                    json_response(
+                        201,
+                        serde_json::json!({
+                            "status": "ok",
+                            "message": "Machine token created",
+                            "token": created.token,
+                            "record": created.summary
+                        })
+                        .to_string(),
+                    )
+                }
+                Err(e) => {
+                    audit(
+                        Err(e.message().to_string()),
+                        format!("create token owner={} label={}", owner, label),
+                    );
+                    let (status, body) = admin_error_response(&e);
+                    json_response(status, body)
+                }
+            }
+        }
+
+        (Method::Delete, p) if p.starts_with("/api/v1/admin/tokens/") => {
+            let id = p.trim_start_matches("/api/v1/admin/tokens/").to_string();
+            let result = {
+                let mut tokens = match context.tokens.lock() {
+                    Ok(t) => t,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                tokens.revoke(&id)
+            };
+            match result {
+                Ok(summary) => {
+                    audit(Ok("revoked"), format!("revoke token={}", id));
+                    json_response(
+                        200,
+                        serde_json::json!({
+                            "status": "ok",
+                            "message": "Machine token revoked",
+                            "record": summary
+                        })
+                        .to_string(),
+                    )
+                }
+                Err(e) => {
+                    audit(Err(e.message().to_string()), format!("revoke token={}", id));
+                    let (status, body) = admin_error_response(&e);
+                    json_response(status, body)
+                }
+            }
+        }
+
+        (Method::Post, p) if p.starts_with("/api/v1/admin/tokens/") && p.ends_with("/revoke") => {
+            let id = p
+                .trim_start_matches("/api/v1/admin/tokens/")
+                .trim_end_matches("/revoke")
+                .to_string();
+            let result = {
+                let mut tokens = match context.tokens.lock() {
+                    Ok(t) => t,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                tokens.revoke(&id)
+            };
+            match result {
+                Ok(summary) => {
+                    audit(Ok("revoked"), format!("revoke token={}", id));
+                    json_response(
+                        200,
+                        serde_json::json!({
+                            "status": "ok",
+                            "message": "Machine token revoked",
+                            "record": summary
+                        })
+                        .to_string(),
+                    )
+                }
+                Err(e) => {
+                    audit(Err(e.message().to_string()), format!("revoke token={}", id));
                     let (status, body) = admin_error_response(&e);
                     json_response(status, body)
                 }
@@ -941,12 +1174,108 @@ pub fn user_remove(
     username: String,
     store_path: Option<PathBuf>,
 ) -> Result<ServerAdminResponse, LitError> {
-    let mut store = open_store(store_path)?;
+    let resolved_users = users_path(store_path)?;
+    let mut store =
+        UserStore::open(&resolved_users, LockoutPolicy::default()).map_err(LitError::Config)?;
     store.remove_user(&username)?;
+    let sibling_tokens = resolved_users.with_file_name("tokens.json");
+    if sibling_tokens.exists() {
+        if let Ok(mut tokens) = TokenStore::open(&sibling_tokens) {
+            let _ = tokens.revoke_owner(&username);
+        }
+    }
     Ok(ServerAdminResponse {
         action: "user-remove".to_string(),
         message: format!("Removed account '{}'", username),
         users: None,
+    })
+}
+
+/// Resolve the machine token store path (explicit `--tokens`, or sibling of `--users`,
+/// or `~/.ironvcs/server/tokens.json`).
+fn resolve_tokens_path(
+    users_explicit: Option<PathBuf>,
+    tokens_explicit: Option<PathBuf>,
+) -> Result<PathBuf, LitError> {
+    if let Some(p) = tokens_explicit {
+        return Ok(p);
+    }
+    let u = users_path(users_explicit)?;
+    Ok(u.with_file_name("tokens.json"))
+}
+
+/// `ironvcs server token create`
+pub fn token_create(
+    owner: String,
+    label: String,
+    role: String,
+    expires_days: Option<u64>,
+    users_store: Option<PathBuf>,
+    tokens_store: Option<PathBuf>,
+) -> Result<ServerTokenResponse, LitError> {
+    let role = Role::parse(&role).map_err(LitError::Config)?;
+    let resolved_users = users_path(users_store)?;
+    let mut users =
+        UserStore::open(&resolved_users, LockoutPolicy::default()).map_err(LitError::Config)?;
+    let owner_state = users.account_state(&owner);
+    let Some((owner_role, true)) = owner_state else {
+        let msg = if owner_state.is_none() {
+            format!("Unknown account '{}'", owner)
+        } else {
+            format!("Account '{}' is disabled", owner)
+        };
+        return Err(LitError::Config(msg));
+    };
+
+    let resolved_tokens = resolve_tokens_path(Some(resolved_users), tokens_store)?;
+    let mut tokens = TokenStore::open(&resolved_tokens).map_err(LitError::Config)?;
+    let created = tokens.create(&owner, owner_role, &label, role, expires_days)?;
+    Ok(ServerTokenResponse {
+        action: "token-create".to_string(),
+        message: format!(
+            "Created machine token '{}' ({}) for '{}' with role {}",
+            created.summary.id, label, owner, role
+        ),
+        token: Some(created.token),
+        record: Some(serde_json::to_value(&created.summary).unwrap_or(serde_json::Value::Null)),
+        tokens: None,
+    })
+}
+
+/// `ironvcs server token list`
+pub fn token_list(
+    owner: Option<String>,
+    users_store: Option<PathBuf>,
+    tokens_store: Option<PathBuf>,
+) -> Result<ServerTokenResponse, LitError> {
+    let resolved_tokens = resolve_tokens_path(users_store, tokens_store)?;
+    let mut tokens = TokenStore::open(&resolved_tokens).map_err(LitError::Config)?;
+    let list = tokens.list(owner.as_deref());
+    let count = list.len();
+    Ok(ServerTokenResponse {
+        action: "token-list".to_string(),
+        message: format!("{} machine token(s)", count),
+        token: None,
+        record: None,
+        tokens: Some(serde_json::to_value(list).unwrap_or(serde_json::Value::Null)),
+    })
+}
+
+/// `ironvcs server token revoke`
+pub fn token_revoke(
+    id: String,
+    users_store: Option<PathBuf>,
+    tokens_store: Option<PathBuf>,
+) -> Result<ServerTokenResponse, LitError> {
+    let resolved_tokens = resolve_tokens_path(users_store, tokens_store)?;
+    let mut tokens = TokenStore::open(&resolved_tokens).map_err(LitError::Config)?;
+    let summary = tokens.revoke(&id)?;
+    Ok(ServerTokenResponse {
+        action: "token-revoke".to_string(),
+        message: format!("Revoked machine token '{}'", id),
+        token: None,
+        record: Some(serde_json::to_value(&summary).unwrap_or(serde_json::Value::Null)),
+        tokens: None,
     })
 }
 
@@ -1102,6 +1431,7 @@ mod tests {
         let reader = Caller {
             username: "r".into(),
             role: Role::Reader,
+            token_id: None,
         };
         let body = whoami_body(&reader);
         assert!(body.contains("\"read\""));
@@ -1110,6 +1440,7 @@ mod tests {
         let admin = Caller {
             username: "a".into(),
             role: Role::Admin,
+            token_id: None,
         };
         let body = whoami_body(&admin);
         assert!(body.contains("\"administer\""));

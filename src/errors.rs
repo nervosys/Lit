@@ -1399,6 +1399,38 @@ impl LitError {
                     "Pass a commit hash, branch, or tag name to `ironvcs clone --rev`",
                 ]
             }
+            // Machine token (`ironvcs server token`) refusals.
+            LitError::Config(msg)
+                if msg.contains("Machine tokens cannot hold the admin role")
+                    || msg.contains("Cannot mint a '") =>
+            {
+                vec![
+                    "Machine tokens default to `reader` and may hold at most `maintainer` (never `admin`), and cannot exceed their owner account's role",
+                    "Mint the token with `--role reader`, `--role contributor`, or `--role maintainer` matching or below the owner's role",
+                ]
+            }
+            LitError::Config(msg)
+                if msg.contains("Token expiration must be at least 1 day")
+                    || msg.contains("Token expiration must be at most ") =>
+            {
+                vec![
+                    "Omit `--expires-days` for a non-expiring revocable token, or pass a positive integer between 1 and 3650 days",
+                ]
+            }
+            LitError::Config(msg)
+                if msg.contains("Token label must be 1 to ")
+                    || msg.contains("Token label may contain only ASCII letters") =>
+            {
+                vec![
+                    "Pass a 1-64 character `--label` containing only ASCII letters, digits, and `- _ . @ /`",
+                ]
+            }
+            LitError::Config(msg) if msg.contains("Unknown machine token '") => {
+                vec![
+                    "No machine token with that ID exists in the token store",
+                    "Run `ironvcs server token list` to view active and revoked token IDs",
+                ]
+            }
             // The two rebase history refusals.
             LitError::General(msg) | LitError::InvalidInput(msg)
                 if msg.contains("is not an ancestor of") =>

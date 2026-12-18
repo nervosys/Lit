@@ -268,9 +268,31 @@ The same operations, minus a few, are on the API to an `admin` session:
 ```
 GET    /api/v1/admin/users
 POST   /api/v1/admin/users            {"username","password","role"}
-DELETE /api/v1/admin/users/<name>     # also terminates that account's sessions
+DELETE /api/v1/admin/users/<name>     # also terminates that account's sessions & tokens
 GET    /api/v1/admin/sessions
+GET    /api/v1/admin/tokens
+POST   /api/v1/admin/tokens           {"owner","label","role"?: "reader","expires_days"?}
+DELETE /api/v1/admin/tokens/<id>      # revoke a machine token immediately
+POST   /api/v1/admin/tokens/<id>/revoke
 ```
+
+#### Machine credentials (CI runners & automated cloners)
+
+Interactive sessions expire after 15 minutes idle / 8 hours max. For automated
+cloners, CAD-CI runners, or agents, mint a long-lived, role-scoped machine
+token (`ivcs_tok_...`) instead of storing a user password:
+
+```bash
+ironvcs server token create erin --label ci-cloner --role reader
+ironvcs server token list
+ironvcs server token revoke tok-0123456789abcdef
+```
+
+Pass the token to clients via `IRONVCS_TOKEN`. Only the SHA-512 digest is saved
+in `tokens.json` (owner-only permissions, sibling to `users.json`), tokens may
+never hold `admin`, effective privilege is capped at `min(token.role,
+owner.role)` on every request, and revoking a token or disabling/removing its
+owner takes effect on the next request without restarting the server.
 
 `disable`, `enable`, `role`, `password`, and `unlock` have no API equivalent
 yet — they are CLI-only.
