@@ -2103,9 +2103,11 @@ fn save_type(repo_root: &Path, ct: &ContentType) -> Result<(), LitError> {
 
 fn load_all_types(repo_root: &Path) -> Result<Vec<ContentType>, LitError> {
     let dir = types_dir(repo_root);
-    let mut types = builtin_types();
+    let mut builtins = builtin_types();
+    let mut custom = Vec::new();
 
-    // Overlay custom types from repo
+    // Overlay custom types from repo ahead of builtins so custom extensions
+    // and threshold overrides win deterministically.
     if dir.exists() {
         for entry in fs::read_dir(&dir).map_err(|e| LitError::io(e.to_string()))? {
             let entry = entry.map_err(|e| LitError::io(e.to_string()))?;
@@ -2118,34 +2120,46 @@ fn load_all_types(repo_root: &Path) -> Result<Vec<ContentType>, LitError> {
                 let json =
                     fs::read_to_string(entry.path()).map_err(|e| LitError::io(e.to_string()))?;
                 if let Ok(ct) = serde_json::from_str::<ContentType>(&json) {
-                    // Custom types override builtins with the same id
-                    types.retain(|t| t.id != ct.id);
-                    types.push(ct);
+                    builtins.retain(|t| t.id != ct.id);
+                    custom.retain(|t: &ContentType| t.id != ct.id);
+                    custom.push(ct);
                 }
             }
         }
     }
-    Ok(types)
+    custom.sort_by(|a, b| a.id.cmp(&b.id));
+    custom.extend(builtins);
+    Ok(custom)
 }
 
-/// Detect content type for a file by extension, then magic bytes
-pub fn detect(file_path: &str, first_bytes: Option<&[u8]>) -> Option<ContentType> {
-    let ext = file_path
-        .rsplit('.')
-        .next()
-        .map(|e| e.to_lowercase())
-        .unwrap_or_default();
+/// Load all content types (repository-registered custom types plus builtins).
+pub fn load_types_for_repo(repo_root: &Path) -> Result<Vec<ContentType>, LitError> {
+    load_all_types(repo_root)
+}
 
-    // Try builtins first (avoid needing repo root for detection)
-    let all = builtin_types();
-
+/// Detect content type for a file against an already-loaded content-type slice.
+pub fn detect_with_types(
+    types: &[ContentType],
+    file_path: &str,
+    first_bytes: Option<&[u8]>,
+) -> Option<ContentType> {
     if let Some(id) = model_id(Path::new(file_path), first_bytes.unwrap_or_default()) {
-        return all.into_iter().find(|ct| ct.id == id);
+        if let Some(ct) = types.iter().find(|ct| ct.id == id) {
+            return Some(ct.clone());
+        }
     }
 
+    let ext = Path::new(file_path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+
     // Extension match
-    if let Some(ct) = all.iter().find(|t| t.extensions.contains(&ext)) {
-        return Some(ct.clone());
+    if !ext.is_empty() {
+        if let Some(ct) = types.iter().find(|t| t.extensions.contains(&ext)) {
+            return Some(ct.clone());
+        }
     }
 
     // Magic bytes match
@@ -2155,15 +2169,22 @@ pub fn detect(file_path: &str, first_bytes: Option<&[u8]>) -> Option<ContentType
             .take(16)
             .map(|b| format!("{:02X}", b))
             .collect();
-        if let Some(ct) = all
-            .iter()
-            .find(|t| t.magic_bytes.iter().any(|mb| hex.starts_with(mb)))
-        {
+        if let Some(ct) = types.iter().find(|t| {
+            t.magic_bytes
+                .iter()
+                .any(|mb| !mb.is_empty() && hex.starts_with(mb))
+        }) {
             return Some(ct.clone());
         }
     }
 
     None
+}
+
+/// Detect content type for a file by extension, then magic bytes
+pub fn detect(file_path: &str, first_bytes: Option<&[u8]>) -> Option<ContentType> {
+    let all = builtin_types();
+    detect_with_types(&all, file_path, first_bytes)
 }
 
 // ── Public API ──────────────────────────────────────────────────────────────
@@ -2308,6 +2329,10 @@ fn gguf_header(bytes: &[u8]) -> Option<serde_json::Value> {
 
 pub fn execute_detect(paths: Vec<String>) -> Result<ContentTypeResponse, LitError> {
     let mut results: HashMap<String, serde_json::Value> = HashMap::new();
+    let types = find_repo_root()
+        .ok()
+        .and_then(|root| load_all_types(&root).ok())
+        .unwrap_or_else(builtin_types);
 
     for path in &paths {
         use std::io::Read;
@@ -2316,7 +2341,7 @@ pub fn execute_detect(paths: Vec<String>) -> Result<ContentTypeResponse, LitErro
             f.take(24).read_to_end(&mut bytes).ok()?;
             Some(bytes)
         });
-        let detected = detect(path, first_bytes.as_deref());
+        let detected = detect_with_types(&types, path, first_bytes.as_deref());
         results.insert(
             path.clone(),
             match detected {

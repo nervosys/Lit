@@ -3183,15 +3183,28 @@ of them fixed:
   preserving trees, authors, and metadata. Non-ancestors and intervening merge
   commits are refused cleanly with curated `suggestions()` and no ref movement
   (pinned by `tests/commands/reword.rs`).
-- **`squash` discards the metadata of every commit it folds in.** Unlike the
+- ~~**`squash` discards the metadata of every commit it folds in.** Unlike the
   rewrite paths this is not an oversight to patch: there is no single source
   commit, so taking the newest, the oldest or the union are all defensible.
-  Needs a decision, not a fix.
-- **Timestamp, timezone and `committer` are not preserved across a rewrite.**
+  Needs a decision, not a fix.~~ **Resolved (2026-12-17):**
+  `squash::merge_squashed_metadata` now preserves metadata across folded commits
+  using chronological (oldest-to-newest) shallow JSON object union where newer
+  commits win on key collisions (preserving distinct annotations from every
+  folded commit for `search --metadata`, keeping a single value verbatim,
+  falling back to newest for non-object JSON, and falling back to
+  `agent.default_metadata` only when no folded commit carries metadata). Also
+  fixed squashing back to the root commit so `parents` becomes `[]` instead of
+  retaining the root commit as its own parent.
+- ~~**Timestamp, timezone and `committer` are not preserved across a rewrite.**
   `Commit::new` stamps a fresh UTC time, so an imported Git commit that is
   rebased or amended can no longer re-export to the same Git hash, which is
   the one thing `timezone` exists for. These three are one decision about Git
-  fidelity and have to move together; see `Commit::rewriting`.
+  fidelity and have to move together; see `Commit::rewriting`.~~ **Resolved
+  (2026-12-17):** `Commit::rewriting` now preserves `timestamp`, `timezone`,
+  `committer`, and `metadata` together across `amend`, `reword`, `rebase`, and
+  `cherry-pick` (while still clearing `pq_signature`), so imported Git commits
+  retain their exact date/timezone/committer provenance on re-export. Pinned by
+  `tests/commands/metadata_preservation.rs`.
 - ~~**The MCP server exposes 31 tools against 55 ontology commands.** `lfs` is
   among the missing, so `ai` describes commands no MCP client can call. The
   exact size of the gap has not been verified -- the two lists need
@@ -3208,9 +3221,16 @@ of them fixed:
   `omitted_commands_exist_and_are_disjoint_from_exposed_tools` in
   `src/commands/mcp_serve.rs`. Also fixed stale ontology capability descriptions
   for WAL-backed `transactions` and `init --encrypt`.
-- **`content_type.rs` carries a per-content-type `lfs_threshold`** written in
+- ~~**`content_type.rs` carries a per-content-type `lfs_threshold`** written in
   dozens of literals (256 KiB to 50 MiB, `None` for many types) and read
-  nowhere. Dead data that reads as authoritative.
+  nowhere. Dead data that reads as authoritative.~~ **Resolved (2026-12-17):**
+  `lfs::execute_migrate` now consults `effective_lfs_threshold` with clear
+  precedence: explicit `--threshold` > detected `ContentType::lfs_threshold`
+  (including repository-registered custom types loaded via
+  `content_type::load_types_for_repo`) > global `performance.lfs_threshold`
+  (default 10 MiB), while also passing real 24-byte header prefixes to
+  `is_model` so magic-byte models (e.g. GGUF) remain natively chunked. Pinned by
+  `tests/commands/lfs.rs`.
 
 Two things found while closing the `checkout` item, both worth keeping in mind
 as patterns rather than as fixed bugs:

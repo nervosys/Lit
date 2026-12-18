@@ -1,7 +1,6 @@
-use crate::core::{find_repo_root, read_head, Commit, Object, ObjectHash, Tree};
+use crate::core::{find_repo_root, read_head, Commit, Object, ObjectHash};
 use crate::response::CommitResponse;
 use crate::storage::{Index, ObjectStore};
-use std::collections::HashMap;
 
 /// Amend the most recent commit with currently staged changes.
 /// If no new changes are staged, re-uses the existing tree.
@@ -71,54 +70,16 @@ fn build_tree_from_index(
     index: &Index,
     store: &ObjectStore,
 ) -> Result<ObjectHash, crate::errors::LitError> {
-    let mut tree_map: HashMap<String, Vec<(String, String, String)>> = HashMap::new();
-    for entry in index.sorted_entries() {
-        let parts: Vec<&str> = entry.path.split('/').collect();
-        if parts.len() == 1 {
-            tree_map.entry("".to_string()).or_default().push((
-                parts[0].to_string(),
-                entry.hash.clone(),
-                entry.mode.clone(),
-            ));
-        } else {
-            let dir = parts[0].to_string();
-            tree_map.entry(dir).or_default().push((
-                parts[1..].join("/"),
-                entry.hash.clone(),
-                entry.mode.clone(),
-            ));
-        }
-    }
-
-    let mut root_tree = Tree::new();
-    for (dir, files) in &tree_map {
-        if dir.is_empty() {
-            for (name, hash, mode) in files {
-                root_tree.add_entry(
-                    mode.clone(),
-                    name.clone(),
-                    ObjectHash::from_hex(hash.clone()),
-                    "blob".to_string(),
-                );
-            }
-        } else {
-            let mut sub_tree = Tree::new();
-            for (name, hash, mode) in files {
-                sub_tree.add_entry(
-                    mode.clone(),
-                    name.clone(),
-                    ObjectHash::from_hex(hash.clone()),
-                    "blob".to_string(),
-                );
-            }
-            let sub_hash = store.write(&Object::Tree(sub_tree))?;
-            root_tree.add_entry(
-                "040000".to_string(),
-                dir.clone(),
-                sub_hash,
-                "tree".to_string(),
-            );
-        }
-    }
-    Ok(store.write(&Object::Tree(root_tree))?)
+    let entries: Vec<(String, ObjectHash, String)> = index
+        .sorted_entries()
+        .into_iter()
+        .map(|e| {
+            (
+                e.path.clone(),
+                ObjectHash::from_hex(e.hash.clone()),
+                e.mode.clone(),
+            )
+        })
+        .collect();
+    crate::core::merge::build_tree_from_file_entries(store, &entries).map_err(Into::into)
 }

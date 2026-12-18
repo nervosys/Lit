@@ -314,22 +314,17 @@ impl Commit {
     /// default is to carry provenance forward, and so there is one place to
     /// change when a field is added.
     ///
-    /// Two things are deliberately **not** carried:
+    /// One thing is deliberately **not** carried:
     ///
     /// - `pq_signature`, because it covers contents that just changed. Copying
     ///   it would produce a commit that claims to be signed and cannot
-    ///   verify, which is worse than one that is honestly unsigned. The
-    ///   existing paths already dropped it, but by accident rather than on
-    ///   purpose.
-    /// - `timezone`, because [`Commit::new`] stamps `timestamp` with the
-    ///   current UTC time and no rewrite path preserves the original. An
-    ///   offset describes a particular instant, so pairing the source's
-    ///   `-0700` with a fresh UTC timestamp would make `export-git` assert an
-    ///   offset that does not describe the time beside it. That turns a silent
-    ///   loss into a false statement. Preserving Git's author date across a
-    ///   rewrite -- timestamp, timezone and `committer` together -- is a real
-    ///   gap, but it is one decision about Git fidelity and not three fields
-    ///   to fix one at a time.
+    ///   verify, which is worse than one that is honestly unsigned.
+    ///
+    /// `timestamp`, `timezone`, `committer`, and `metadata` are all carried
+    /// forward together so rewritten commits (`amend`, `reword`, `rebase`,
+    /// `cherry-pick`) preserve original provenance and Git re-export fidelity:
+    /// an imported Git commit keeps its exact author/committer instant and
+    /// timezone offset across rewrites.
     pub fn rewriting(
         source: &Commit,
         tree: ObjectHash,
@@ -337,10 +332,17 @@ impl Commit {
         author: String,
         message: String,
     ) -> Self {
-        // The source's metadata, not the configured default: a rewrite carries
-        // the original commit's annotations forward rather than restamping it
-        // with whatever this process happens to be configured for now.
-        Commit::new(tree, parents, author, message, source.metadata.clone())
+        Commit {
+            tree,
+            parents,
+            author,
+            committer: source.committer.clone(),
+            timestamp: source.timestamp,
+            message,
+            pq_signature: None,
+            metadata: source.metadata.clone(),
+            timezone: source.timezone.clone(),
+        }
     }
 
     /// Sign this commit with post-quantum signature
@@ -512,11 +514,13 @@ mod rewriting_tests {
     }
 
     #[test]
-    fn a_timezone_is_not_carried_forward() {
-        // Deliberate: the timestamp below is a fresh UTC one, so pairing it
-        // with the source's offset would assert an offset that does not
-        // describe it. See `Commit::rewriting`.
-        let old = source();
+    fn timestamp_timezone_and_committer_are_carried_forward_together() {
+        // Git fidelity: `timestamp`, `timezone`, and `committer` move together
+        // across a rewrite so an imported Git commit keeps its exact author
+        // instant, offset, and committer identity.
+        let mut old = source();
+        old.timestamp = 1_600_000_000;
+        old.committer = "committer@example.com".to_string();
         assert!(old.timezone.is_some(), "control: the source has one");
         let new = Commit::rewriting(
             &old,
@@ -525,7 +529,9 @@ mod rewriting_tests {
             "author".to_string(),
             "new message".to_string(),
         );
-        assert!(new.timezone.is_none());
+        assert_eq!(new.timestamp, old.timestamp);
+        assert_eq!(new.timezone, old.timezone);
+        assert_eq!(new.committer, old.committer);
     }
 
     #[test]

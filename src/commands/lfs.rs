@@ -267,16 +267,47 @@ pub fn execute_track(patterns: Vec<String>) -> Result<LfsTrackResponse, crate::e
     })
 }
 
+/// Resolve the effective LFS migration byte threshold for a single file.
+///
+/// Precedence:
+/// 1. Explicit `--threshold` passed by the caller overrides every default.
+/// 2. The detected `ContentType::lfs_threshold` (builtin or repo-registered).
+/// 3. Repository/global `performance.lfs_threshold` (default 10 MiB).
+pub fn effective_lfs_threshold(
+    types: &[crate::commands::content_type::ContentType],
+    path: &Path,
+    prefix: &[u8],
+    explicit: Option<u64>,
+    global_default: u64,
+) -> u64 {
+    if let Some(t) = explicit {
+        return t;
+    }
+    let path_str = path.to_string_lossy();
+    crate::commands::content_type::detect_with_types(types, &path_str, Some(prefix))
+        .and_then(|ct| ct.lfs_threshold)
+        .unwrap_or(global_default)
+}
+
+fn read_header_prefix(path: &Path, limit: u64) -> Vec<u8> {
+    use std::io::Read;
+    let Ok(file) = fs::File::open(path) else {
+        return Vec::new();
+    };
+    let mut buf = Vec::new();
+    let _ = file.take(limit).read_to_end(&mut buf);
+    buf
+}
+
 /// Execute `lfs migrate` — convert existing large files to LFS pointers
 pub fn execute_migrate(
     threshold: Option<u64>,
 ) -> Result<LfsMigrateResponse, crate::errors::LitError> {
     let repo_root = find_repo_root()?;
-    // `--threshold` wins; otherwise `performance.lfs_threshold`, whose own
-    // default is this same 10 MiB. The literal that used to be here was the
-    // second of two defaults for one setting, and the only reason they never
-    // contradicted each other is that nothing read the configured one.
-    let threshold = threshold.unwrap_or(crate::config::active().performance.lfs_threshold);
+    // Precedence: explicit `--threshold` > detected content type's
+    // `lfs_threshold` > `performance.lfs_threshold` (default 10 MiB).
+    let global_threshold = crate::config::active().performance.lfs_threshold;
+    let content_types = crate::commands::content_type::load_types_for_repo(&repo_root)?;
 
     let patterns = load_track_patterns(&repo_root)?;
     let mut files_migrated = 0u64;
@@ -312,7 +343,12 @@ pub fn execute_migrate(
             Err(_) => continue,
         };
 
-        let should_migrate = meta.len() >= threshold || matches_lfs_pattern(&rel_path, &patterns);
+        let prefix = read_header_prefix(path, 24);
+        let file_threshold =
+            effective_lfs_threshold(&content_types, path, &prefix, threshold, global_threshold);
+
+        let should_migrate =
+            meta.len() >= file_threshold || matches_lfs_pattern(&rel_path, &patterns);
 
         if !should_migrate {
             continue;
@@ -320,7 +356,7 @@ pub fn execute_migrate(
 
         // Model files already have native chunking. A pointer would hide
         // their contents from the normal object graph and transport.
-        if crate::commands::content_type::is_model(path, &[]) {
+        if crate::commands::content_type::is_model(path, &prefix) {
             continue;
         }
         // Read file content

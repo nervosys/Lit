@@ -145,3 +145,112 @@ fn test_lfs_migrate_empty_repo() {
         "Empty repo should migrate 0 files"
     );
 }
+
+#[test]
+fn lfs_migrate_consults_per_content_type_threshold_and_skips_magic_byte_models() {
+    use ironvcs::commands::lfs::{read_lfs_object, LfsPointer};
+
+    let temp = TempDir::new().unwrap();
+    let repo_path = temp.path().to_str().unwrap().to_string();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    // 600 KiB sits above `cad/stl`'s 512 KiB per-type threshold and well below
+    // the 10 MiB global `performance.lfs_threshold` default.
+    let size = 600 * 1024;
+    let stl_bytes = vec![b'S'; size];
+    let txt_bytes = vec![b'T'; size];
+    let st_bytes = vec![b'M'; size];
+    let mut gguf_bytes = vec![0u8; size];
+    gguf_bytes[..4].copy_from_slice(b"GGUF");
+
+    fs::write(temp.path().join("part.stl"), &stl_bytes).unwrap();
+    fs::write(temp.path().join("notes.txt"), &txt_bytes).unwrap();
+    fs::write(temp.path().join("weights.safetensors"), &st_bytes).unwrap();
+    fs::write(temp.path().join("extensionless_model"), &gguf_bytes).unwrap();
+
+    let resp = ironvcs::commands::lfs::execute_migrate(None).unwrap();
+    assert_eq!(
+        resp.files_migrated, 1,
+        "only part.stl should migrate under its 512 KiB content-type threshold: {:?}",
+        resp
+    );
+
+    let pointer_bytes = fs::read(temp.path().join("part.stl")).unwrap();
+    assert!(
+        LfsPointer::is_pointer(&pointer_bytes),
+        "part.stl should have been replaced with an LFS pointer"
+    );
+    let pointer = LfsPointer::from_pointer_text(std::str::from_utf8(&pointer_bytes).unwrap())
+        .expect("pointer must parse cleanly");
+    assert_eq!(pointer.size, size as u64);
+    assert_eq!(read_lfs_object(temp.path(), &pointer).unwrap(), stl_bytes);
+
+    // Text file below global 10 MiB threshold and both models stay untouched.
+    assert_eq!(fs::read(temp.path().join("notes.txt")).unwrap(), txt_bytes);
+    assert_eq!(
+        fs::read(temp.path().join("weights.safetensors")).unwrap(),
+        st_bytes
+    );
+    assert_eq!(
+        fs::read(temp.path().join("extensionless_model")).unwrap(),
+        gguf_bytes
+    );
+}
+
+#[test]
+fn lfs_migrate_honors_custom_repo_type_threshold_and_explicit_override() {
+    use ironvcs::commands::lfs::LfsPointer;
+
+    let temp = TempDir::new().unwrap();
+    let repo_path = temp.path().to_str().unwrap().to_string();
+    ironvcs::commands::init::execute(false, Some(repo_path)).unwrap();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    // Register a custom content type with a 128-byte LFS threshold.
+    let ct_dir = temp.path().join(".ironvcs").join("content-types");
+    fs::create_dir_all(&ct_dir).unwrap();
+    fs::write(
+        ct_dir.join("custom_mesh.json"),
+        serde_json::json!({
+            "id": "custom/mesh",
+            "name": "Custom Mesh",
+            "domain": "Cad",
+            "mime_types": [],
+            "extensions": ["xyz"],
+            "magic_bytes": [],
+            "diff_strategy": "Opaque",
+            "merge_strategy": "ManualResolve",
+            "storage_tier": "Lfs",
+            "lfs_threshold": 128,
+            "metadata_schema": null,
+            "structural_diff": false,
+            "component_locking": false,
+            "description": "Custom test mesh"
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    fs::write(temp.path().join("mesh.xyz"), vec![b'X'; 256]).unwrap();
+    fs::write(temp.path().join("small.stl"), vec![b'S'; 256]).unwrap();
+
+    // Without `--threshold`: custom 128-byte threshold migrates mesh.xyz only;
+    // small.stl (256 B < 512 KiB) remains inline.
+    let r1 = ironvcs::commands::lfs::execute_migrate(None).unwrap();
+    assert_eq!(r1.files_migrated, 1);
+    assert!(LfsPointer::is_pointer(
+        &fs::read(temp.path().join("mesh.xyz")).unwrap()
+    ));
+    assert!(!LfsPointer::is_pointer(
+        &fs::read(temp.path().join("small.stl")).unwrap()
+    ));
+
+    // Explicit `--threshold 100` overrides the builtin 512 KiB threshold and
+    // migrates small.stl (while skipping already-migrated mesh.xyz).
+    let r2 = ironvcs::commands::lfs::execute_migrate(Some(100)).unwrap();
+    assert_eq!(r2.files_migrated, 1);
+    assert!(LfsPointer::is_pointer(
+        &fs::read(temp.path().join("small.stl")).unwrap()
+    ));
+}

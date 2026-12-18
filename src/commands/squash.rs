@@ -2,6 +2,42 @@ use crate::core::{find_repo_root, read_head, Commit, Object, ObjectHash};
 use crate::response::CommitResponse;
 use crate::storage::ObjectStore;
 
+/// Combine metadata across folded commits (ordered oldest to newest).
+///
+/// Strategy:
+/// - If no folded commit carries metadata, fall back to `configured_default`.
+/// - If a single folded commit carries metadata, keep it verbatim.
+/// - If multiple folded commits carry JSON object metadata, take their shallow
+///   key union in chronological order (newer commits override colliding keys,
+///   preserving distinct annotations from every folded commit so `search
+///   --metadata` continues to find them).
+/// - If any folded metadata is a non-object JSON value, keep the newest.
+pub fn merge_squashed_metadata(
+    oldest_to_newest: &[Option<serde_json::Value>],
+    configured_default: Option<serde_json::Value>,
+) -> Option<serde_json::Value> {
+    let present: Vec<&serde_json::Value> = oldest_to_newest.iter().flatten().collect();
+    match present.as_slice() {
+        [] => configured_default,
+        [only] => Some((*only).clone()),
+        many => {
+            if many.iter().all(|v| v.is_object()) {
+                let mut merged = serde_json::Map::new();
+                for v in many {
+                    if let Some(obj) = v.as_object() {
+                        for (k, val) in obj {
+                            merged.insert(k.clone(), val.clone());
+                        }
+                    }
+                }
+                Some(serde_json::Value::Object(merged))
+            } else {
+                many.last().map(|v| (*v).clone())
+            }
+        }
+    }
+}
+
 /// Squash the last N commits into a single commit.
 pub fn execute(
     count: usize,
@@ -16,11 +52,14 @@ pub fn execute(
 
     let head_hash = read_head(&repo_root)?;
 
-    // Walk back `count` commits to find the base
-    let mut current_hash = head_hash.clone();
+    // Walk back `count` commits to find the base (the parent of the oldest
+    // squashed commit, or `None` when squashing all the way to the root commit).
+    let mut current_hash = head_hash;
     let mut messages: Vec<String> = Vec::new();
+    let mut metadatas: Vec<Option<serde_json::Value>> = Vec::new();
     let mut final_tree = String::new();
     let mut final_author = String::new();
+    let mut parent_of_oldest: Option<ObjectHash> = None;
 
     for i in 0..count {
         let obj = store.read(&ObjectHash::from_hex(current_hash.clone()))?;
@@ -31,9 +70,12 @@ pub fn execute(
                     final_author = c.author.clone();
                 }
                 messages.push(c.message.clone());
-                if let Some(parent) = c.parents.first() {
+                metadatas.push(c.metadata.clone());
+                if i == count - 1 {
+                    parent_of_oldest = c.parents.first().cloned();
+                } else if let Some(parent) = c.parents.first() {
                     current_hash = parent.to_string();
-                } else if i < count - 1 {
+                } else {
                     return Err(format!(
                         "Only {} commits available, cannot squash {}",
                         i + 1,
@@ -47,14 +89,10 @@ pub fn execute(
     }
 
     messages.reverse();
+    metadatas.reverse();
 
-    // The parent of the squashed commit is the parent of the oldest squashed commit
-    let base_obj = store.read(&ObjectHash::from_hex(current_hash.clone()))?;
-    let parents = match base_obj {
-        Object::Commit(_) => vec![crate::core::ObjectHash::from_hex(current_hash.clone())],
-        _ => vec![],
-    };
-    let parent_str = Some(current_hash);
+    let parents: Vec<ObjectHash> = parent_of_oldest.into_iter().collect();
+    let parent_str = parents.first().map(|p| p.to_string());
 
     let squash_message = message.unwrap_or_else(|| {
         let mut msg = String::from("Squashed commits:\n\n");
@@ -64,13 +102,18 @@ pub fn execute(
         msg
     });
 
-    let tree_hash = crate::core::ObjectHash::from_hex(final_tree.clone());
+    let merged_metadata = merge_squashed_metadata(
+        &metadatas,
+        crate::config::active().agent.default_metadata.clone(),
+    );
+
+    let tree_hash = ObjectHash::from_hex(final_tree.clone());
     let commit = Commit::new(
         tree_hash,
         parents,
         final_author.clone(),
         squash_message.clone(),
-        crate::config::active().agent.default_metadata.clone(),
+        merged_metadata,
     );
     let timestamp = commit.timestamp;
     let commit_object = Object::Commit(commit);

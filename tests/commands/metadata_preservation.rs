@@ -241,3 +241,223 @@ fn an_amended_stamped_commit_keeps_the_stamp_rather_than_being_restamped() {
         "a rewrite preserves the source's metadata, it does not restamp"
     );
 }
+
+#[test]
+fn rewriting_preserves_timestamp_timezone_and_committer_for_git_fidelity() {
+    use ironvcs::core::{read_head, write_ref, Blob, Commit, Object, ObjectHash, Tree};
+    use ironvcs::storage::ObjectStore;
+
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+    let store = ObjectStore::new(temp.path());
+
+    // Build an imported-Git-shaped commit with historical timestamp, non-UTC
+    // timezone offset, distinct author vs committer, and agent metadata.
+    let blob_hash = store
+        .write(&Object::Blob(Blob::new(b"hello\n".to_vec())))
+        .unwrap();
+    let mut tree = Tree::new();
+    tree.add_entry(
+        "100644".to_string(),
+        "hello.txt".to_string(),
+        blob_hash,
+        "blob".to_string(),
+    );
+    let tree_hash = store.write(&Object::Tree(tree)).unwrap();
+
+    let imported = Commit {
+        tree: tree_hash,
+        parents: Vec::new(),
+        author: "Alice <alice@example.com>".to_string(),
+        committer: "Bob <bob@example.com>".to_string(),
+        timestamp: 1_600_000_000,
+        message: "original imported commit".to_string(),
+        pq_signature: None,
+        metadata: Some(serde_json::json!({"origin": "git"})),
+        timezone: Some("-0700".to_string()),
+    };
+    let orig_hash = store.write(&Object::Commit(imported)).unwrap();
+    write_ref(temp.path(), "heads/main", orig_hash.as_str()).unwrap();
+    ironvcs::core::worktree::restore_to_commit(temp.path(), &store, &orig_hash, &[]).unwrap();
+
+    let read_head_commit = || -> Commit {
+        let h = ObjectHash::from_hex(read_head(temp.path()).unwrap());
+        match store.read(&h).unwrap() {
+            Object::Commit(c) => c,
+            other => panic!("expected commit, got {other:?}"),
+        }
+    };
+
+    // 1. Reword preserves timestamp, timezone, committer, author, and metadata.
+    ironvcs::commands::reword::execute("reworded message".to_string(), None).unwrap();
+    let after_reword = read_head_commit();
+    assert_eq!(after_reword.timestamp, 1_600_000_000);
+    assert_eq!(after_reword.timezone.as_deref(), Some("-0700"));
+    assert_eq!(after_reword.author, "Alice <alice@example.com>");
+    assert_eq!(after_reword.committer, "Bob <bob@example.com>");
+    assert_eq!(
+        after_reword.metadata,
+        Some(serde_json::json!({"origin": "git"}))
+    );
+
+    // 2. Rewording back to the original message reproduces the exact original hash!
+    ironvcs::commands::reword::execute("original imported commit".to_string(), None).unwrap();
+    assert_eq!(
+        read_head(temp.path()).unwrap(),
+        orig_hash.as_str(),
+        "preserving timestamp/timezone/committer makes round-trip rewrites hash-identical"
+    );
+
+    // 3. Amend preserves timestamp, timezone, committer, and metadata.
+    ironvcs::commands::amend::execute(Some("amended message".to_string()), None).unwrap();
+    let after_amend = read_head_commit();
+    assert_eq!(after_amend.timestamp, 1_600_000_000);
+    assert_eq!(after_amend.timezone.as_deref(), Some("-0700"));
+    assert_eq!(after_amend.committer, "Bob <bob@example.com>");
+    assert_eq!(
+        after_amend.metadata,
+        Some(serde_json::json!({"origin": "git"}))
+    );
+
+    // 4. Rebase preserves timestamp, timezone, committer, and metadata.
+    ironvcs::commands::branch::execute(Some("feature".to_string()), false, false).unwrap();
+    fs::write(temp.path().join("main-extra.txt"), "main\n").unwrap();
+    ironvcs::commands::add::execute(vec!["main-extra.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("main moves on".to_string(), None).unwrap();
+
+    ironvcs::commands::checkout::execute("feature".to_string(), false, false).unwrap();
+    let feat_blob = store
+        .write(&Object::Blob(Blob::new(b"feat\n".to_vec())))
+        .unwrap();
+    let mut feat_tree = Tree::new();
+    feat_tree.add_entry(
+        "100644".to_string(),
+        "hello.txt".to_string(),
+        store
+            .write(&Object::Blob(Blob::new(b"hello\n".to_vec())))
+            .unwrap(),
+        "blob".to_string(),
+    );
+    feat_tree.add_entry(
+        "100644".to_string(),
+        "feat.txt".to_string(),
+        feat_blob,
+        "blob".to_string(),
+    );
+    let feat_tree_hash = store.write(&Object::Tree(feat_tree)).unwrap();
+    let feat_parent = ObjectHash::from_hex(read_head(temp.path()).unwrap());
+    let feat_commit = Commit {
+        tree: feat_tree_hash,
+        parents: vec![feat_parent],
+        author: "Carol <carol@example.com>".to_string(),
+        committer: "Dave <dave@example.com>".to_string(),
+        timestamp: 1_700_000_000,
+        message: "imported feature commit".to_string(),
+        pq_signature: None,
+        metadata: Some(serde_json::json!({"branch": "feat"})),
+        timezone: Some("+0200".to_string()),
+    };
+    let feat_hash = store.write(&Object::Commit(feat_commit)).unwrap();
+    write_ref(temp.path(), "heads/feature", feat_hash.as_str()).unwrap();
+    ironvcs::core::worktree::restore_to_commit(temp.path(), &store, &feat_hash, &[]).unwrap();
+
+    let rebased =
+        ironvcs::commands::rebase::execute(Some("main".to_string()), false, None, false, false)
+            .unwrap();
+    assert_eq!(rebased.rebased_commits, 1);
+    let after_rebase = read_head_commit();
+    assert_eq!(after_rebase.timestamp, 1_700_000_000);
+    assert_eq!(after_rebase.timezone.as_deref(), Some("+0200"));
+    assert_eq!(after_rebase.author, "Carol <carol@example.com>");
+    assert_eq!(after_rebase.committer, "Dave <dave@example.com>");
+    assert_eq!(
+        after_rebase.metadata,
+        Some(serde_json::json!({"branch": "feat"}))
+    );
+}
+
+#[test]
+fn squash_preserves_metadata_via_chronological_union_and_handles_root_squash() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    // C1 (root commit) with metadata
+    fs::write(temp.path().join("a.txt"), "one\n").unwrap();
+    ironvcs::commands::snapshot::execute(
+        "first".to_string(),
+        None,
+        Some(serde_json::json!({"ticket": "ENG-42", "stage": "draft"})),
+    )
+    .unwrap();
+
+    // C2 with overlapping and new metadata keys
+    fs::write(temp.path().join("b.txt"), "two\n").unwrap();
+    ironvcs::commands::snapshot::execute(
+        "second".to_string(),
+        None,
+        Some(serde_json::json!({"stage": "final", "reviewer": "qa"})),
+    )
+    .unwrap();
+
+    // Squash both commits back to root.
+    let resp = ironvcs::commands::squash::execute(2, Some("squashed root".to_string())).unwrap();
+    assert!(
+        resp.parent.is_none(),
+        "squashing all commits back to root must produce a parentless root commit, got {:?}",
+        resp.parent
+    );
+
+    assert_eq!(
+        head_metadata(temp.path()),
+        Some(serde_json::json!({
+            "ticket": "ENG-42",
+            "stage": "final",
+            "reviewer": "qa"
+        })),
+        "squash must union folded object metadata chronologically with newest winning collisions"
+    );
+
+    // Both annotations remain searchable via `search --metadata`.
+    let by_ticket = ironvcs::commands::search::execute(
+        "squashed".to_string(),
+        false,
+        Some("ticket=ENG-42".into()),
+        10,
+    )
+    .unwrap();
+    assert_eq!(by_ticket.total, 1);
+    let by_reviewer = ironvcs::commands::search::execute(
+        "squashed".to_string(),
+        false,
+        Some("reviewer=qa".into()),
+        10,
+    )
+    .unwrap();
+    assert_eq!(by_reviewer.total, 1);
+
+    // Log must show exactly 1 root commit (not 2!).
+    let log = ironvcs::commands::log::execute(10, false).unwrap();
+    assert_eq!(log.commits.len(), 1);
+    assert_eq!(log.commits[0].message, "squashed root");
+
+    // Now add two more commits where only the older of the two carries metadata,
+    // and squash them onto the root commit.
+    let root_hash = resp.hash;
+    fs::write(temp.path().join("c.txt"), "three\n").unwrap();
+    ironvcs::commands::snapshot::execute(
+        "third".to_string(),
+        None,
+        Some(serde_json::json!({"phase": "impl"})),
+    )
+    .unwrap();
+    fs::write(temp.path().join("d.txt"), "four\n").unwrap();
+    ironvcs::commands::snapshot::execute("fourth".to_string(), None, None).unwrap();
+
+    let resp2 = ironvcs::commands::squash::execute(2, Some("squashed pair".to_string())).unwrap();
+    assert_eq!(resp2.parent.as_deref(), Some(root_hash.as_str()));
+    assert_eq!(
+        head_metadata(temp.path()),
+        Some(serde_json::json!({"phase": "impl"})),
+        "metadata on an older folded commit must survive when the newer commit has none"
+    );
+}
