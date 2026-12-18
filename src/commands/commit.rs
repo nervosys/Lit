@@ -41,6 +41,9 @@ pub fn execute_at_with_metadata(
     author: Option<String>,
     metadata: Option<serde_json::Value>,
 ) -> Result<CommitResponse, crate::errors::LitError> {
+    let branch_res = crate::identity::ucan::current_branch_resource(&repo_root);
+    crate::identity::ucan::authorize_action(&repo_root, &branch_res, "commit")?;
+
     let store = ObjectStore::new(&repo_root);
     let index = Index::load(&repo_root)?;
 

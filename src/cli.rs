@@ -1340,6 +1340,65 @@ enum UcanCommands {
         /// Token CID (or prefix)
         cid: String,
     },
+    /// Delegate an attenuated child UCAN token signed with the local ML-DSA-87 DID
+    Delegate {
+        /// Parent token CID/prefix, file path, or raw JSON
+        parent: String,
+        /// Audience DID receiving the attenuated capabilities
+        audience: String,
+        /// Attenuated resource (must be covered by the parent token)
+        #[arg(long)]
+        resource: String,
+        /// Attenuated action (must be covered by the parent token)
+        #[arg(long)]
+        action: String,
+        /// Duration in seconds (capped at parent expiration; default: 3600)
+        #[arg(long, default_value = "3600")]
+        duration: i64,
+    },
+    /// Cryptographically verify a UCAN token and proof chain against `(resource, action)`
+    Verify {
+        /// Token CID/prefix, file path, or raw JSON
+        token: String,
+        /// Requested resource (e.g. "branch:main")
+        #[arg(long)]
+        resource: String,
+        /// Requested action (e.g. "commit", "push")
+        #[arg(long)]
+        action: String,
+    },
+    /// Configure repository UCAN capability enforcement policy and trusted issuer keys
+    Policy {
+        #[command(subcommand)]
+        command: UcanPolicyCommands,
+    },
+}
+
+#[derive(Subcommand, Clone, Debug)]
+enum UcanPolicyCommands {
+    /// Show current UCAN enforcement policy, trusted roots, and registered key count
+    Show,
+    /// Enable UCAN enforcement on guarded write commands (commit, snapshot, push, branch, merge, tag, reset)
+    Enable {
+        /// Optional trusted root DID (defaults to the local repository ML-DSA-87 DID)
+        #[arg(long)]
+        root_did: Option<String>,
+        /// ML-DSA-87 public key hex for `--root-did` (required when `--root-did` is supplied)
+        #[arg(long, requires = "root_did")]
+        public_key: Option<String>,
+    },
+    /// Disable UCAN enforcement on this repository
+    Disable,
+    /// Register an ML-DSA-87 public key for verifying an issuer DID (optionally as a trusted root)
+    TrustKey {
+        /// Issuer DID (`did:ironvcs:...` or `did:lit:...`)
+        did: String,
+        /// Hex-encoded ML-DSA-87 public key (must bind to `did`)
+        public_key: String,
+        /// Also add this DID to `trusted_roots`
+        #[arg(long)]
+        root: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -2762,6 +2821,166 @@ fn run() {
                             .token_cid(cid)
                     }))
                 }
+
+                UcanCommands::Delegate {
+                    parent,
+                    audience,
+                    resource,
+                    action,
+                    duration,
+                } => {
+                    run!((|| -> Result<response::UcanResponse, errors::LitError> {
+                        let delegator = identity::did::load_identity(&repo_root)?;
+                        let parent_tok = identity::ucan::resolve_token_spec(&repo_root, &parent)?;
+                        let policy = identity::ucan::UcanPolicy::load(&repo_root)?;
+                        let parent_pk =
+                            policy.resolve_public_key(&repo_root, &parent_tok.issuer)?;
+                        let cap = identity::ucan::Capability {
+                            resource,
+                            action,
+                            caveats: None,
+                        };
+                        let child = parent_tok.delegate(
+                            &parent_pk,
+                            &delegator,
+                            audience,
+                            vec![cap],
+                            duration,
+                        )?;
+                        let cid = identity::ucan::save_token(&repo_root, &child)?;
+                        Ok(response::UcanResponse::new(
+                            "delegate".into(),
+                            "Delegated UCAN token issued".into(),
+                        )
+                        .token_cid(cid)
+                        .with_details(serde_json::to_value(&child).unwrap_or_default()))
+                    })())
+                }
+
+                UcanCommands::Verify {
+                    token,
+                    resource,
+                    action,
+                } => {
+                    run!((|| -> Result<response::UcanResponse, errors::LitError> {
+                        let resolved = identity::ucan::resolve_token_spec(&repo_root, &token)?;
+                        let policy = identity::ucan::UcanPolicy::load(&repo_root)?;
+                        let revoked = identity::ucan::load_revoked_cids(&repo_root)?;
+                        let pool = identity::ucan::load_all_stored_tokens(&repo_root)?;
+                        let verified = identity::ucan::verify_authorization(
+                            &repo_root, &resolved, &resource, &action, &policy, &revoked, &pool,
+                        )?;
+                        let cid = verified.cid.clone();
+                        Ok(response::UcanResponse::new(
+                            "verify".into(),
+                            format!(
+                                "Verified ML-DSA-87 UCAN authorization for '{}:{}' (chain depth {})",
+                                resource, action, verified.chain_depth
+                            ),
+                        )
+                        .token_cid(cid)
+                        .with_details(serde_json::to_value(&verified).unwrap_or_default()))
+                    })())
+                }
+
+                UcanCommands::Policy { command } => match command {
+                    UcanPolicyCommands::Show => {
+                        run!(identity::ucan::UcanPolicy::load(&repo_root).map(|policy| {
+                            response::UcanResponse::new(
+                                "policy-show".into(),
+                                format!(
+                                    "UCAN enforcement: {} ({} trusted root(s), {} registered key(s))",
+                                    if policy.enforce { "enabled" } else { "disabled" },
+                                    policy.trusted_roots.len(),
+                                    policy.known_keys.len()
+                                ),
+                            )
+                            .with_details(serde_json::json!({
+                                "enforce": policy.enforce,
+                                "trusted_roots": policy.trusted_roots,
+                                "registered_keys": policy.known_keys.keys().collect::<Vec<_>>(),
+                            }))
+                        }))
+                    }
+                    UcanPolicyCommands::Enable {
+                        root_did,
+                        public_key,
+                    } => {
+                        run!((|| -> Result<response::UcanResponse, errors::LitError> {
+                            let mut policy = identity::ucan::UcanPolicy::load(&repo_root)?;
+                            match (root_did, public_key) {
+                                (Some(did), Some(pk)) => {
+                                    policy.register_key(&did, &pk, true)?;
+                                }
+                                (Some(_), None) => {
+                                    return Err(errors::LitError::invalid_input(
+                                        "--public-key is required when --root-did is provided",
+                                    ));
+                                }
+                                (None, _) => {
+                                    if policy.trusted_roots.is_empty() {
+                                        let local = identity::did::load_identity(&repo_root)?;
+                                        policy.register_key(&local.did, &local.public_key, true)?;
+                                    }
+                                }
+                            }
+                            if policy.trusted_roots.is_empty() {
+                                return Err(errors::LitError::invalid_input(
+                                    "Cannot enable UCAN enforcement without at least one trusted root DID",
+                                ));
+                            }
+                            policy.enforce = true;
+                            policy.save(&repo_root)?;
+                            Ok(response::UcanResponse::new(
+                                "policy-enable".into(),
+                                format!(
+                                    "UCAN enforcement enabled ({} trusted root(s))",
+                                    policy.trusted_roots.len()
+                                ),
+                            )
+                            .with_details(serde_json::json!({
+                                "enforce": policy.enforce,
+                                "trusted_roots": policy.trusted_roots,
+                            })))
+                        })())
+                    }
+                    UcanPolicyCommands::Disable => {
+                        run!((|| -> Result<response::UcanResponse, errors::LitError> {
+                            let mut policy = identity::ucan::UcanPolicy::load(&repo_root)?;
+                            policy.enforce = false;
+                            policy.save(&repo_root)?;
+                            Ok(response::UcanResponse::new(
+                                "policy-disable".into(),
+                                "UCAN enforcement disabled".into(),
+                            )
+                            .with_details(serde_json::json!({ "enforce": false })))
+                        })())
+                    }
+                    UcanPolicyCommands::TrustKey {
+                        did,
+                        public_key,
+                        root,
+                    } => {
+                        run!((|| -> Result<response::UcanResponse, errors::LitError> {
+                            let mut policy = identity::ucan::UcanPolicy::load(&repo_root)?;
+                            policy.register_key(&did, &public_key, root)?;
+                            policy.save(&repo_root)?;
+                            Ok(response::UcanResponse::new(
+                                "policy-trust-key".into(),
+                                format!(
+                                    "Registered ML-DSA-87 public key for '{}'{}",
+                                    did,
+                                    if root { " as trusted root" } else { "" }
+                                ),
+                            )
+                            .with_details(serde_json::json!({
+                                "did": did,
+                                "trusted_root": root,
+                                "trusted_roots": policy.trusted_roots,
+                            })))
+                        })())
+                    }
+                },
             }
         }
 

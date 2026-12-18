@@ -51,12 +51,15 @@ pub fn execute_at(
     let tag_name = name.ok_or("Tag name is required")?;
 
     if delete {
+        crate::identity::ucan::authorize_action(&repo_root, &format!("tag:{}", tag_name), "tag")?;
         return delete_tag(&repo_root, &tag_name);
     }
 
     if verify {
         return verify_tag(&repo_root, &tag_name);
     }
+
+    crate::identity::ucan::authorize_action(&repo_root, &format!("tag:{}", tag_name), "tag")?;
 
     // Create tag
     let target_hash = resolve_target(&repo_root, commit)?;

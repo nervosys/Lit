@@ -600,6 +600,9 @@ impl LitError {
         if msg_any.contains("Invalid reference name") {
             return ErrorCode::InvalidInput;
         }
+        if msg_any.contains("UCAN authorization denied") {
+            return ErrorCode::AuthFailed;
+        }
 
         match self {
             LitError::Detailed { inner, .. } => inner.code(),
@@ -1447,6 +1450,22 @@ impl LitError {
                 vec![
                     "No machine token with that ID exists in the token store",
                     "Run `ironvcs server token list` to view active and revoked token IDs",
+                ]
+            }
+            // UCAN capability authorization refusals.
+            LitError::General(msg) | LitError::InvalidInput(msg)
+                if msg.contains("UCAN authorization denied") =>
+            {
+                vec![
+                    "This repository requires a cryptographically verified ML-DSA-87 UCAN token granting the requested `(resource, action)` capability",
+                    "Issue or delegate a token (`ironvcs ucan issue` / `ironvcs ucan delegate`), verify it with `ironvcs ucan verify`, and pass it via `IRONVCS_UCAN` or store it in `.ironvcs/ucan/`",
+                    "Check enforcement roots and registered issuer public keys with `ironvcs ucan policy show`",
+                ]
+            }
+            LitError::InvalidInput(msg) if msg.contains("Public key does not match DID") => {
+                vec![
+                    "The supplied ML-DSA-87 public key hex does not hash to the given DID identifier",
+                    "Inspect the identity's DID and public key with `ironvcs did show`",
                 ]
             }
             // The two rebase history refusals.

@@ -21,9 +21,13 @@
 //!   parent's expiration, and signs the child token with the delegator's
 //!   ML-DSA-87 secret key. [`UcanToken::verify_with_proofs`] verifies complete
 //!   delegation chains from leaf to root.
-//! - **Not yet wired into command enforcement:** `ironvcs ucan` issues, lists,
-//!   and revokes tokens, but repository commands do not yet consult UCAN tokens
-//!   for access-control decisions.
+//! - **Policy-driven command enforcement:** [`authorize_action`] enforces
+//!   verified ML-DSA-87 proof chains, revocation checks (including ancestor
+//!   proof CIDs in `ucan-revoked.json`), and trusted root DIDs whenever
+//!   `IRONVCS_UCAN` is presented or repository enforcement is enabled via
+//!   `ironvcs ucan policy enable` (`ucan-policy.json`). Guarded write commands
+//!   (`commit`, `snapshot`, `push`, `branch`, `merge`, `tag`, `reset`) call
+//!   [`authorize_action`] before mutating repository state.
 
 use crate::errors::LitError;
 use crate::identity::did::{did_suffix, same_did, DidKeyPair, DidMethod};
@@ -600,6 +604,8 @@ pub fn load_tokens_for(repo_root: &Path, audience_did: &str) -> Result<Vec<UcanT
 /// Revoke a UCAN token by full CID or hex prefix.
 ///
 /// Rejects non-hex input so a crafted CID cannot traverse outside `.ironvcs/ucan/`.
+/// Records the revoked token's full 64-character CID in `<metadata_dir>/ucan-revoked.json`
+/// so external copies and child delegations citing it as a proof are rejected too.
 pub fn revoke_token(repo_root: &Path, cid_prefix: &str) -> Result<(), LitError> {
     if cid_prefix.is_empty() || !cid_prefix.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(LitError::invalid_input(
@@ -615,25 +621,29 @@ pub fn revoke_token(repo_root: &Path, cid_prefix: &str) -> Result<(), LitError> 
         )));
     }
 
+    let remove_and_record = |path: &Path| -> Result<(), LitError> {
+        let json = fs::read_to_string(path)
+            .map_err(|e| LitError::io(format!("Failed to read token: {}", e)))?;
+        let token: UcanToken = serde_json::from_str(&json)
+            .map_err(|e| LitError::general(format!("Failed to parse token: {}", e)))?;
+        let full_cid = token.cid()?;
+        if !full_cid.starts_with(&normalized) {
+            return Err(LitError::general(format!(
+                "Token not found: {}",
+                cid_prefix
+            )));
+        }
+        record_revoked_cid(repo_root, &full_cid)?;
+        fs::remove_file(path)
+            .map_err(|e| LitError::io(format!("Failed to revoke token: {}", e)))?;
+        Ok(())
+    };
+
     // Direct lookup when at least the 16-char filename prefix was provided
     if normalized.len() >= 16 {
         let path = dir.join(format!("{}.json", &normalized[..16]));
         if path.exists() {
-            if normalized.len() > 16 {
-                let json = fs::read_to_string(&path)
-                    .map_err(|e| LitError::io(format!("Failed to read token: {}", e)))?;
-                let token: UcanToken = serde_json::from_str(&json)
-                    .map_err(|e| LitError::general(format!("Failed to parse token: {}", e)))?;
-                if !token.cid()?.starts_with(&normalized) {
-                    return Err(LitError::general(format!(
-                        "Token not found: {}",
-                        cid_prefix
-                    )));
-                }
-            }
-            fs::remove_file(&path)
-                .map_err(|e| LitError::io(format!("Failed to revoke token: {}", e)))?;
-            return Ok(());
+            return remove_and_record(&path);
         }
         return Err(LitError::general(format!(
             "Token not found: {}",
@@ -660,13 +670,440 @@ pub fn revoke_token(repo_root: &Path, cid_prefix: &str) -> Result<(), LitError> 
             "Token not found: {}",
             cid_prefix
         ))),
-        1 => fs::remove_file(&matches[0])
-            .map_err(|e| LitError::io(format!("Failed to revoke token: {}", e))),
+        1 => remove_and_record(&matches[0]),
         n => Err(LitError::invalid_input(format!(
             "Ambiguous token CID prefix '{}' matches {} tokens; provide a longer prefix",
             cid_prefix, n
         ))),
     }
+}
+
+// ---------------------------------------------------------------------------
+// Policy-driven UCAN enforcement & proof-chain authorization
+// ---------------------------------------------------------------------------
+
+/// Path to the repository UCAN enforcement policy (`<metadata_dir>/ucan-policy.json`).
+pub fn ucan_policy_path(repo_root: &Path) -> std::path::PathBuf {
+    crate::core::layout::metadata_dir(repo_root).join("ucan-policy.json")
+}
+
+/// Path to the repository UCAN revocation log (`<metadata_dir>/ucan-revoked.json`).
+pub fn ucan_revoked_path(repo_root: &Path) -> std::path::PathBuf {
+    crate::core::layout::metadata_dir(repo_root).join("ucan-revoked.json")
+}
+
+/// Repository-level UCAN capability enforcement policy.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UcanPolicy {
+    /// When `true`, guarded write commands require a verified ML-DSA-87 UCAN
+    /// proof chain terminating at a DID in `trusted_roots`.
+    #[serde(default)]
+    pub enforce: bool,
+    /// Root issuer DIDs trusted to originate capability chains.
+    #[serde(default)]
+    pub trusted_roots: Vec<String>,
+    /// Known ML-DSA-87 public keys (`did -> hex public key`) for verifying
+    /// root and intermediate issuers in delegation chains.
+    #[serde(default)]
+    pub known_keys: HashMap<String, String>,
+}
+
+impl UcanPolicy {
+    /// Load policy from `<metadata_dir>/ucan-policy.json`, or default (not enforcing) if absent.
+    pub fn load(repo_root: &Path) -> Result<Self, LitError> {
+        let path = ucan_policy_path(repo_root);
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let raw = fs::read_to_string(&path)
+            .map_err(|e| LitError::io(format!("Failed to read UCAN policy: {}", e)))?;
+        serde_json::from_str(&raw)
+            .map_err(|e| LitError::config(format!("UCAN policy is not valid JSON: {}", e)))
+    }
+
+    /// Persist policy atomically with owner-only permissions.
+    pub fn save(&self, repo_root: &Path) -> Result<(), LitError> {
+        let path = ucan_policy_path(repo_root);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| LitError::io(format!("Failed to create metadata dir: {}", e)))?;
+        }
+        let json = serde_json::to_string_pretty(self)
+            .map_err(|e| LitError::general(format!("Failed to serialize UCAN policy: {}", e)))?;
+        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+        fs::write(&tmp, json.as_bytes())
+            .map_err(|e| LitError::io(format!("Failed to write UCAN policy: {}", e)))?;
+        crate::crypto::encryption::restrict_to_owner(&tmp).map_err(LitError::io)?;
+        crate::crypto::encryption::allow_replacement(&path).map_err(LitError::io)?;
+        if let Err(e) = fs::rename(&tmp, &path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(LitError::io(format!(
+                "Failed to replace UCAN policy: {}",
+                e
+            )));
+        }
+        crate::crypto::encryption::restrict_to_owner(&path).map_err(LitError::io)?;
+        Ok(())
+    }
+
+    /// Register an ML-DSA-87 public key for `did`, verifying cryptographic
+    /// binding between `did` and `public_key_hex`. Optionally mark as a trusted root.
+    pub fn register_key(
+        &mut self,
+        did: &str,
+        public_key_hex: &str,
+        as_root: bool,
+    ) -> Result<(), LitError> {
+        let derived = DidKeyPair::from_public_key(public_key_hex, DidMethod::MlDsa87)?;
+        if !same_did(&derived.did, did) {
+            return Err(LitError::invalid_input(format!(
+                "Public key does not match DID '{}'",
+                did
+            )));
+        }
+        self.known_keys
+            .insert(did.to_string(), public_key_hex.to_string());
+        if as_root && !self.trusted_roots.iter().any(|r| same_did(r, did)) {
+            self.trusted_roots.push(did.to_string());
+        }
+        Ok(())
+    }
+
+    /// Resolve an issuer DID's ML-DSA-87 public key from registered keys or the
+    /// local repository identity.
+    pub fn resolve_public_key(&self, repo_root: &Path, did: &str) -> Result<String, LitError> {
+        for (stored_did, pk) in &self.known_keys {
+            if same_did(stored_did, did) {
+                return Ok(pk.clone());
+            }
+        }
+        if let Ok(local) = crate::identity::did::load_identity(repo_root) {
+            if same_did(&local.did, did) {
+                return Ok(local.public_key);
+            }
+        }
+        Err(LitError::general(format!(
+            "UCAN authorization denied: unknown public key for issuer DID '{}'",
+            did
+        )))
+    }
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct RevocationFile {
+    #[serde(default)]
+    revoked_cids: Vec<String>,
+}
+
+/// Load the set of revoked 64-char UCAN CIDs for `repo_root`.
+pub fn load_revoked_cids(repo_root: &Path) -> Result<HashSet<String>, LitError> {
+    let path = ucan_revoked_path(repo_root);
+    if !path.exists() {
+        return Ok(HashSet::new());
+    }
+    let raw = fs::read_to_string(&path)
+        .map_err(|e| LitError::io(format!("Failed to read UCAN revocation list: {}", e)))?;
+    let parsed: RevocationFile = serde_json::from_str(&raw)
+        .map_err(|e| LitError::config(format!("UCAN revocation list is not valid JSON: {}", e)))?;
+    Ok(parsed.revoked_cids.into_iter().collect())
+}
+
+fn record_revoked_cid(repo_root: &Path, full_cid: &str) -> Result<(), LitError> {
+    let mut set = load_revoked_cids(repo_root)?;
+    set.insert(full_cid.to_ascii_lowercase());
+    let mut list: Vec<String> = set.into_iter().collect();
+    list.sort();
+    let file = RevocationFile { revoked_cids: list };
+    let path = ucan_revoked_path(repo_root);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| LitError::io(format!("Failed to create metadata dir: {}", e)))?;
+    }
+    let json = serde_json::to_string_pretty(&file)
+        .map_err(|e| LitError::general(format!("Failed to serialize revocation list: {}", e)))?;
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&tmp, json.as_bytes())
+        .map_err(|e| LitError::io(format!("Failed to write revocation list: {}", e)))?;
+    crate::crypto::encryption::restrict_to_owner(&tmp).map_err(LitError::io)?;
+    crate::crypto::encryption::allow_replacement(&path).map_err(LitError::io)?;
+    if let Err(e) = fs::rename(&tmp, &path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(LitError::io(format!(
+            "Failed to replace revocation list: {}",
+            e
+        )));
+    }
+    crate::crypto::encryption::restrict_to_owner(&path).map_err(LitError::io)?;
+    Ok(())
+}
+
+/// Load every parseable UCAN token stored in `<metadata_dir>/ucan/` (including
+/// parent proofs regardless of audience, for proof-chain verification).
+pub fn load_all_stored_tokens(repo_root: &Path) -> Result<Vec<UcanToken>, LitError> {
+    let dir = ucan_dir(repo_root);
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    let mut tokens = Vec::new();
+    for entry in fs::read_dir(&dir).map_err(|e| LitError::io(format!("IO error: {}", e)))? {
+        let entry = entry.map_err(|e| LitError::io(format!("IO error: {}", e)))?;
+        if entry.path().extension().is_some_and(|e| e == "json") {
+            if let Ok(json) = fs::read_to_string(entry.path()) {
+                if let Ok(token) = serde_json::from_str::<UcanToken>(&json) {
+                    tokens.push(token);
+                }
+            }
+        }
+    }
+    Ok(tokens)
+}
+
+/// Resolve a UCAN token specification: raw JSON string, filesystem path to a
+/// `.json` file, or hex CID / prefix inside `<metadata_dir>/ucan/`.
+pub fn resolve_token_spec(repo_root: &Path, spec: &str) -> Result<UcanToken, LitError> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return Err(LitError::invalid_input("UCAN token specification is empty"));
+    }
+    if trimmed.starts_with('{') {
+        return serde_json::from_str(trimmed).map_err(|e| {
+            LitError::invalid_input(format!(
+                "UCAN authorization denied: invalid token JSON: {}",
+                e
+            ))
+        });
+    }
+    let as_path = Path::new(trimmed);
+    if as_path.is_file() {
+        let raw = fs::read_to_string(as_path)
+            .map_err(|e| LitError::io(format!("Failed to read UCAN token file: {}", e)))?;
+        return serde_json::from_str(&raw).map_err(|e| {
+            LitError::invalid_input(format!(
+                "UCAN authorization denied: invalid token file: {}",
+                e
+            ))
+        });
+    }
+    if trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let norm = trimmed.to_ascii_lowercase();
+        let all = load_all_stored_tokens(repo_root)?;
+        let mut matches = Vec::new();
+        for tok in all {
+            if tok.cid()?.starts_with(&norm) {
+                matches.push(tok);
+            }
+        }
+        return match matches.len() {
+            0 => Err(LitError::general(format!(
+                "UCAN authorization denied: token '{}' not found in store",
+                trimmed
+            ))),
+            1 => Ok(matches.into_iter().next().unwrap()),
+            n => Err(LitError::invalid_input(format!(
+                "Ambiguous token CID prefix '{}' matches {} tokens; provide a longer prefix",
+                trimmed, n
+            ))),
+        };
+    }
+    Err(LitError::general(format!(
+        "UCAN authorization denied: could not locate token '{}'",
+        trimmed
+    )))
+}
+
+/// Summary of a cryptographically verified UCAN authorization decision.
+#[derive(Debug, Clone, Serialize)]
+pub struct VerifiedAuthorization {
+    pub cid: String,
+    pub issuer: String,
+    pub audience: String,
+    pub root_issuer: String,
+    pub chain_depth: usize,
+}
+
+/// Cryptographically verify that `token` authorizes `(resource, action)` under
+/// `policy` and `revoked`, checking ML-DSA-87 signatures, proof-chain custody
+/// and attenuation, revocation of every CID in the chain, and trusted roots.
+pub fn verify_authorization(
+    repo_root: &Path,
+    token: &UcanToken,
+    resource: &str,
+    action: &str,
+    policy: &UcanPolicy,
+    revoked: &HashSet<String>,
+    proof_pool: &[UcanToken],
+) -> Result<VerifiedAuthorization, LitError> {
+    if !token.is_valid() {
+        return Err(LitError::general(
+            "UCAN authorization denied: token is expired or not yet valid",
+        ));
+    }
+    if !token.has_capability(resource, action) {
+        return Err(LitError::general(format!(
+            "UCAN authorization denied: token does not grant '{}:{}'",
+            resource, action
+        )));
+    }
+
+    let leaf_cid = token.cid()?;
+    if revoked.contains(&leaf_cid) {
+        return Err(LitError::general(
+            "UCAN authorization denied: token has been revoked",
+        ));
+    }
+    for proof_cid in &token.proof {
+        if revoked.contains(proof_cid) {
+            return Err(LitError::general(
+                "UCAN authorization denied: an ancestor proof token in the delegation chain has been revoked",
+            ));
+        }
+    }
+
+    // Verify full ML-DSA-87 cryptographic chain + attenuation.
+    token
+        .verify_with_proofs(proof_pool, |issuer| {
+            policy.resolve_public_key(repo_root, issuer)
+        })
+        .map_err(|e| {
+            LitError::general(format!(
+                "UCAN authorization denied: {}",
+                e.internal_message()
+            ))
+        })?;
+
+    // Determine the root issuer DID at the base of the verified proof chain.
+    let root_issuer = if let Some(root_cid) = token.proof.last() {
+        let mut found = None;
+        for p in proof_pool {
+            if p.cid().ok().as_deref() == Some(root_cid.as_str()) {
+                found = Some(p.issuer.clone());
+                break;
+            }
+        }
+        found.ok_or_else(|| {
+            LitError::general("UCAN authorization denied: root proof token missing from pool")
+        })?
+    } else {
+        token.issuer.clone()
+    };
+
+    if !policy.trusted_roots.is_empty()
+        && !policy
+            .trusted_roots
+            .iter()
+            .any(|r| same_did(r, &root_issuer))
+    {
+        return Err(LitError::general(format!(
+            "UCAN authorization denied: root issuer '{}' is not in trusted_roots",
+            root_issuer
+        )));
+    }
+
+    Ok(VerifiedAuthorization {
+        cid: leaf_cid,
+        issuer: token.issuer.clone(),
+        audience: token.audience.clone(),
+        root_issuer,
+        chain_depth: token.proof.len(),
+    })
+}
+
+/// Resource identifier for the currently checked-out branch (`branch:<name>`)
+/// or `"repo:HEAD"` when detached.
+pub fn current_branch_resource(repo_root: &Path) -> String {
+    match crate::core::refs::get_current_branch(repo_root) {
+        Ok(b) if !b.is_empty() => format!("branch:{}", b),
+        _ => "repo:HEAD".to_string(),
+    }
+}
+
+/// Enforce UCAN authorization for `(resource, action)` in `repo_root`.
+///
+/// - When `IRONVCS_UCAN` is set, verifies that explicit token (even if
+///   repository-wide `policy.enforce` is false).
+/// - When `policy.enforce == true` and `IRONVCS_UCAN` is unset, requires a
+///   valid stored UCAN in `<metadata_dir>/ucan/` addressed to the local
+///   repository DID and rooted at a trusted root DID.
+/// - When `policy.enforce == false` and `IRONVCS_UCAN` is unset, returns
+///   `Ok(None)` immediately (zero impact on repositories not using UCAN).
+pub fn authorize_action(
+    repo_root: &Path,
+    resource: &str,
+    action: &str,
+) -> Result<Option<VerifiedAuthorization>, LitError> {
+    let env_token = std::env::var("IRONVCS_UCAN")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    authorize_action_with_token(repo_root, resource, action, env_token.as_deref())
+}
+
+/// Testable entry point for [`authorize_action`] accepting an explicit token
+/// specification instead of reading `IRONVCS_UCAN`.
+pub fn authorize_action_with_token(
+    repo_root: &Path,
+    resource: &str,
+    action: &str,
+    presented_token: Option<&str>,
+) -> Result<Option<VerifiedAuthorization>, LitError> {
+    let policy = UcanPolicy::load(repo_root)?;
+    if !policy.enforce && presented_token.is_none() {
+        return Ok(None);
+    }
+
+    let proof_pool = load_all_stored_tokens(repo_root)?;
+    let revoked = load_revoked_cids(repo_root)?;
+
+    if let Some(spec) = presented_token {
+        let token = resolve_token_spec(repo_root, spec)?;
+        let verified = verify_authorization(
+            repo_root,
+            &token,
+            resource,
+            action,
+            &policy,
+            &revoked,
+            &proof_pool,
+        )?;
+        return Ok(Some(verified));
+    }
+
+    // Policy enforcement is enabled and no explicit `IRONVCS_UCAN` was given:
+    // require a verified stored token addressed to the local repository DID.
+    let local_did = crate::identity::did::load_identity(repo_root)
+        .map(|kp| kp.did)
+        .map_err(|_| {
+            LitError::general(format!(
+                "UCAN authorization denied: enforcement is enabled for '{}:{}' and no IRONVCS_UCAN token or local DID identity is present",
+                resource, action
+            ))
+        })?;
+
+    let mut last_reason: Option<String> = None;
+    for candidate in &proof_pool {
+        if !same_did(&candidate.audience, &local_did) {
+            continue;
+        }
+        match verify_authorization(
+            repo_root,
+            candidate,
+            resource,
+            action,
+            &policy,
+            &revoked,
+            &proof_pool,
+        ) {
+            Ok(verified) => return Ok(Some(verified)),
+            Err(e) => last_reason = Some(e.internal_message().to_string()),
+        }
+    }
+
+    Err(LitError::general(match last_reason {
+        Some(reason) => reason,
+        None => format!(
+            "UCAN authorization denied: no valid UCAN token grants '{}:{}' to '{}'",
+            resource, action, local_did
+        ),
+    }))
 }
 
 #[cfg(test)]

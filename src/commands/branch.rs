@@ -59,6 +59,11 @@ pub fn execute_at(
 ) -> Result<BranchResponse, crate::errors::LitError> {
     if delete {
         if let Some(branch_name) = name {
+            crate::identity::ucan::authorize_action(
+                &repo_root,
+                &format!("branch:{}", branch_name),
+                "branch",
+            )?;
             // Check if trying to delete current branch
             if let Ok(current) = get_current_branch(&repo_root) {
                 if current == branch_name {
@@ -71,6 +76,11 @@ pub fn execute_at(
             Err("Branch name required for deletion".into())
         }
     } else if let Some(branch_name) = name {
+        crate::identity::ucan::authorize_action(
+            &repo_root,
+            &format!("branch:{}", branch_name),
+            "branch",
+        )?;
         refuse_if_branch_exists(&repo_root, &branch_name)?;
         let head_hash = read_head(&repo_root)?;
         write_ref(&repo_root, &format!("heads/{}", branch_name), &head_hash)?;

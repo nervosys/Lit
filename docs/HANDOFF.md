@@ -3610,14 +3610,11 @@ runner's configuration as a requirement. HyperMachine PR #106 puts its
 `what_this_host_enforces` example in that repository's three-OS CI as a report,
 so the question now lives in the crate that can answer it.
 
-### Open: UCAN is not wired into access decisions yet (3 crypto/delegation defects resolved 2026-12-17)
+### Resolved: UCAN proof-chain enforcement wired into repository commands (2026-12-17)
 
-`ironvcs ucan` issues, lists and revokes tokens, and repository commands still do
-not consult one to make an access decision. The three latent defects originally
-found on 2026-09-22 (fake SHA3 hash-chain signing in both `identity::did` and
-`identity::ucan`, unbounded prefix matching in `has_capability`, and unvalidated
-unsigned delegation in `delegate`) have now been fixed and pinned by unit and
-end-to-end CLI tests (`src/identity/did.rs`, `src/identity/ucan.rs`,
+`ironvcs ucan` now enforces verified ML-DSA-87 proof chains in command-level
+access decisions in addition to fixing all three original crypto/delegation
+defects (`src/identity/did.rs`, `src/identity/ucan.rs`,
 `tests/commands/identity.rs`):
 
 1. `DidKeyPair` (`DidMethod::MlDsa87`, now the CLI default) and `UcanToken` now
@@ -3632,10 +3629,18 @@ end-to-end CLI tests (`src/identity/did.rs`, `src/identity/ucan.rs`,
 3. `delegate` enforces `is_valid()`, parent ML-DSA-87 verification, audience
    identity matching, expiration capping (`<= parent.expiration`), and signs the
    child token with the delegator's ML-DSA-87 secret key; `verify_with_proofs`
-   verifies full multi-hop proof chains. `revoke_token` validates hex CIDs and
-   handles full 64-char CIDs as well as prefixes.
-
-Wiring verified UCAN proof chains into command-level authorization remains open.
+   verifies full multi-hop proof chains. `revoke_token` validates hex CIDs,
+   handles full 64-char CIDs as well as prefixes, and records revoked CIDs in
+   `<metadata_dir>/ucan-revoked.json`.
+4. **Command-level enforcement (`authorize_action`)**: Guarded write commands
+   (`commit`, `snapshot`, `push`, `branch` create/delete, `merge`, `tag`
+   create/delete, `reset`) now enforce verified ML-DSA-87 proof chains,
+   ancestor-inclusive revocation checks, and `trusted_roots` whenever
+   `IRONVCS_UCAN` is presented or `ironvcs ucan policy enable` is active on the
+   repository (`<metadata_dir>/ucan-policy.json`). Refusals return
+   `ErrorCode::AuthFailed` with curated suggestions; `ironvcs ucan delegate`,
+   `ironvcs ucan verify`, and `ironvcs ucan policy show|enable|disable|trust-key`
+   manage policies and proof chains end-to-end.
 
 ### The next things
 

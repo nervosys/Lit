@@ -24,6 +24,9 @@ pub fn execute_at(
     author: Option<String>,
     metadata: Option<serde_json::Value>,
 ) -> Result<SnapshotResponse, crate::errors::LitError> {
+    let branch_res = crate::identity::ucan::current_branch_resource(&repo_root);
+    crate::identity::ucan::authorize_action(&repo_root, &branch_res, "commit")?;
+
     let store = ObjectStore::new(&repo_root);
     let mut index = Index::load(&repo_root)?;
 

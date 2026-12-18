@@ -12,6 +12,7 @@ pub fn execute(
     force: bool,
 ) -> Result<PushResponse, crate::errors::LitError> {
     let repo_root = find_repo_root()?;
+    crate::identity::ucan::authorize_action(&repo_root, &format!("branch:{}", branch), "push")?;
     let remote_url = get_remote_url(&repo_root, &remote)?;
 
     let validator = AirgapValidator::new()?;

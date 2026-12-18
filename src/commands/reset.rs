@@ -9,6 +9,8 @@ pub fn execute(
     hard: bool,
 ) -> Result<ResetResponse, crate::errors::LitError> {
     let repo_root = find_repo_root()?;
+    let branch_res = crate::identity::ucan::current_branch_resource(&repo_root);
+    crate::identity::ucan::authorize_action(&repo_root, &branch_res, "reset")?;
     let store = ObjectStore::new(&repo_root);
 
     // Resolve target to a commit hash
