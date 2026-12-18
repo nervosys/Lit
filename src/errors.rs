@@ -1412,6 +1412,12 @@ impl LitError {
                     "Run `ironvcs log --oneline` to find a valid commit hash; nothing was changed",
                 ]
             }
+            LitError::InvalidInput(msg) if msg.contains("Base revision is not a commit") => {
+                vec![
+                    "`absorb --base` requires a branch, tag, `HEAD~N`, or full commit hash pointing to a commit object",
+                    "Run `ironvcs log --oneline` to find a valid base commit; nothing was changed",
+                ]
+            }
             // `clone --branch / --rev / --depth` refusals.
             LitError::InvalidInput(msg) | LitError::General(msg)
                 if msg.contains("Clone depth must be at least 1") =>

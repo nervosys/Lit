@@ -1,7 +1,7 @@
-use crate::core::{find_repo_root, read_head, Commit, Object, ObjectHash, Tree};
+use crate::core::merge::build_tree_from_file_entries;
+use crate::core::{find_repo_root, read_head, Commit, Object, ObjectHash};
 use crate::response::SnapshotResponse;
 use crate::storage::{Index, ObjectStore};
-use std::collections::HashMap;
 use std::path::Path;
 use walkdir::WalkDir;
 
@@ -93,6 +93,9 @@ fn add_all_files(
 ) -> Result<usize, crate::errors::LitError> {
     let mut count = 0usize;
     for entry in WalkDir::new(repo_root).into_iter().filter_entry(|e| {
+        if e.depth() == 0 {
+            return true;
+        }
         let name = e.file_name().to_string_lossy();
         !name.starts_with('.') && name != "target" && name != "node_modules"
     }) {
@@ -119,61 +122,16 @@ fn build_tree_from_index(
     index: &Index,
     store: &ObjectStore,
 ) -> Result<ObjectHash, crate::errors::LitError> {
-    let mut tree_map: HashMap<String, Vec<(String, String, String)>> = HashMap::new();
-
-    for entry in index.sorted_entries() {
-        let parts: Vec<&str> = entry.path.split('/').collect();
-        if parts.len() == 1 {
-            tree_map.entry("".to_string()).or_default().push((
-                parts[0].to_string(),
-                entry.hash.clone(),
+    let entries: Vec<(String, ObjectHash, String)> = index
+        .sorted_entries()
+        .into_iter()
+        .map(|entry| {
+            (
+                entry.path.clone(),
+                ObjectHash::from_hex(entry.hash.clone()),
                 entry.mode.clone(),
-            ));
-        } else {
-            let dir = parts[0].to_string();
-            tree_map.entry(dir).or_default().push((
-                parts[1..].join("/"),
-                entry.hash.clone(),
-                entry.mode.clone(),
-            ));
-        }
-    }
-
-    let mut root_tree = Tree::new();
-
-    if let Some(root_files) = tree_map.get("") {
-        for (name, hash, mode) in root_files {
-            root_tree.add_entry(
-                mode.clone(),
-                name.clone(),
-                ObjectHash::from_hex(hash.clone()),
-                "blob".to_string(),
-            );
-        }
-    }
-
-    for dir in tree_map.keys() {
-        if !dir.is_empty() {
-            let mut subtree = Tree::new();
-            if let Some(files) = tree_map.get(dir) {
-                for (name, hash, mode) in files {
-                    subtree.add_entry(
-                        mode.clone(),
-                        name.clone(),
-                        ObjectHash::from_hex(hash.clone()),
-                        "blob".to_string(),
-                    );
-                }
-            }
-            let subtree_hash = store.write(&Object::Tree(subtree))?;
-            root_tree.add_entry(
-                "040000".to_string(),
-                dir.clone(),
-                subtree_hash,
-                "tree".to_string(),
-            );
-        }
-    }
-
-    store.write(&Object::Tree(root_tree)).map_err(Into::into)
+            )
+        })
+        .collect();
+    build_tree_from_file_entries(store, &entries).map_err(Into::into)
 }

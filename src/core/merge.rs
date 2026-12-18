@@ -791,6 +791,25 @@ struct ThreeWayResult {
     conflicts: Vec<ConflictRegion>,
 }
 
+/// Perform a shift-safe 3-way merge of arbitrary line slices (for example,
+/// lines produced by `str::split_inclusive('\n')` that preserve exact line
+/// endings).
+///
+/// Returns `Some(merged_lines)` when every edit merges cleanly without
+/// conflicts, or `None` if any region conflicts.
+pub fn three_way_merge_line_slices(
+    base: &[&str],
+    ours: &[&str],
+    theirs: &[&str],
+) -> Option<Vec<String>> {
+    let result = three_way_merge_labeled(base, ours, theirs, "ours", "theirs");
+    if result.conflicts.is_empty() {
+        Some(result.merged_lines)
+    } else {
+        None
+    }
+}
+
 /// Perform shift-safe base-interval 3-way line merge.
 #[cfg(test)]
 fn three_way_merge(base: &[&str], ours: &[&str], theirs: &[&str]) -> ThreeWayResult {
