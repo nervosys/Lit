@@ -6,6 +6,110 @@ file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **CAD assembly review (`ironvcs cad validate|compare|review|comment`):**
+  Native, dependency-free support for the cad-ci v1 bundle contract: strict
+  `review.json` v1 and GLB 2.0 parsing, 0.33 mm bounding-box reconciliation
+  and a 0.05 mm exchanges gate, order-independent mesh signatures, pure-Rust
+  surface-diff PNG rendering, and Markdown PR comments rebuilt behind a GitHub
+  attachment allowlist. Exposed over MCP as `ironvcs_cad` (alias `lit_cad`),
+  with GitHub Actions templates.
+- **Shallow and targeted clone:** `clone --branch/-b`, `--rev` (detached
+  checkout of a branch, tag or commit) and `--depth N` across local, HTTPS, SSH
+  and `ironvcs://` transports. Shallow boundaries are persisted and honored by
+  `log` and `verify`.
+- **Machine tokens (`ironvcs server token create|list|revoke`,
+  `server serve --tokens`, `/api/v1/admin/tokens`):** long-lived, revocable,
+  role-scoped bearer tokens stored only as SHA-512 digests. A token can never
+  hold admin, is capped at its owner's live role, and loses access immediately
+  when revoked or when its owner is disabled or removed, without a restart.
+- **REST admin routes** for user `disable`, `enable`, `unlock`, `role` and
+  `password`. Disabling a user or rotating a password ends their live sessions;
+  a role change updates live sessions in place. Every change is audited without
+  logging plaintext passwords.
+- **UCAN enforcement on write commands:** `ironvcs ucan delegate`, `verify` and
+  `policy show|enable|disable|trust-key`. With a policy enabled or
+  `IRONVCS_UCAN` (`LIT_UCAN`) set, `commit`, `snapshot`, `push`, `branch`,
+  `merge`, `tag` and `reset` require a valid ML-DSA-87 proof chain, refusing
+  with `AUTH_FAILED`. Revocations persist and cover copies of a token and its
+  ancestor proofs.
+- **Conflict-resumable rebase:** `rebase` pauses on conflicts with state in
+  `<metadata_dir>/rebase/state.json`, checks out conflict markers, and resumes
+  across multiple commits with `resolve` (`--strategy=ours|theirs`, deletions,
+  `--continue`), `add`, and `rebase --continue`; `--abort` works mid-conflict.
+- **`stack restack`:** cascading parent-before-child restack. Per-branch base
+  heads in `stack.json` mean only each child's own commits are replayed;
+  conflicts pause and the cascade resumes after `rebase --continue`.
+- **`absorb`:** routes working-tree hunks into the ancestor commits that last
+  touched those lines, verifying each hunk commutes to `HEAD` by 3-way merge
+  before rewriting. Ambiguous, binary, new-file and out-of-range hunks stay in
+  the working tree. `--dry-run` and `--base` are supported.
+- **`reword --target <rev>`:** rewords an ancestor and replays linear
+  descendants; refuses non-ancestors and intervening merges.
+- **`gc --repack`** and incremental packing: `gc` packs only loose objects, uses
+  collision-free pack names, and consolidates packs (automatically at 4) only
+  after the consolidated pack's CRCs verify.
+- **MCP parity:** 14 more tools (46 in all), including remote, bisect, LFS,
+  Git import/export, transactions and swarm leases. The 11 commands that are
+  deliberately not exposed are listed and pinned by tests so the ontology and
+  MCP cannot drift apart silently.
+- LFS migration honors per-content-type thresholds (`--threshold` > content
+  type > `performance.lfs_threshold`), keeping magic-byte GGUF models natively
+  chunked.
+- Simplified Chinese README (`README.zh-CN.md`) with a language switcher (#23).
+
+### Changed
+
+- **DIDs and UCANs now use real FIPS 204 ML-DSA-87 signatures** in place of
+  hash chains, with separate domain-separation contexts and issuer public-key
+  binding. ML-DSA-87 is the default DID method. Ed25519 identities still load for
+  inspection but refuse to sign or verify with `NOT_IMPLEMENTED`. Delegation now
+  requires a valid, signed parent, a matching audience and a non-extending
+  expiry, and preserves caveats.
+- **`cherry-pick` and `revert` 3-way merge** instead of overwriting files.
+  Non-overlapping edits on `HEAD` are kept. Overlapping edits, add/add and
+  modify/delete conflicts are refused, listing the paths, before `HEAD`, refs,
+  the index or the working tree change. Previously these commands silently
+  overwrote `HEAD`'s version.
+- Rewritten commits (`amend`, `reword`, `rebase`, `cherry-pick`) keep the
+  original timestamp, timezone, committer and metadata so re-exporting to Git
+  reproduces the same hashes. `squash` merges commit metadata, newest key wins.
+- GitHub Actions moved to Node 24 releases.
+
+### Security
+
+- `UserStore`, `TokenStore` and encrypted `refs.enc` now use cross-process
+  advisory file locks with forced reloads and atomic replacement. This closes
+  the concurrent-admin lost-update race (including concurrent last-admin
+  removal) and lost branch updates under concurrent encrypted writes. PBKDF2 runs
+  outside the lock, and account state is re-checked under it before lockout or
+  login state is saved.
+- UCAN resource matching is bounded (exact, `*`, or a delimited `*` suffix) and
+  rejects `..` traversal.
+
+### Fixed
+
+- **Nested directories more than one level deep** are written as proper subtree
+  objects by `commit`, `stash`, `snapshot`, `cherry-pick` and `revert`.
+  Previously these commands wrote a one-level tree. `blame` still reads trees
+  written in the old layout.
+- `blame` follows nested paths and tracks lines shifted by insertions,
+  deletions and uncommitted edits.
+- `uncommit --discard` restores the parent commit's working tree and index,
+  removing files the commit added and preserving untracked files. Keep-mode
+  `uncommit` leaves the changes unstaged instead of reporting them as staged.
+  Both refuse during an active rebase or merge.
+- `snapshot` no longer produces an empty tree for repositories under a
+  dot-prefixed directory (for example `~/.dotfiles`).
+- `bisect`, `blame` and `search` report corrupt or unreadable history
+  (`REPO_CORRUPT`, or `truncated: true`) instead of silently skipping it.
+  Before, `blame` could attribute lines to the wrong commit.
+- `workspace.json` writes are recorded in the transaction WAL.
+- `LIT_UCAN` is bridged to `IRONVCS_UCAN`.
+
 ## [4.2.0] - 2026-12-16
 
 ### Added
