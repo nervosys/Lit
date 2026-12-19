@@ -1,8 +1,11 @@
-use crate::core::{find_repo_root, read_head, Commit, Object, ObjectHash, Tree};
+use crate::core::merge::{build_tree_from_file_entries, three_way_merge_blobs, BlobMergeOutcome};
+use crate::core::{find_repo_root, read_head, Commit, Object, ObjectHash};
+use crate::errors::{ErrorDetails, LitError};
 use crate::response::CherryPickResponse;
 use crate::storage::ObjectStore;
+use std::collections::BTreeSet;
 
-pub fn execute(target: String) -> Result<CherryPickResponse, crate::errors::LitError> {
+pub fn execute(target: String) -> Result<CherryPickResponse, LitError> {
     let repo_root = find_repo_root()?;
     let store = ObjectStore::new(&repo_root);
 
@@ -33,10 +36,135 @@ pub fn execute(target: String) -> Result<CherryPickResponse, crate::errors::LitE
         _ => return Err("HEAD is not a commit".into()),
     };
 
-    // Apply the diff (parent → commit) onto HEAD
+    // Apply the diff (parent -> commit) onto HEAD via 3-way blob merge.
     let parent_files = load_tree_files(&store, &parent_commit.tree)?;
     let commit_files = load_tree_files(&store, &commit.tree)?;
     let head_files = load_tree_files(&store, &head_commit.tree)?;
+
+    let mut all_paths: BTreeSet<&str> = BTreeSet::new();
+    for p in parent_files
+        .keys()
+        .chain(head_files.keys())
+        .chain(commit_files.keys())
+    {
+        all_paths.insert(p.as_str());
+    }
+
+    let short_pick = &commit_hash[..16.min(commit_hash.len())];
+    let mut staged_entries: Vec<(String, ObjectHash, String)> = Vec::new();
+    let mut changed_files: Vec<String> = Vec::new();
+    let mut conflicts: Vec<String> = Vec::new();
+
+    for path in all_paths {
+        match (
+            parent_files.get(path),
+            head_files.get(path),
+            commit_files.get(path),
+        ) {
+            (Some(bv), Some(ov), Some(tv)) => {
+                if bv.0 == tv.0 || ov.0 == tv.0 {
+                    staged_entries.push((
+                        path.to_string(),
+                        ObjectHash::from_hex(ov.0.clone()),
+                        ov.1.clone(),
+                    ));
+                } else if ov.0 == bv.0 {
+                    changed_files.push(path.to_string());
+                    staged_entries.push((
+                        path.to_string(),
+                        ObjectHash::from_hex(tv.0.clone()),
+                        tv.1.clone(),
+                    ));
+                } else {
+                    let base_h = ObjectHash::from_hex(bv.0.clone());
+                    let ours_h = ObjectHash::from_hex(ov.0.clone());
+                    let theirs_h = ObjectHash::from_hex(tv.0.clone());
+                    match three_way_merge_blobs(
+                        &store,
+                        Some(&base_h),
+                        Some(&ours_h),
+                        Some(&theirs_h),
+                        "HEAD",
+                        short_pick,
+                    )? {
+                        BlobMergeOutcome::Merged(merged_h) => {
+                            changed_files.push(path.to_string());
+                            staged_entries.push((path.to_string(), merged_h, ov.1.clone()));
+                        }
+                        BlobMergeOutcome::Conflict { .. } => {
+                            conflicts.push(path.to_string());
+                        }
+                    }
+                }
+            }
+            (None, Some(ov), Some(tv)) => {
+                if ov.0 == tv.0 {
+                    staged_entries.push((
+                        path.to_string(),
+                        ObjectHash::from_hex(ov.0.clone()),
+                        ov.1.clone(),
+                    ));
+                } else {
+                    let ours_h = ObjectHash::from_hex(ov.0.clone());
+                    let theirs_h = ObjectHash::from_hex(tv.0.clone());
+                    match three_way_merge_blobs(
+                        &store,
+                        None,
+                        Some(&ours_h),
+                        Some(&theirs_h),
+                        "HEAD",
+                        short_pick,
+                    )? {
+                        BlobMergeOutcome::Merged(merged_h) => {
+                            changed_files.push(path.to_string());
+                            staged_entries.push((path.to_string(), merged_h, ov.1.clone()));
+                        }
+                        BlobMergeOutcome::Conflict { .. } => {
+                            conflicts.push(path.to_string());
+                        }
+                    }
+                }
+            }
+            (Some(bv), Some(ov), None) => {
+                if ov.0 == bv.0 {
+                    changed_files.push(path.to_string());
+                } else {
+                    conflicts.push(path.to_string());
+                }
+            }
+            (Some(bv), None, Some(tv)) => {
+                if tv.0 != bv.0 {
+                    conflicts.push(path.to_string());
+                }
+            }
+            (Some(_), None, None) | (None, None, None) => {}
+            (None, Some(ov), None) => {
+                staged_entries.push((
+                    path.to_string(),
+                    ObjectHash::from_hex(ov.0.clone()),
+                    ov.1.clone(),
+                ));
+            }
+            (None, None, Some(tv)) => {
+                changed_files.push(path.to_string());
+                staged_entries.push((
+                    path.to_string(),
+                    ObjectHash::from_hex(tv.0.clone()),
+                    tv.1.clone(),
+                ));
+            }
+        }
+    }
+
+    if !conflicts.is_empty() {
+        let paths: Vec<std::path::PathBuf> = conflicts.iter().map(|p| repo_root.join(p)).collect();
+        return Err(LitError::general(format!(
+            "Cherry-pick conflict in {}: overlapping edits cannot be merged automatically. \
+             HEAD and the working tree were left unchanged.",
+            conflicts.join(", ")
+        ))
+        .with_details(ErrorDetails::paths(&repo_root, paths)));
+    }
 
     // Read before anything replaces the index, so the restore below knows
     // which files to remove.
@@ -44,56 +172,7 @@ pub fn execute(target: String) -> Result<CherryPickResponse, crate::errors::LitE
     let prev_tracked =
         crate::core::worktree::tracked_paths(&repo_root, "this cherry-pick", &mut warnings);
 
-    let mut new_tree = Tree::new();
-    let mut changed_files = Vec::new();
-
-    // Start with HEAD tree
-    for (path, (hash, mode)) in &head_files {
-        let in_parent = parent_files.get(path);
-        let in_commit = commit_files.get(path);
-
-        match (in_parent, in_commit) {
-            // File modified by the cherry-picked commit
-            (Some(pv), Some(cv)) if pv.0 != cv.0 => {
-                changed_files.push(path.clone());
-                new_tree.add_entry(
-                    cv.1.clone(),
-                    path.clone(),
-                    ObjectHash::from_hex(cv.0.clone()),
-                    "blob".to_string(),
-                );
-            }
-            // File deleted by the cherry-picked commit
-            (Some(_), None) => {
-                changed_files.push(path.clone());
-                continue; // Don't include in new tree
-            }
-            // File not changed by cherry-picked commit → keep HEAD version
-            _ => {
-                new_tree.add_entry(
-                    mode.clone(),
-                    path.clone(),
-                    ObjectHash::from_hex(hash.clone()),
-                    "blob".to_string(),
-                );
-            }
-        }
-    }
-
-    // Files added by the cherry-picked commit
-    for (path, (hash, mode)) in &commit_files {
-        if !parent_files.contains_key(path) && !head_files.contains_key(path) {
-            changed_files.push(path.clone());
-            new_tree.add_entry(
-                mode.clone(),
-                path.clone(),
-                ObjectHash::from_hex(hash.clone()),
-                "blob".to_string(),
-            );
-        }
-    }
-
-    let tree_hash = store.write(&Object::Tree(new_tree))?;
+    let tree_hash = build_tree_from_file_entries(&store, &staged_entries)?;
 
     let author = std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
@@ -123,21 +202,17 @@ pub fn execute(target: String) -> Result<CherryPickResponse, crate::errors::LitE
     //
     // `test_cherry_pick_commit` has always asserted the picked file exists on
     // disk afterwards, and it passed only because `checkout` used to leave the
-    // other branch's files behind -- so the file it found was the one the
+    // other branch's files behind -- so the file it found was one the
     // earlier checkout failed to remove, not one this command wrote. Fixing
     // `checkout` is what made this visible.
     crate::core::worktree::restore_to_tree(&repo_root, &store, &tree_hash, &prev_tracked)?;
 
     Ok(CherryPickResponse {
         warnings,
-        source_commit: commit_hash[..16.min(commit_hash.len())].to_string(),
+        source_commit: short_pick.to_string(),
         new_commit: new_hash.short(),
         files_changed: changed_files.len(),
-        message: format!(
-            "Cherry-picked {} as {}",
-            &commit_hash[..16.min(commit_hash.len())],
-            new_hash.short()
-        ),
+        message: format!("Cherry-picked {} as {}", short_pick, new_hash.short()),
     })
 }
 

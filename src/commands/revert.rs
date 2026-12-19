@@ -1,8 +1,11 @@
-use crate::core::{find_repo_root, read_head, Commit, Object, ObjectHash, Tree};
+use crate::core::merge::{build_tree_from_file_entries, three_way_merge_blobs, BlobMergeOutcome};
+use crate::core::{find_repo_root, read_head, Commit, Object, ObjectHash};
+use crate::errors::{ErrorDetails, LitError};
 use crate::response::RevertResponse;
 use crate::storage::ObjectStore;
+use std::collections::BTreeSet;
 
-pub fn execute(target: String) -> Result<RevertResponse, crate::errors::LitError> {
+pub fn execute(target: String) -> Result<RevertResponse, LitError> {
     let repo_root = find_repo_root()?;
     let store = ObjectStore::new(&repo_root);
 
@@ -34,10 +37,140 @@ pub fn execute(target: String) -> Result<RevertResponse, crate::errors::LitError
         _ => return Err("HEAD is not a commit".into()),
     };
 
-    // Build the inverse: for each file changed in commit, restore to parent state
+    // Apply the inverse diff (commit -> parent) onto HEAD via 3-way blob merge:
+    // base = commit, ours = HEAD, theirs = parent.
     let commit_tree = load_tree_files(&store, &commit.tree)?;
     let parent_tree = load_tree_files(&store, &parent_commit.tree)?;
     let head_tree = load_tree_files(&store, &head_commit.tree)?;
+
+    let mut all_paths: BTreeSet<&str> = BTreeSet::new();
+    for p in commit_tree
+        .keys()
+        .chain(head_tree.keys())
+        .chain(parent_tree.keys())
+    {
+        all_paths.insert(p.as_str());
+    }
+
+    let short_revert = &commit_hash[..16.min(commit_hash.len())];
+    let theirs_label = format!("parent of {}", short_revert);
+    let mut staged_entries: Vec<(String, ObjectHash, String)> = Vec::new();
+    let mut reverted_files: Vec<String> = Vec::new();
+    let mut conflicts: Vec<String> = Vec::new();
+
+    for path in all_paths {
+        match (
+            commit_tree.get(path),
+            head_tree.get(path),
+            parent_tree.get(path),
+        ) {
+            (Some(bv), Some(ov), Some(tv)) => {
+                if bv.0 == tv.0 || ov.0 == tv.0 {
+                    staged_entries.push((
+                        path.to_string(),
+                        ObjectHash::from_hex(ov.0.clone()),
+                        ov.1.clone(),
+                    ));
+                } else if ov.0 == bv.0 {
+                    reverted_files.push(path.to_string());
+                    staged_entries.push((
+                        path.to_string(),
+                        ObjectHash::from_hex(tv.0.clone()),
+                        tv.1.clone(),
+                    ));
+                } else {
+                    let base_h = ObjectHash::from_hex(bv.0.clone());
+                    let ours_h = ObjectHash::from_hex(ov.0.clone());
+                    let theirs_h = ObjectHash::from_hex(tv.0.clone());
+                    match three_way_merge_blobs(
+                        &store,
+                        Some(&base_h),
+                        Some(&ours_h),
+                        Some(&theirs_h),
+                        "HEAD",
+                        &theirs_label,
+                    )? {
+                        BlobMergeOutcome::Merged(merged_h) => {
+                            reverted_files.push(path.to_string());
+                            staged_entries.push((path.to_string(), merged_h, ov.1.clone()));
+                        }
+                        BlobMergeOutcome::Conflict { .. } => {
+                            conflicts.push(path.to_string());
+                        }
+                    }
+                }
+            }
+            (None, Some(ov), Some(tv)) => {
+                if ov.0 == tv.0 {
+                    staged_entries.push((
+                        path.to_string(),
+                        ObjectHash::from_hex(ov.0.clone()),
+                        ov.1.clone(),
+                    ));
+                } else {
+                    let ours_h = ObjectHash::from_hex(ov.0.clone());
+                    let theirs_h = ObjectHash::from_hex(tv.0.clone());
+                    match three_way_merge_blobs(
+                        &store,
+                        None,
+                        Some(&ours_h),
+                        Some(&theirs_h),
+                        "HEAD",
+                        &theirs_label,
+                    )? {
+                        BlobMergeOutcome::Merged(merged_h) => {
+                            reverted_files.push(path.to_string());
+                            staged_entries.push((path.to_string(), merged_h, ov.1.clone()));
+                        }
+                        BlobMergeOutcome::Conflict { .. } => {
+                            conflicts.push(path.to_string());
+                        }
+                    }
+                }
+            }
+            // File was added by `commit` (not in parent); revert deletes it if HEAD kept it unchanged.
+            (Some(bv), Some(ov), None) => {
+                if ov.0 == bv.0 {
+                    reverted_files.push(path.to_string());
+                } else {
+                    conflicts.push(path.to_string());
+                }
+            }
+            // File was deleted after `commit` (absent in HEAD), still existed in both commit & parent.
+            (Some(bv), None, Some(tv)) => {
+                if tv.0 != bv.0 {
+                    conflicts.push(path.to_string());
+                }
+            }
+            (Some(_), None, None) | (None, None, None) => {}
+            (None, Some(ov), None) => {
+                staged_entries.push((
+                    path.to_string(),
+                    ObjectHash::from_hex(ov.0.clone()),
+                    ov.1.clone(),
+                ));
+            }
+            // File was deleted in `commit` (present in parent, absent in commit and HEAD) -> restore.
+            (None, None, Some(tv)) => {
+                reverted_files.push(path.to_string());
+                staged_entries.push((
+                    path.to_string(),
+                    ObjectHash::from_hex(tv.0.clone()),
+                    tv.1.clone(),
+                ));
+            }
+        }
+    }
+
+    if !conflicts.is_empty() {
+        let paths: Vec<std::path::PathBuf> = conflicts.iter().map(|p| repo_root.join(p)).collect();
+        return Err(LitError::general(format!(
+            "Revert conflict in {}: subsequent changes overlap with the commit being reverted. \
+             HEAD and the working tree were left unchanged.",
+            conflicts.join(", ")
+        ))
+        .with_details(ErrorDetails::paths(&repo_root, paths)));
+    }
 
     // Read before anything replaces the index, so the restore below knows
     // which files to remove.
@@ -45,56 +178,7 @@ pub fn execute(target: String) -> Result<RevertResponse, crate::errors::LitError
     let prev_tracked =
         crate::core::worktree::tracked_paths(&repo_root, "this revert", &mut warnings);
 
-    let mut new_tree = Tree::new();
-    let mut reverted_files = Vec::new();
-
-    // Start with HEAD tree, apply inverse changes
-    for (path, (hash, mode)) in &head_tree {
-        let commit_version = commit_tree.get(path);
-        let parent_version = parent_tree.get(path);
-
-        match (commit_version, parent_version) {
-            // File was added in the commit â†’ remove it in revert
-            (Some(_), None) => {
-                reverted_files.push(path.clone());
-                continue; // Don't add to new tree
-            }
-            // File was modified in the commit â†’ restore parent version
-            (Some(cv), Some(pv)) if cv.0 != pv.0 => {
-                reverted_files.push(path.clone());
-                new_tree.add_entry(
-                    pv.1.clone(),
-                    path.clone(),
-                    ObjectHash::from_hex(pv.0.clone()),
-                    "blob".to_string(),
-                );
-            }
-            // File not changed by the commit â†’ keep current
-            _ => {
-                new_tree.add_entry(
-                    mode.clone(),
-                    path.clone(),
-                    ObjectHash::from_hex(hash.clone()),
-                    "blob".to_string(),
-                );
-            }
-        }
-    }
-
-    // Files deleted in the commit â†’ restore them
-    for (path, (hash, mode)) in &parent_tree {
-        if !commit_tree.contains_key(path) && !head_tree.contains_key(path) {
-            reverted_files.push(path.clone());
-            new_tree.add_entry(
-                mode.clone(),
-                path.clone(),
-                ObjectHash::from_hex(hash.clone()),
-                "blob".to_string(),
-            );
-        }
-    }
-
-    let tree_hash = store.write(&Object::Tree(new_tree))?;
+    let tree_hash = build_tree_from_file_entries(&store, &staged_entries)?;
 
     let author = std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
@@ -121,12 +205,12 @@ pub fn execute(target: String) -> Result<RevertResponse, crate::errors::LitError
 
     Ok(RevertResponse {
         warnings,
-        reverted_commit: commit_hash[..16.min(commit_hash.len())].to_string(),
+        reverted_commit: short_revert.to_string(),
         new_commit: revert_hash.short(),
         files_changed: reverted_files.len(),
         message: format!(
             "Reverted commit {} in {}",
-            &commit_hash[..16.min(commit_hash.len())],
+            short_revert,
             revert_hash.short()
         ),
     })

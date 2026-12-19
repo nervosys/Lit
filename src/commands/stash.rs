@@ -65,19 +65,15 @@ fn build_tree_from_working_dir(
     repo_root: &std::path::Path,
     store: &ObjectStore,
 ) -> Result<ObjectHash, crate::errors::LitError> {
-    use crate::core::Tree;
-
-    let mut tree = Tree::new();
-    collect_files_to_tree(repo_root, repo_root, &mut tree, store)?;
-
-    let tree_obj = Object::Tree(tree);
-    store.write(&tree_obj).map_err(Into::into)
+    let mut entries: Vec<(String, ObjectHash, String)> = Vec::new();
+    collect_files_to_entries(repo_root, repo_root, &mut entries, store)?;
+    crate::core::merge::build_tree_from_file_entries(store, &entries).map_err(Into::into)
 }
 
-fn collect_files_to_tree(
+fn collect_files_to_entries(
     repo_root: &std::path::Path,
     dir: &std::path::Path,
-    tree: &mut crate::core::Tree,
+    entries_out: &mut Vec<(String, ObjectHash, String)>,
     store: &ObjectStore,
 ) -> Result<(), crate::errors::LitError> {
     let entries = fs::read_dir(dir).map_err(|e| format!("Failed to read directory: {}", e))?;
@@ -93,17 +89,7 @@ fn collect_files_to_tree(
         }
 
         if path.is_dir() {
-            // Without this, `stash push` captured only the top level of the
-            // working tree while reporting "Saved working directory and index
-            // state". Edits in any subdirectory were neither stashed nor
-            // reverted, so the tree was not clean and the stash did not hold
-            // them -- and anything that later overwrote those files took work
-            // with it that `stash pop` could not bring back.
-            //
-            // The tree format already supports this: entries are keyed by the
-            // full relative path built below, and `restore_to_commit` joins
-            // that onto the repo root and creates the parent directories.
-            collect_files_to_tree(repo_root, &path, tree, store)?;
+            collect_files_to_entries(repo_root, &path, entries_out, store)?;
         } else if path.is_file() {
             let blob_hash = store.stage_file(&path)?;
             let rel_path = path
@@ -111,12 +97,7 @@ fn collect_files_to_tree(
                 .unwrap()
                 .to_string_lossy()
                 .replace('\\', "/");
-            tree.add_entry(
-                "100644".to_string(),
-                rel_path,
-                blob_hash,
-                "blob".to_string(),
-            );
+            entries_out.push((rel_path, blob_hash, "100644".to_string()));
         }
     }
     Ok(())
@@ -127,19 +108,18 @@ fn build_tree_from_index(
     store: &ObjectStore,
 ) -> Result<ObjectHash, crate::errors::LitError> {
     let index = Index::load(repo_root)?;
-    let mut tree = crate::core::Tree::new();
-
-    for entry in index.sorted_entries() {
-        tree.add_entry(
-            entry.mode.clone(),
-            entry.path.clone(),
-            ObjectHash::from_hex(entry.hash.clone()),
-            "blob".to_string(),
-        );
-    }
-
-    let tree_obj = Object::Tree(tree);
-    store.write(&tree_obj).map_err(Into::into)
+    let entries: Vec<(String, ObjectHash, String)> = index
+        .sorted_entries()
+        .into_iter()
+        .map(|entry| {
+            (
+                entry.path.clone(),
+                ObjectHash::from_hex(entry.hash.clone()),
+                entry.mode.clone(),
+            )
+        })
+        .collect();
+    crate::core::merge::build_tree_from_file_entries(store, &entries).map_err(Into::into)
 }
 
 fn stash_push(

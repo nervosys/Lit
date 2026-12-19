@@ -1042,6 +1042,26 @@ impl LitError {
                      call at all",
                 ]
             }
+            LitError::General(msg) if msg.contains("Cherry-pick conflict in") => {
+                vec![
+                    "The cherry-picked commit overlaps with changes already on HEAD, so nothing \
+                     was committed and HEAD and the working tree were left unchanged",
+                    hint!(
+                        "Inspect the target commit with `{0} show <hash>` or `{0} diff` and apply \
+                         the conflicting hunks manually"
+                    ),
+                ]
+            }
+            LitError::General(msg) if msg.contains("Revert conflict in") => {
+                vec![
+                    "Later commits on HEAD overlap with the commit being reverted, so nothing \
+                     was committed and HEAD and the working tree were left unchanged",
+                    hint!(
+                        "Inspect the target commit with `{0} show <hash>` and revert the \
+                         conflicting lines manually before committing"
+                    ),
+                ]
+            }
             LitError::General(msg) if msg.contains("Cannot restack with uncommitted changes") => {
                 vec![
                     "Restacking switches across stacked branches, so the working tree and index \
