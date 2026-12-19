@@ -6,7 +6,7 @@ file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [4.3.0] - 2026-12-18
 
 ### Added
 
@@ -68,7 +68,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   binding. ML-DSA-87 is the default DID method. Ed25519 identities still load for
   inspection but refuse to sign or verify with `NOT_IMPLEMENTED`. Delegation now
   requires a valid, signed parent, a matching audience and a non-extending
-  expiry, and preserves caveats.
+  expiry, and preserves caveats. Identities and tokens made by 4.2.0 and
+  earlier were SHA3 hash chains whose signatures could not be verified, so
+  nothing that worked before stops working. Regenerate them with
+  `did generate`, which now defaults to ML-DSA-87.
 - **`cherry-pick` and `revert` 3-way merge** instead of overwriting files.
   Non-overlapping edits on `HEAD` are kept. Overlapping edits, add/add and
   modify/delete conflicts are refused, listing the paths, before `HEAD`, refs,

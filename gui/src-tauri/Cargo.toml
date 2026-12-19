@@ -1,6 +1,6 @@
 [package]
 name = "lit-gui"
-version = "4.2.0"
+version = "4.3.0"
 edition = "2021"
 rust-version = "1.98.1"
 description = "IronVCS Desktop GUI"

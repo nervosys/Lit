@@ -861,7 +861,7 @@ dependencies = [
 
 [[package]]
 name = "ironvcs"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "blake3",
  "byteorder",

@@ -50,7 +50,7 @@ export default function Home() {
       {/* Hero */}
       <section className="text-center mb-20">
         <div className="inline-block mb-4 px-3 py-1 text-xs font-medium rounded-full bg-brand-100 dark:bg-brand-900 text-brand-700 dark:text-brand-300">
-          v4.2.0 — AGPL-3.0-or-later
+          v4.3.0 — AGPL-3.0-or-later
         </div>
         <h1 className="text-5xl font-bold tracking-tight mb-4">
           <span className="text-brand-600 dark:text-brand-400">IronVCS</span> Version Control
