@@ -55,6 +55,7 @@ mod tag;
 pub mod test_helpers;
 mod transaction;
 mod transport;
+mod uncommit;
 mod undo;
 mod verify;
 mod watch;

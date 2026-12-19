@@ -140,6 +140,7 @@ fn save_workspace(repo_root: &std::path::Path, meta: &WorkspaceMeta) -> Result<(
     let path = workspace_path(repo_root);
     let data = serde_json::to_string_pretty(meta)
         .map_err(|e| LitError::general(format!("Failed to serialize workspace: {}", e)))?;
+    crate::commands::transaction::record_path_before_write(repo_root, &path)?;
     std::fs::write(path, data)
         .map_err(|e| LitError::io(format!("Failed to write workspace: {}", e)))?;
     Ok(())
