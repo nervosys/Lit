@@ -117,11 +117,11 @@ fn validate_ref_name(ref_name: &str) -> Result<(), String> {
 /// every branch and tag name however well the contents are encrypted.
 /// Collapsing them into a single encrypted map hides the names as well.
 ///
-/// The cost is granularity: refs become read-modify-write as a unit, so two
-/// processes updating different branches at the same moment can race where
-/// separate files could not. That is why this is used only when encryption is
-/// on — an unencrypted repository keeps the directory and its concurrency.
-fn load_refs_index(repo_path: &Path) -> Result<BTreeMap<String, String>, String> {
+/// Read-modify-write operations on `refs.enc` are serialized across processes
+/// and threads via OS-level advisory file locks on `refs.enc.lock` (shared for
+/// reads, exclusive for writes/deletes) with atomic temp-file replacement so
+/// concurrent updates to different branches cannot lose an update.
+fn load_refs_index_unlocked(repo_path: &Path) -> Result<BTreeMap<String, String>, String> {
     let path = refs_index_path(repo_path);
     if !path.exists() {
         return Ok(BTreeMap::new());
@@ -137,15 +137,32 @@ fn load_refs_index(repo_path: &Path) -> Result<BTreeMap<String, String>, String>
     serde_json::from_slice(&plain).map_err(|e| format!("Failed to parse ref index: {}", e))
 }
 
-/// Write the ref index back, encrypted.
-fn save_refs_index(repo_path: &Path, refs: &BTreeMap<String, String>) -> Result<(), String> {
+/// Load the encrypted ref index under a shared advisory lock.
+fn load_refs_index(repo_path: &Path) -> Result<BTreeMap<String, String>, String> {
+    let path = refs_index_path(repo_path);
+    let _guard = crate::server::lock::StoreLock::shared(&path)?;
+    load_refs_index_unlocked(repo_path)
+}
+
+/// Write the ref index back, encrypted and atomically replaced while the caller
+/// holds an exclusive lock on `refs.enc.lock`.
+fn save_refs_index_unlocked(
+    repo_path: &Path,
+    refs: &BTreeMap<String, String>,
+) -> Result<(), String> {
     let json =
         serde_json::to_vec(refs).map_err(|e| format!("Failed to serialize ref index: {}", e))?;
     let data = ref_encryption(repo_path).encrypt(&json)?;
     let path = refs_index_path(repo_path);
     crate::commands::transaction::record_path_before_write(repo_path, &path)
         .map_err(|e| e.to_string())?;
-    fs::write(path, data).map_err(|e| format!("Failed to write ref index: {}", e))
+    let tmp = crate::server::lock::temp_path_for(&path);
+    fs::write(&tmp, &data).map_err(|e| format!("Failed to write ref index: {}", e))?;
+    if let Err(e) = fs::rename(&tmp, &path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Failed to replace ref index: {}", e));
+    }
+    Ok(())
 }
 
 /// Check if a directory is an IronVCS repository
@@ -224,9 +241,11 @@ pub fn write_ref(repo_path: &Path, ref_name: &str, hash: &str) -> Result<(), Str
     validate_ref_name(ref_name)?;
 
     if encryption_enabled(repo_path) {
-        let mut refs = load_refs_index(repo_path)?;
+        let path = refs_index_path(repo_path);
+        let _guard = crate::server::lock::StoreLock::exclusive(&path)?;
+        let mut refs = load_refs_index_unlocked(repo_path)?;
         refs.insert(ref_name.to_string(), hash.to_string());
-        return save_refs_index(repo_path, &refs);
+        return save_refs_index_unlocked(repo_path, &refs);
     }
 
     let ref_path = get_lit_dir(repo_path).join("refs").join(ref_name);
@@ -299,9 +318,11 @@ pub fn delete_ref(repo_path: &Path, ref_name: &str) -> Result<(), String> {
     let mut removed = false;
 
     if encryption_enabled(repo_path) {
-        let mut refs = load_refs_index(repo_path)?;
+        let path = refs_index_path(repo_path);
+        let _guard = crate::server::lock::StoreLock::exclusive(&path)?;
+        let mut refs = load_refs_index_unlocked(repo_path)?;
         if refs.remove(ref_name).is_some() {
-            save_refs_index(repo_path, &refs)?;
+            save_refs_index_unlocked(repo_path, &refs)?;
             removed = true;
         }
     }

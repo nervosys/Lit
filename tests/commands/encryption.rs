@@ -755,3 +755,48 @@ fn migration_refuses_to_encrypt_an_identity_it_cannot_parse() {
 
     std::env::remove_var("IRONVCS_PASSPHRASE");
 }
+
+#[test]
+fn test_encrypted_refs_concurrent_writes_never_lose_branches() {
+    use std::sync::{Arc, Barrier};
+    use std::thread;
+
+    let (temp, key) = encrypted_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+    std::env::set_var("IRONVCS_PASSPHRASE", PASSPHRASE);
+
+    // Initialize key & initial commit once before spawning concurrent writers.
+    fs::write(temp.path().join("seed.txt"), "seed\n").unwrap();
+    ironvcs::commands::add::execute(vec!["seed.txt".to_string()]).unwrap();
+    let seed_hash = ironvcs::commands::commit::execute("seed".to_string(), None)
+        .unwrap()
+        .hash;
+
+    let barrier = Arc::new(Barrier::new(6));
+    let mut handles = Vec::new();
+    for i in 0..6 {
+        let repo_path = temp.path().to_path_buf();
+        let b = Arc::clone(&barrier);
+        let h = seed_hash.clone();
+        handles.push(thread::spawn(move || {
+            b.wait();
+            ironvcs::core::write_ref(&repo_path, &format!("heads/worker-{i}"), &h).unwrap();
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+
+    let refs = ironvcs::core::list_refs(temp.path(), "heads").unwrap();
+    let names: Vec<String> = refs.into_iter().map(|r| r.name).collect();
+    for i in 0..6 {
+        assert!(
+            names.contains(&format!("worker-{i}")),
+            "concurrent encrypted ref write lost worker-{i}: {:?}",
+            names
+        );
+    }
+
+    std::env::remove_var("IRONVCS_PASSPHRASE");
+    let _ = fs::remove_file(&key);
+}

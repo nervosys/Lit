@@ -1,7 +1,7 @@
-use crate::core::{find_repo_root, read_head, Commit, Object, ObjectHash, Tree};
+use crate::core::merge::build_tree_from_file_entries;
+use crate::core::{find_repo_root, read_head, Commit, Object, ObjectHash};
 use crate::response::CommitResponse;
 use crate::storage::{Index, ObjectStore};
-use std::collections::HashMap;
 
 pub fn execute(
     message: String,
@@ -137,74 +137,16 @@ fn build_tree_from_index(
     index: &Index,
     store: &ObjectStore,
 ) -> Result<ObjectHash, crate::errors::LitError> {
-    // Group files by directory
-    let mut tree_map: HashMap<String, Vec<(String, String, String)>> = HashMap::new();
-
-    for entry in index.sorted_entries() {
-        let parts: Vec<&str> = entry.path.split('/').collect();
-
-        if parts.len() == 1 {
-            // Root level file
-            tree_map.entry("".to_string()).or_default().push((
-                parts[0].to_string(),
-                entry.hash.clone(),
+    let entries: Vec<(String, ObjectHash, String)> = index
+        .sorted_entries()
+        .into_iter()
+        .map(|entry| {
+            (
+                entry.path.clone(),
+                ObjectHash::from_hex(entry.hash.clone()),
                 entry.mode.clone(),
-            ));
-        } else {
-            // Nested file
-            let dir = parts[0].to_string();
-            tree_map.entry(dir).or_default().push((
-                parts[1..].join("/"),
-                entry.hash.clone(),
-                entry.mode.clone(),
-            ));
-        }
-    }
-
-    // Build root tree
-    let mut root_tree = Tree::new();
-
-    if let Some(root_files) = tree_map.get("") {
-        for (name, hash, mode) in root_files {
-            root_tree.add_entry(
-                mode.clone(),
-                name.clone(),
-                ObjectHash::from_hex(hash.clone()),
-                "blob".to_string(),
-            );
-        }
-    }
-
-    // Add subdirectories
-    for dir in tree_map.keys() {
-        if !dir.is_empty() {
-            // Create subtree (simplified - doesn't handle deep nesting)
-            let mut subtree = Tree::new();
-
-            if let Some(files) = tree_map.get(dir) {
-                for (name, hash, mode) in files {
-                    subtree.add_entry(
-                        mode.clone(),
-                        name.clone(),
-                        ObjectHash::from_hex(hash.clone()),
-                        "blob".to_string(),
-                    );
-                }
-            }
-
-            let subtree_object = Object::Tree(subtree);
-            let subtree_hash = store.write(&subtree_object)?;
-
-            root_tree.add_entry(
-                "040000".to_string(),
-                dir.clone(),
-                subtree_hash,
-                "tree".to_string(),
-            );
-        }
-    }
-
-    // Write root tree
-    let tree_object = Object::Tree(root_tree);
-    store.write(&tree_object).map_err(Into::into)
+            )
+        })
+        .collect();
+    build_tree_from_file_entries(store, &entries).map_err(Into::into)
 }
